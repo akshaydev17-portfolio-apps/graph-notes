@@ -4,8 +4,9 @@ A checklist, in order, mirroring quiz-app's. **Access is set up before anything
 is deployed**, so `/graph` is never publicly reachable.
 
 > **The repo is already safe to push to.** Both deploy jobs first ask the
-> Cloudflare API whether a self-hosted Access application with an Allow policy
-> covers `akshayprabhakant.com/graph`, and refuse to run otherwise, so until §A
+> Cloudflare API whether the most specific self-hosted Access application
+> covering `akshayprabhakant.com/graph` has an Allow policy and no Bypass
+> policy, and refuse to run otherwise, so until §A
 > and §D are done every push to `main` runs the tests and then stops with a red
 > "Check the path is behind Cloudflare Access". That check only looks at
 > `/graph`; the `graph/*` destination in §A step 2 is still on you. Next, the

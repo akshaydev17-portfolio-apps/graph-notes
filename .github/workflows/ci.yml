@@ -125,6 +125,13 @@ jobs:
       # - Get a reusable Access policy, GET /accounts/{account_id}/access/policies/{policy_id}
       #   https://developers.cloudflare.com/api/resources/zero_trust/subresources/access/subresources/policies/methods/get/
       #   result: {id, decision ("allow" | "deny" | "non_identity" | "bypass"), ...}
+      # Only the most specific covering application is judged, as Access does:
+      # "When multiple rules are set for a common root path, the more specific
+      # rule takes precedence", and a wildcard "does not cover the parent path"
+      # https://developers.cloudflare.com/cloudflare-one/access-controls/policies/app-paths/
+      # It must have an Allow policy and no Bypass policy: "Bypass and Service
+      # Auth policies are evaluated first", so a Bypass lets traffic through first
+      # https://developers.cloudflare.com/cloudflare-one/access-controls/policies/
       - name: Check the path is behind Cloudflare Access
         env:
           ACCESS_HOST: akshayprabhakant.com
@@ -168,10 +175,17 @@ jobs:
                   refuse(f"The Cloudflare API refused {path.split('?')[0]}: {messages}.")
               return body
 
-          def covers(uri):
+          def specificity(uri):
+              # How specifically uri covers target: an exact destination beats any
+              # wildcard, a longer wildcard prefix beats a shorter one; None if it
+              # does not cover target at all.
               host, slash, path = uri.partition("/")
               uri = host.lower() + slash + path
-              return uri == target or (uri.endswith("/*") and target.startswith(uri[:-1]))
+              if uri == target:
+                  return (2, len(uri))
+              if uri.endswith("/*") and target.startswith(uri[:-1]):
+                  return (1, len(uri))
+              return None
 
           def destinations(app):
               uris = [d.get("uri", "") for d in app.get("destinations") or [] if d.get("type", "public") == "public"]
@@ -192,15 +206,23 @@ jobs:
                   break
               page += 1
 
-          covering = [app for app in apps if app.get("type") == "self_hosted" and any(covers(u) for u in destinations(app))]
-          if not covering:
+          scored = [(max(filter(None, map(specificity, destinations(app))), default=None), app)
+                    for app in apps if app.get("type") == "self_hosted"]
+          scored = [(score, app) for score, app in scored if score]
+          if not scored:
               refuse(f"No self-hosted Cloudflare Access application covers {target}.")
-          for app in covering:
-              if any(decision(p) == "allow" for p in app.get("policies") or []):
-                  print(f"{target} is covered by the Cloudflare Access application '{app.get('name', app.get('id'))}' with an Allow policy.")
-                  sys.exit(0)
-          names = ", ".join(f"'{app.get('name', app.get('id'))}'" for app in covering)
-          refuse(f"The Cloudflare Access application covering {target} ({names}) has no Allow policy.")
+          best = max(score for score, _ in scored)
+          # Equally specific applications are all judged, so a tie never passes on the weaker one.
+          judged = [app for score, app in scored if score == best]
+          names = ", ".join(f"'{app.get('name', app.get('id'))}'" for app in judged)
+          for app in judged:
+              name = f"'{app.get('name', app.get('id'))}'"
+              decisions = [decision(p) for p in app.get("policies") or []]
+              if "bypass" in decisions:
+                  refuse(f"The Cloudflare Access application {name}, the most specific one covering {target}, has a Bypass policy, which lets requests skip the login.")
+              if "allow" not in decisions:
+                  refuse(f"The Cloudflare Access application {name}, the most specific one covering {target}, has no Allow policy.")
+          print(f"{target} is covered by the Cloudflare Access application {names} with an Allow policy and no Bypass policy.")
 
       - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@v6
@@ -328,6 +350,13 @@ jobs:
       # - Get a reusable Access policy, GET /accounts/{account_id}/access/policies/{policy_id}
       #   https://developers.cloudflare.com/api/resources/zero_trust/subresources/access/subresources/policies/methods/get/
       #   result: {id, decision ("allow" | "deny" | "non_identity" | "bypass"), ...}
+      # Only the most specific covering application is judged, as Access does:
+      # "When multiple rules are set for a common root path, the more specific
+      # rule takes precedence", and a wildcard "does not cover the parent path"
+      # https://developers.cloudflare.com/cloudflare-one/access-controls/policies/app-paths/
+      # It must have an Allow policy and no Bypass policy: "Bypass and Service
+      # Auth policies are evaluated first", so a Bypass lets traffic through first
+      # https://developers.cloudflare.com/cloudflare-one/access-controls/policies/
       - name: Check the path is behind Cloudflare Access
         env:
           ACCESS_HOST: akshayprabhakant.com
@@ -371,10 +400,17 @@ jobs:
                   refuse(f"The Cloudflare API refused {path.split('?')[0]}: {messages}.")
               return body
 
-          def covers(uri):
+          def specificity(uri):
+              # How specifically uri covers target: an exact destination beats any
+              # wildcard, a longer wildcard prefix beats a shorter one; None if it
+              # does not cover target at all.
               host, slash, path = uri.partition("/")
               uri = host.lower() + slash + path
-              return uri == target or (uri.endswith("/*") and target.startswith(uri[:-1]))
+              if uri == target:
+                  return (2, len(uri))
+              if uri.endswith("/*") and target.startswith(uri[:-1]):
+                  return (1, len(uri))
+              return None
 
           def destinations(app):
               uris = [d.get("uri", "") for d in app.get("destinations") or [] if d.get("type", "public") == "public"]
@@ -395,15 +431,23 @@ jobs:
                   break
               page += 1
 
-          covering = [app for app in apps if app.get("type") == "self_hosted" and any(covers(u) for u in destinations(app))]
-          if not covering:
+          scored = [(max(filter(None, map(specificity, destinations(app))), default=None), app)
+                    for app in apps if app.get("type") == "self_hosted"]
+          scored = [(score, app) for score, app in scored if score]
+          if not scored:
               refuse(f"No self-hosted Cloudflare Access application covers {target}.")
-          for app in covering:
-              if any(decision(p) == "allow" for p in app.get("policies") or []):
-                  print(f"{target} is covered by the Cloudflare Access application '{app.get('name', app.get('id'))}' with an Allow policy.")
-                  sys.exit(0)
-          names = ", ".join(f"'{app.get('name', app.get('id'))}'" for app in covering)
-          refuse(f"The Cloudflare Access application covering {target} ({names}) has no Allow policy.")
+          best = max(score for score, _ in scored)
+          # Equally specific applications are all judged, so a tie never passes on the weaker one.
+          judged = [app for score, app in scored if score == best]
+          names = ", ".join(f"'{app.get('name', app.get('id'))}'" for app in judged)
+          for app in judged:
+              name = f"'{app.get('name', app.get('id'))}'"
+              decisions = [decision(p) for p in app.get("policies") or []]
+              if "bypass" in decisions:
+                  refuse(f"The Cloudflare Access application {name}, the most specific one covering {target}, has a Bypass policy, which lets requests skip the login.")
+              if "allow" not in decisions:
+                  refuse(f"The Cloudflare Access application {name}, the most specific one covering {target}, has no Allow policy.")
+          print(f"{target} is covered by the Cloudflare Access application {names} with an Allow policy and no Bypass policy.")
 
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v4
