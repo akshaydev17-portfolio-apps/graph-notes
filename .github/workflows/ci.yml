@@ -105,6 +105,33 @@ jobs:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     environment: production
     steps:
+      # Refuse to deploy unless /graph redirects to the Cloudflare Access login.
+      # Only /graph itself is probed: the Access app must also carry the graph/*
+      # destination (covering /graph/api/*), see docs/deploy.md §A.
+      # Until the Access app for /graph exists this fails every deploy, which is
+      # intended. One step on purpose: it is meant to become
+      # `npx -y @akshaydev17/portfolio-app@<version> verify --path "$ACCESS_PATH"`.
+      - name: Check the path is behind the Cloudflare Access login
+        env:
+          ACCESS_TEAM: shiny-moon-6b37
+          ACCESS_PATH: /graph
+        run: |
+          url="https://akshayprabhakant.com$ACCESS_PATH"
+          out=$(curl -sS -o /dev/null --max-time 15 --retry 2 --retry-connrefused \
+            -w '%{http_code} %{redirect_url}' "$url") || {
+            echo "::error::Could not reach $url to check its Cloudflare Access login."
+            exit 1
+          }
+          status=${out%% *}
+          location=${out#* }
+          host=${location#https://}
+          host=${host%%[/?#]*}
+          if [[ "$status" != 3* || "$host" != "$ACCESS_TEAM.cloudflareaccess.com" ]]; then
+            echo "::error::$url answered $status${location:+ → $location}, not a redirect to the $ACCESS_TEAM.cloudflareaccess.com login. Refusing to deploy without Cloudflare Access in front (docs/deploy.md §A)."
+            exit 1
+          fi
+          echo "$url redirects to the Cloudflare Access login."
+
       - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@v6
 
@@ -211,6 +238,33 @@ jobs:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     environment: production
     steps:
+      # Refuse to deploy unless /graph redirects to the Cloudflare Access login.
+      # Only /graph itself is probed: the Access app must also carry the graph/*
+      # destination (covering /graph/api/*), see docs/deploy.md §A.
+      # Until the Access app for /graph exists this fails every deploy, which is
+      # intended. One step on purpose: it is meant to become
+      # `npx -y @akshaydev17/portfolio-app@<version> verify --path "$ACCESS_PATH"`.
+      - name: Check the path is behind the Cloudflare Access login
+        env:
+          ACCESS_TEAM: shiny-moon-6b37
+          ACCESS_PATH: /graph
+        run: |
+          url="https://akshayprabhakant.com$ACCESS_PATH"
+          out=$(curl -sS -o /dev/null --max-time 15 --retry 2 --retry-connrefused \
+            -w '%{http_code} %{redirect_url}' "$url") || {
+            echo "::error::Could not reach $url to check its Cloudflare Access login."
+            exit 1
+          }
+          status=${out%% *}
+          location=${out#* }
+          host=${location#https://}
+          host=${host%%[/?#]*}
+          if [[ "$status" != 3* || "$host" != "$ACCESS_TEAM.cloudflareaccess.com" ]]; then
+            echo "::error::$url answered $status${location:+ → $location}, not a redirect to the $ACCESS_TEAM.cloudflareaccess.com login. Refusing to deploy without Cloudflare Access in front (docs/deploy.md §A)."
+            exit 1
+          fi
+          echo "$url redirects to the Cloudflare Access login."
+
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v4
         with:

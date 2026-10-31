@@ -3,11 +3,15 @@
 A checklist, in order, mirroring quiz-app's. **Access is set up before anything
 is deployed**, so `/graph` is never publicly reachable.
 
-> **The repo is already safe to push to.** The API job refuses to run while
-> `backend/wrangler.jsonc` holds the `REPLACE_AFTER_d1_create` placeholder, and
-> the frontend job waits for the API job. Until §B is done, every push to `main`
-> runs the tests and then stops with a red "Check the D1 database_id is set".
-> Neither check knows whether Access exists, so do §A first.
+> **The repo is already safe to push to.** Both deploy jobs first refuse to run
+> unless `https://akshayprabhakant.com/graph` answers with a redirect to the
+> `<team>.cloudflareaccess.com` login, so until §A is done every push to `main`
+> runs the tests and then stops with a red "Check the path is behind the
+> Cloudflare Access login". That check only probes `/graph`; the `graph/*`
+> destination in §A step 2 is still on you. Next, the API job refuses to run
+> while `backend/wrangler.jsonc` holds the `REPLACE_AFTER_d1_create`
+> placeholder, and the frontend job waits for the API job, so until §B is done
+> pushes stop at "Check the D1 database_id is set".
 
 Topology:
 
