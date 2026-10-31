@@ -1,0 +1,17 @@
+[project]
+name = "graph-notes-backend"
+version = "0.1.0"
+description = "Python Cloudflare Worker serving the read-only /graph/api over a D1 mirror of canvas/*.canvas."
+requires-python = ">=3.11"
+
+# A PEP 735 group, not an optional extra: `uv run` installs the `dev` group by
+# default, which is what lets `uv run pywrangler deploy` find pywrangler.
+[dependency-groups]
+dev = [
+  "workers-py",
+  "pytest>=8",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["test"]

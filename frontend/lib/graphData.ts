@@ -1,0 +1,72 @@
+/**
+ * Loading the graph with an offline copy.
+ *
+ * The page renders the cached copy first, then asks the network. Only a response
+ * that is a 200 *and* parses as JSON replaces the cache, so a failed or half-done
+ * download never costs the copy already on the phone. Behind Cloudflare Access an
+ * expired session shows up as a redirect (fetched with `redirect: 'manual'`, so it
+ * is an `opaqueredirect`) or a 401/403; that keeps the cache and asks to sign in.
+ */
+export const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? '';
+const DATA_CACHE = 'graph-data-v1';
+
+export type Fresh<T> =
+  | { kind: 'ok'; data: T }
+  | { kind: 'signin' }
+  | { kind: 'offline' }
+  | { kind: 'error'; message: string };
+
+export const graphsUrl = () => `${API_BASE}/graph/api/graphs`;
+export const graphUrl = (slug: string) => `${API_BASE}/graph/api/graphs/${encodeURIComponent(slug)}`;
+
+/** What a finished fetch means for the viewer, before the body is read. */
+export function classifyResponse(res: { type: string; status: number; ok: boolean }): 'ok' | 'signin' | 'error' {
+  if (res.type === 'opaqueredirect' || res.status === 401 || res.status === 403) return 'signin';
+  return res.ok ? 'ok' : 'error';
+}
+
+async function openCache(): Promise<Cache | null> {
+  try {
+    return typeof caches === 'undefined' ? null : await caches.open(DATA_CACHE);
+  } catch {
+    return null; // private mode or storage blocked: run without the offline copy
+  }
+}
+
+export async function readCached<T>(url: string): Promise<T | null> {
+  const cache = await openCache();
+  const hit = await cache?.match(url);
+  if (!hit) return null;
+  try {
+    return (await hit.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchFresh<T>(url: string): Promise<Fresh<T>> {
+  let res: Response;
+  try {
+    res = await fetch(url, { redirect: 'manual', credentials: 'same-origin', cache: 'no-store' });
+  } catch {
+    return { kind: 'offline' };
+  }
+  const verdict = classifyResponse(res);
+  if (verdict === 'signin') return { kind: 'signin' };
+  if (verdict === 'error') return { kind: 'error', message: `HTTP ${res.status}` };
+  let text: string;
+  let data: T;
+  try {
+    text = await res.text();
+    data = JSON.parse(text) as T;
+  } catch {
+    // A body cut off mid-download, or an HTML page (Access's login) with a 200.
+    return res.headers.get('content-type')?.includes('text/html')
+      ? { kind: 'signin' }
+      : { kind: 'error', message: 'unreadable response' };
+  }
+  const cache = await openCache();
+  await cache?.put(url, new Response(text, { headers: { 'content-type': 'application/json' } }));
+  return { kind: 'ok', data };
+}
+

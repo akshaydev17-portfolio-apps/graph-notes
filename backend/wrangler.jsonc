@@ -1,0 +1,26 @@
+{
+	"$schema": "../frontend/node_modules/wrangler/config-schema.json",
+	"name": "graph-notes-backend",
+	"main": "entry.py",
+	"compatibility_flags": [
+		"python_workers"
+	],
+	"compatibility_date": "2026-10-08",
+	// Reachable only through the custom domain.
+	"workers_dev": false,
+	"routes": [
+		// Under /graph/ on purpose: ai-chat-archive owns the site-wide /api/*.
+		{
+			"pattern": "akshayprabhakant.com/graph/api/*",
+			"zone_name": "akshayprabhakant.com"
+		}
+	],
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "graph-notes",
+			// CI refuses to deploy while this placeholder is here (docs/deploy.md §B).
+			"database_id": "REPLACE_AFTER_d1_create"
+		}
+	]
+}

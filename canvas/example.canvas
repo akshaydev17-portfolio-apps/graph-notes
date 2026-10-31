@@ -1,0 +1,20 @@
+{
+	"nodes": [
+		{"id":"grp-backend","type":"group","x":-40,"y":-60,"width":620,"height":360,"label":"Backend","color":"5"},
+		{"id":"grp-later","type":"group","x":700,"y":360,"width":380,"height":240,"label":"Later","collapsed":true},
+		{"id":"api","type":"text","x":0,"y":0,"width":240,"height":110,"text":"## Read API\nServes `/graph/api/*` from D1.\n#auth","color":"4"},
+		{"id":"ingest","type":"text","x":300,"y":0,"width":240,"height":110,"text":"## Ingest\nCanvas files → SQL → D1, run by CI.\n#pipeline"},
+		{"id":"d1","type":"text","x":150,"y":170,"width":240,"height":90,"text":"## D1\nThe structured mirror.\n#pipeline #storage","styleAttributes":{"shape":"database"}},
+		{"id":"access","type":"text","x":-360,"y":0,"width":240,"height":110,"text":"## Cloudflare Access\nEmail login in front of `/graph/*`.\n#auth","color":"1","styleAttributes":{"border":"dashed"}},
+		{"id":"canvas","type":"text","x":700,"y":0,"width":260,"height":120,"text":"## Obsidian Canvas\nThe source of truth, edited on the Mac.\n#pipeline #authoring"},
+		{"id":"pwa","type":"text","x":300,"y":400,"width":240,"height":110,"text":"## PWA\nInstalled on the phone; works offline.\n#viewer"},
+		{"id":"plugin","type":"text","x":740,"y":420,"width":300,"height":120,"text":"## Obsidian outline plugin\nDraws cluster outlines on the Mac.\n#authoring"}
+	],
+	"edges": [
+		{"id":"e1","fromNode":"canvas","fromSide":"left","toNode":"ingest","toSide":"right","label":"pushed to main"},
+		{"id":"e2","fromNode":"ingest","fromSide":"bottom","toNode":"d1","toSide":"right","label":"writes","color":"1"},
+		{"id":"e3","fromNode":"api","fromSide":"bottom","toNode":"d1","toSide":"left","label":"reads","styleAttributes":{"path":"dashed"}},
+		{"id":"e4","fromNode":"access","fromSide":"right","toNode":"api","toSide":"left","label":"guards","styleAttributes":{"path":"dotted"},"fromEnd":"arrow"},
+		{"id":"e5","fromNode":"pwa","fromSide":"top","toNode":"api","toSide":"bottom","label":"fetches","styleAttributes":{"pathfindingMethod":"square"}}
+	]
+}

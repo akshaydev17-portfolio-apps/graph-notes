@@ -1,0 +1,43 @@
+# graph-notes
+
+A personal knowledge graph at **akshayprabhakant.com/graph**.
+
+- **Edit** on the Mac in Obsidian Canvas + Advanced Canvas: the files in
+  [`canvas/`](canvas/) are the source of truth. Claude can edit them directly
+  (they are [JSON Canvas](https://jsoncanvas.org/spec/1.0/)).
+- **Push to `main`**: CI validates the canvases, rebuilds the D1 mirror from them,
+  and redeploys only `/graph` (the API at `/graph/api/*` and the viewer).
+- **Read** anywhere, including offline, from the installed PWA on iOS or Android.
+
+## Writing a graph
+
+| You want | Write in the canvas |
+|---|---|
+| A note | A text card; Markdown body |
+| Clusters (overlapping allowed) | `#tags` alone on the card's **last line**, e.g. `#backend #auth` |
+| A cluster drawn as a box | A labelled group; every card wholly inside it joins the cluster named by the label |
+| A collapsible region | A group; Advanced Canvas's collapse is respected, and the viewer can toggle it |
+| A relationship | An edge: label, color, `path` (solid/dashed/dotted), arrows |
+
+Each `canvas/<slug>.canvas` is one graph, picked with the selector (or
+`/graph/?g=<slug>`). Slugs are lowercase letters, digits and `-`.
+
+## Layout
+
+```
+canvas/      the .canvas files (source of truth)
+backend/     Python Worker: read-only /graph/api/*, migrations, ingest.py (canvas -> D1 SQL)
+frontend/    Next.js static export (basePath /graph), React Flow viewer, PWA service worker
+akshay-docs/superpowers/   spec and phased plan
+docs/deploy.md             one-time Cloudflare setup
+```
+
+## Local development
+
+```sh
+cd backend && python3 local_server.py          # API from ../canvas on :8787
+cd frontend && npm ci && NEXT_PUBLIC_API_BASE=http://127.0.0.1:8787 npm run dev
+```
+
+Tests: `cd backend && uv run pytest`, `cd frontend && npm run test:lib && npm run test:worker`.
+Validate canvases: `cd backend && python3 ingest.py --check ../canvas`.

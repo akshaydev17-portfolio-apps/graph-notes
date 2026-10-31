@@ -1,0 +1,24 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "graph-notes-frontend",
+  "main": "worker.js",
+  "compatibility_date": "2026-10-10",
+
+  // Answers on the graph's paths only; /graph/api/* is the Python Worker (the
+  // more specific route wins) and the rest of the site is untouched.
+  "workers_dev": false,
+  "routes": [
+    // The bare path needs its own entry: `graph/*` does not match /graph itself.
+    { "pattern": "akshayprabhakant.com/graph", "zone_name": "akshayprabhakant.com" },
+    { "pattern": "akshayprabhakant.com/graph/*", "zone_name": "akshayprabhakant.com" }
+    // No /_next/* route: basePath keeps the chunks under /graph/_next/.
+  ],
+
+  // The static export plus out/sw.js (`npm run build`). `run_worker_first` so the
+  // /graph prefix is always stripped before the assets lookup.
+  "assets": {
+    "directory": "./out",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  }
+}

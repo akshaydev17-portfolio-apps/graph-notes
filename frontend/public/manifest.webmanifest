@@ -1,0 +1,16 @@
+{
+  "name": "Graph notes",
+  "short_name": "Graph",
+  "description": "Personal knowledge graph, readable offline",
+  "id": "/graph/",
+  "start_url": "/graph/",
+  "scope": "/graph/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#0f172a",
+  "icons": [
+    { "src": "/graph/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/graph/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/graph/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
