@@ -144,8 +144,10 @@ jobs:
 
           PERMISSION = "Access: Apps and Policies · Read"
           target = os.environ["ACCESS_HOST"].lower() + os.environ["ACCESS_PATH"]
-          token = os.environ.get("CLOUDFLARE_API_TOKEN", "")
-          account = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "")
+          # Stripped: a secret pasted with a trailing newline makes http.client
+          # reject the Authorization header ("Invalid header value").
+          token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
+          account = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
 
           def refuse(message):
               print(f"::error::{message} Refusing to deploy without Cloudflare Access in front (docs/deploy.md §A).")
@@ -369,8 +371,10 @@ jobs:
 
           PERMISSION = "Access: Apps and Policies · Read"
           target = os.environ["ACCESS_HOST"].lower() + os.environ["ACCESS_PATH"]
-          token = os.environ.get("CLOUDFLARE_API_TOKEN", "")
-          account = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "")
+          # Stripped: a secret pasted with a trailing newline makes http.client
+          # reject the Authorization header ("Invalid header value").
+          token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
+          account = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
 
           def refuse(message):
               print(f"::error::{message} Refusing to deploy without Cloudflare Access in front (docs/deploy.md §A).")
