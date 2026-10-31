@@ -105,32 +105,102 @@ jobs:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     environment: production
     steps:
-      # Refuse to deploy unless /graph redirects to the Cloudflare Access login.
-      # Only /graph itself is probed: the Access app must also carry the graph/*
-      # destination (covering /graph/api/*), see docs/deploy.md §A.
+      # Refuse to deploy unless a Cloudflare Access application with an Allow
+      # policy covers /graph. Asks the Cloudflare API, not the site: Cloudflare
+      # answers GitHub's runners with a bare 403 instead of the login redirect.
+      # The token needs the account permission "Access: Apps and Policies" ·
+      # Read on top of the deploy permissions (docs/deploy.md §D).
+      # Only /graph itself is checked: the Access app must also carry the
+      # graph/* destination (covering /graph/api/*), see docs/deploy.md §A.
       # Until the Access app for /graph exists this fails every deploy, which is
       # intended. One step on purpose: it is meant to become
       # `npx -y @akshaydev17/portfolio-app@<version> verify --path "$ACCESS_PATH"`.
-      - name: Check the path is behind the Cloudflare Access login
+      #
+      # Response shapes, from Cloudflare's API reference:
+      # - List Access applications, GET /accounts/{account_id}/access/apps
+      #   https://developers.cloudflare.com/api/resources/zero_trust/subresources/access/subresources/applications/methods/list/
+      #   result[]: type ("self_hosted"), destinations[] ({type: "public", uri}),
+      #   domain and the deprecated self_hosted_domains[], policies[] ({id, decision, ...});
+      #   paginated by page and per_page (at most 1000).
+      # - Get a reusable Access policy, GET /accounts/{account_id}/access/policies/{policy_id}
+      #   https://developers.cloudflare.com/api/resources/zero_trust/subresources/access/subresources/policies/methods/get/
+      #   result: {id, decision ("allow" | "deny" | "non_identity" | "bypass"), ...}
+      - name: Check the path is behind Cloudflare Access
         env:
-          ACCESS_TEAM: shiny-moon-6b37
+          ACCESS_HOST: akshayprabhakant.com
           ACCESS_PATH: /graph
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        shell: python3 {0}
         run: |
-          url="https://akshayprabhakant.com$ACCESS_PATH"
-          out=$(curl -sS -o /dev/null --max-time 15 --retry 2 --retry-connrefused \
-            -w '%{http_code} %{redirect_url}' "$url") || {
-            echo "::error::Could not reach $url to check its Cloudflare Access login."
-            exit 1
-          }
-          status=${out%% *}
-          location=${out#* }
-          host=${location#https://}
-          host=${host%%[/?#]*}
-          if [[ "$status" != 3* || "$host" != "$ACCESS_TEAM.cloudflareaccess.com" ]]; then
-            echo "::error::$url answered $status${location:+ → $location}, not a redirect to the $ACCESS_TEAM.cloudflareaccess.com login. Refusing to deploy without Cloudflare Access in front (docs/deploy.md §A)."
-            exit 1
-          fi
-          echo "$url redirects to the Cloudflare Access login."
+          import json, os, sys, urllib.error, urllib.request
+
+          PERMISSION = "Access: Apps and Policies · Read"
+          target = os.environ["ACCESS_HOST"].lower() + os.environ["ACCESS_PATH"]
+          token = os.environ.get("CLOUDFLARE_API_TOKEN", "")
+          account = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "")
+
+          def refuse(message):
+              print(f"::error::{message} Refusing to deploy without Cloudflare Access in front (docs/deploy.md §A).")
+              sys.exit(1)
+
+          if not token or not account:
+              refuse("CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set in the production environment (docs/deploy.md §D).")
+
+          def get(path):
+              request = urllib.request.Request(
+                  f"https://api.cloudflare.com/client/v4/accounts/{account}{path}",
+                  headers={"Authorization": f"Bearer {token}"})
+              try:
+                  with urllib.request.urlopen(request, timeout=20) as response:
+                      body = json.load(response)
+              except urllib.error.HTTPError as error:
+                  try:
+                      body = json.load(error)
+                  except ValueError:
+                      body = {"errors": [{"message": f"HTTP {error.code}"}]}
+                  if error.code in (401, 403) or any(e.get("code") == 10000 for e in body.get("errors", [])):
+                      refuse(f"The deploy token cannot read Cloudflare Access (HTTP {error.code}). Add the account permission '{PERMISSION}' to it (My Profile → API Tokens → edit the token), then re-run.")
+              except (urllib.error.URLError, TimeoutError, ValueError) as error:
+                  refuse(f"Could not reach the Cloudflare API to check Access for {target}: {error}.")
+              if not body.get("success"):
+                  messages = "; ".join(e.get("message", "") for e in body.get("errors", [])) or "no error message"
+                  refuse(f"The Cloudflare API refused {path.split('?')[0]}: {messages}.")
+              return body
+
+          def covers(uri):
+              host, slash, path = uri.partition("/")
+              uri = host.lower() + slash + path
+              return uri == target or (uri.endswith("/*") and target.startswith(uri[:-1]))
+
+          def destinations(app):
+              uris = [d.get("uri", "") for d in app.get("destinations") or [] if d.get("type", "public") == "public"]
+              return uris + [app.get("domain") or ""] + (app.get("self_hosted_domains") or [])
+
+          def decision(policy):
+              if isinstance(policy, dict) and "decision" in policy:
+                  return policy["decision"]
+              policy_id = policy["id"] if isinstance(policy, dict) else policy
+              return get(f"/access/policies/{policy_id}")["result"].get("decision")
+
+          apps, page = [], 1
+          while True:
+              body = get(f"/access/apps?per_page=1000&page={page}")
+              result = body.get("result") or []
+              apps += result
+              if len(result) < 1000 or page >= (body.get("result_info") or {}).get("total_pages", page + 1):
+                  break
+              page += 1
+
+          covering = [app for app in apps if app.get("type") == "self_hosted" and any(covers(u) for u in destinations(app))]
+          if not covering:
+              refuse(f"No self-hosted Cloudflare Access application covers {target}.")
+          for app in covering:
+              if any(decision(p) == "allow" for p in app.get("policies") or []):
+                  print(f"{target} is covered by the Cloudflare Access application '{app.get('name', app.get('id'))}' with an Allow policy.")
+                  sys.exit(0)
+          names = ", ".join(f"'{app.get('name', app.get('id'))}'" for app in covering)
+          refuse(f"The Cloudflare Access application covering {target} ({names}) has no Allow policy.")
 
       - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@v6
@@ -238,32 +308,102 @@ jobs:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     environment: production
     steps:
-      # Refuse to deploy unless /graph redirects to the Cloudflare Access login.
-      # Only /graph itself is probed: the Access app must also carry the graph/*
-      # destination (covering /graph/api/*), see docs/deploy.md §A.
+      # Refuse to deploy unless a Cloudflare Access application with an Allow
+      # policy covers /graph. Asks the Cloudflare API, not the site: Cloudflare
+      # answers GitHub's runners with a bare 403 instead of the login redirect.
+      # The token needs the account permission "Access: Apps and Policies" ·
+      # Read on top of the deploy permissions (docs/deploy.md §D).
+      # Only /graph itself is checked: the Access app must also carry the
+      # graph/* destination (covering /graph/api/*), see docs/deploy.md §A.
       # Until the Access app for /graph exists this fails every deploy, which is
       # intended. One step on purpose: it is meant to become
       # `npx -y @akshaydev17/portfolio-app@<version> verify --path "$ACCESS_PATH"`.
-      - name: Check the path is behind the Cloudflare Access login
+      #
+      # Response shapes, from Cloudflare's API reference:
+      # - List Access applications, GET /accounts/{account_id}/access/apps
+      #   https://developers.cloudflare.com/api/resources/zero_trust/subresources/access/subresources/applications/methods/list/
+      #   result[]: type ("self_hosted"), destinations[] ({type: "public", uri}),
+      #   domain and the deprecated self_hosted_domains[], policies[] ({id, decision, ...});
+      #   paginated by page and per_page (at most 1000).
+      # - Get a reusable Access policy, GET /accounts/{account_id}/access/policies/{policy_id}
+      #   https://developers.cloudflare.com/api/resources/zero_trust/subresources/access/subresources/policies/methods/get/
+      #   result: {id, decision ("allow" | "deny" | "non_identity" | "bypass"), ...}
+      - name: Check the path is behind Cloudflare Access
         env:
-          ACCESS_TEAM: shiny-moon-6b37
+          ACCESS_HOST: akshayprabhakant.com
           ACCESS_PATH: /graph
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        shell: python3 {0}
         run: |
-          url="https://akshayprabhakant.com$ACCESS_PATH"
-          out=$(curl -sS -o /dev/null --max-time 15 --retry 2 --retry-connrefused \
-            -w '%{http_code} %{redirect_url}' "$url") || {
-            echo "::error::Could not reach $url to check its Cloudflare Access login."
-            exit 1
-          }
-          status=${out%% *}
-          location=${out#* }
-          host=${location#https://}
-          host=${host%%[/?#]*}
-          if [[ "$status" != 3* || "$host" != "$ACCESS_TEAM.cloudflareaccess.com" ]]; then
-            echo "::error::$url answered $status${location:+ → $location}, not a redirect to the $ACCESS_TEAM.cloudflareaccess.com login. Refusing to deploy without Cloudflare Access in front (docs/deploy.md §A)."
-            exit 1
-          fi
-          echo "$url redirects to the Cloudflare Access login."
+          import json, os, sys, urllib.error, urllib.request
+
+          PERMISSION = "Access: Apps and Policies · Read"
+          target = os.environ["ACCESS_HOST"].lower() + os.environ["ACCESS_PATH"]
+          token = os.environ.get("CLOUDFLARE_API_TOKEN", "")
+          account = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "")
+
+          def refuse(message):
+              print(f"::error::{message} Refusing to deploy without Cloudflare Access in front (docs/deploy.md §A).")
+              sys.exit(1)
+
+          if not token or not account:
+              refuse("CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set in the production environment (docs/deploy.md §D).")
+
+          def get(path):
+              request = urllib.request.Request(
+                  f"https://api.cloudflare.com/client/v4/accounts/{account}{path}",
+                  headers={"Authorization": f"Bearer {token}"})
+              try:
+                  with urllib.request.urlopen(request, timeout=20) as response:
+                      body = json.load(response)
+              except urllib.error.HTTPError as error:
+                  try:
+                      body = json.load(error)
+                  except ValueError:
+                      body = {"errors": [{"message": f"HTTP {error.code}"}]}
+                  if error.code in (401, 403) or any(e.get("code") == 10000 for e in body.get("errors", [])):
+                      refuse(f"The deploy token cannot read Cloudflare Access (HTTP {error.code}). Add the account permission '{PERMISSION}' to it (My Profile → API Tokens → edit the token), then re-run.")
+              except (urllib.error.URLError, TimeoutError, ValueError) as error:
+                  refuse(f"Could not reach the Cloudflare API to check Access for {target}: {error}.")
+              if not body.get("success"):
+                  messages = "; ".join(e.get("message", "") for e in body.get("errors", [])) or "no error message"
+                  refuse(f"The Cloudflare API refused {path.split('?')[0]}: {messages}.")
+              return body
+
+          def covers(uri):
+              host, slash, path = uri.partition("/")
+              uri = host.lower() + slash + path
+              return uri == target or (uri.endswith("/*") and target.startswith(uri[:-1]))
+
+          def destinations(app):
+              uris = [d.get("uri", "") for d in app.get("destinations") or [] if d.get("type", "public") == "public"]
+              return uris + [app.get("domain") or ""] + (app.get("self_hosted_domains") or [])
+
+          def decision(policy):
+              if isinstance(policy, dict) and "decision" in policy:
+                  return policy["decision"]
+              policy_id = policy["id"] if isinstance(policy, dict) else policy
+              return get(f"/access/policies/{policy_id}")["result"].get("decision")
+
+          apps, page = [], 1
+          while True:
+              body = get(f"/access/apps?per_page=1000&page={page}")
+              result = body.get("result") or []
+              apps += result
+              if len(result) < 1000 or page >= (body.get("result_info") or {}).get("total_pages", page + 1):
+                  break
+              page += 1
+
+          covering = [app for app in apps if app.get("type") == "self_hosted" and any(covers(u) for u in destinations(app))]
+          if not covering:
+              refuse(f"No self-hosted Cloudflare Access application covers {target}.")
+          for app in covering:
+              if any(decision(p) == "allow" for p in app.get("policies") or []):
+                  print(f"{target} is covered by the Cloudflare Access application '{app.get('name', app.get('id'))}' with an Allow policy.")
+                  sys.exit(0)
+          names = ", ".join(f"'{app.get('name', app.get('id'))}'" for app in covering)
+          refuse(f"The Cloudflare Access application covering {target} ({names}) has no Allow policy.")
 
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v4
