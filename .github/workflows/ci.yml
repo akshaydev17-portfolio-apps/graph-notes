@@ -105,8 +105,9 @@ jobs:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     environment: production
     steps:
-      # Refuse to deploy unless Cloudflare Access already guards the path, so a
-      # deploy can never put the app live without the login in front of it.
+      # Refuse to deploy unless /graph redirects to the Cloudflare Access login.
+      # Only /graph itself is probed: the Access app must also carry the graph/*
+      # destination (covering /graph/api/*), see docs/deploy.md §A.
       # Until the Access app for /graph exists this fails every deploy, which is
       # intended. One step on purpose: it is meant to become
       # `npx -y @akshaydev17/portfolio-app@<version> verify --path "$ACCESS_PATH"`.
@@ -123,7 +124,8 @@ jobs:
           }
           status=${out%% *}
           location=${out#* }
-          host=$(printf '%s' "$location" | sed -E 's#^https://([^/?#]+).*#\1#')
+          host=${location#https://}
+          host=${host%%[/?#]*}
           if [[ "$status" != 3* || "$host" != "$ACCESS_TEAM.cloudflareaccess.com" ]]; then
             echo "::error::$url answered $status${location:+ → $location}, not a redirect to the $ACCESS_TEAM.cloudflareaccess.com login. Refusing to deploy without Cloudflare Access in front (docs/deploy.md §A)."
             exit 1
@@ -236,8 +238,9 @@ jobs:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     environment: production
     steps:
-      # Refuse to deploy unless Cloudflare Access already guards the path, so a
-      # deploy can never put the app live without the login in front of it.
+      # Refuse to deploy unless /graph redirects to the Cloudflare Access login.
+      # Only /graph itself is probed: the Access app must also carry the graph/*
+      # destination (covering /graph/api/*), see docs/deploy.md §A.
       # Until the Access app for /graph exists this fails every deploy, which is
       # intended. One step on purpose: it is meant to become
       # `npx -y @akshaydev17/portfolio-app@<version> verify --path "$ACCESS_PATH"`.
@@ -254,7 +257,8 @@ jobs:
           }
           status=${out%% *}
           location=${out#* }
-          host=$(printf '%s' "$location" | sed -E 's#^https://([^/?#]+).*#\1#')
+          host=${location#https://}
+          host=${host%%[/?#]*}
           if [[ "$status" != 3* || "$host" != "$ACCESS_TEAM.cloudflareaccess.com" ]]; then
             echo "::error::$url answered $status${location:+ → $location}, not a redirect to the $ACCESS_TEAM.cloudflareaccess.com login. Refusing to deploy without Cloudflare Access in front (docs/deploy.md §A)."
             exit 1
