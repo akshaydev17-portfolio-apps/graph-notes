@@ -1,8 +1,9 @@
 'use client';
 
 /**
- * /graph/ — the one page. Picks a graph (`?g=<slug>`, else the last one viewed,
- * else the first), keeps `?g=` in step with a picked graph, shows the cached copy at once, then refreshes from the network.
+ * /graph/ — the one page. Picks a graph (`?g=<slug>`, else the last one picked,
+ * else the first), keeps `?g=` in step with the picker, shows the cached copy at
+ * once, then refreshes from the network.
  */
 import { ReactFlowProvider } from '@xyflow/react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
