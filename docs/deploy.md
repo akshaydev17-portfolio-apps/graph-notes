@@ -3,15 +3,16 @@
 A checklist, in order, mirroring quiz-app's. **Access is set up before anything
 is deployed**, so `/graph` is never publicly reachable.
 
-> **The repo is already safe to push to.** Both deploy jobs first refuse to run
-> unless `https://akshayprabhakant.com/graph` answers with a redirect to the
-> `<team>.cloudflareaccess.com` login, so until §A is done every push to `main`
-> runs the tests and then stops with a red "Check the path is behind the
-> Cloudflare Access login". That check only probes `/graph`; the `graph/*`
-> destination in §A step 2 is still on you. Next, the API job refuses to run
-> while `backend/wrangler.jsonc` holds the `REPLACE_AFTER_d1_create`
-> placeholder, and the frontend job waits for the API job, so until §B is done
-> pushes stop at "Check the D1 database_id is set".
+> **The repo is already safe to push to.** Both deploy jobs first ask the
+> Cloudflare API whether the most specific self-hosted Access application
+> covering `akshayprabhakant.com/graph` has an Allow policy and no Bypass
+> policy, and refuse to run otherwise, so until §A
+> and §D are done every push to `main` runs the tests and then stops with a red
+> "Check the path is behind Cloudflare Access". That check only looks at
+> `/graph`; the `graph/*` destination in §A step 2 is still on you. Next, the
+> API job refuses to run while `backend/wrangler.jsonc` holds the
+> `REPLACE_AFTER_d1_create` placeholder, and the frontend job waits for the API
+> job, so until §B is done pushes stop at "Check the D1 database_id is set".
 
 Topology:
 
@@ -73,8 +74,12 @@ secrets:
 
 - `CLOUDFLARE_API_TOKEN`: the same token quiz-app uses works if it has
   **Account · D1 · Edit**, **Account · Workers Scripts · Edit** and
-  **Zone · Workers Routes · Edit** on `akshayprabhakant.com`. CI checks the D1
-  permission before relying on it.
+  **Zone · Workers Routes · Edit** on `akshayprabhakant.com`, plus
+  **Account · Access: Apps and Policies · Read** for the Access check. CI checks
+  the D1 and Access permissions before relying on them. To add one to an
+  existing token: My Profile → API Tokens → Edit on that token → Add more →
+  Account / the permission / Read → Continue to summary → Update token. The
+  token value does not change, so the GitHub secret stays as it is.
 - `CLOUDFLARE_ACCOUNT_ID`.
 
 ## E. First deploy
