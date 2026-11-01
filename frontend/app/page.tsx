@@ -1,8 +1,9 @@
 'use client';
 
 /**
- * /graph/ — the one page. Picks a graph (`?g=<slug>`, else the last one viewed,
- * else the first), shows the cached copy at once, then refreshes from the network.
+ * /graph/ — the one page. Picks a graph (`?g=<slug>`, else the last one picked,
+ * else the first), keeps `?g=` in step with the picker, shows the cached copy at
+ * once, then refreshes from the network.
  */
 import { ReactFlowProvider } from '@xyflow/react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -12,6 +13,7 @@ import remarkGfm from 'remark-gfm';
 import { GraphView } from '@/components/GraphView';
 import { clusterColor, clustersByNode, hiddenNodeIds, type Graph, type GraphSummary } from '@/lib/graph';
 import { fetchFresh, graphUrl, graphsUrl, readCached, type Fresh } from '@/lib/graphData';
+import { chooseGraph, withGraphParam } from '@/lib/graphSelection';
 import { applyUpdate, registerServiceWorker } from '@/lib/serviceWorker';
 
 const LAST_GRAPH_KEY = 'graph-notes:last-graph';
@@ -36,9 +38,12 @@ function remember(slug: string) {
   }
 }
 
-function pickSlug(list: GraphSummary[]): string | null {
-  const wanted = new URLSearchParams(window.location.search).get('g') ?? remembered();
-  return list.find((g) => g.slug === wanted)?.slug ?? list[0]?.slug ?? null;
+function showInUrl(slug: string) {
+  window.history.replaceState(window.history.state, '', withGraphParam(window.location.href, slug));
+}
+
+function chooseOnLoad(list: GraphSummary[]) {
+  return chooseGraph(list, new URLSearchParams(window.location.search).get('g'), remembered());
 }
 
 function formatDate(iso: string | undefined): string {
@@ -72,13 +77,18 @@ export default function Page() {
     (async () => {
       const cached = await readCached<{ graphs: GraphSummary[] }>(graphsUrl());
       if (cached) {
+        const choice = chooseOnLoad(cached.graphs);
+        if (choice?.remember) remember(choice.slug);
         setList(cached.graphs);
-        setSlug((s) => s ?? pickSlug(cached.graphs));
+        setSlug(choice?.slug ?? null);
       }
       const fresh = await fetchFresh<{ graphs: GraphSummary[] }>(graphsUrl());
       if (fresh.kind === 'ok') {
+        const choice = chooseOnLoad(fresh.data.graphs);
+        if (choice?.remember) remember(choice.slug);
+        if (choice?.rewriteUrl) showInUrl(choice.slug);
         setList(fresh.data.graphs);
-        setSlug((s) => (s && fresh.data.graphs.some((g) => g.slug === s) ? s : pickSlug(fresh.data.graphs)));
+        setSlug(choice?.slug ?? null);
       } else {
         setSync(fresh.kind);
       }
@@ -88,7 +98,7 @@ export default function Page() {
   // The chosen graph: cached first, then fresh.
   useEffect(() => {
     if (!slug) return;
-    remember(slug);
+    setShownClusters(new Set());
     let live = true;
     const show = (g: Graph) => {
       if (!live) return;
@@ -141,7 +151,8 @@ export default function Page() {
           className="graph-picker"
           value={slug ?? ''}
           onChange={(e) => {
-            setShownClusters(new Set());
+            remember(e.target.value);
+            showInUrl(e.target.value);
             setSlug(e.target.value);
           }}
           aria-label="Graph"
