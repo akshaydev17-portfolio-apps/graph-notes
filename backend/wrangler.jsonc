@@ -19,7 +19,7 @@
 		{
 			"binding": "DB",
 			"database_name": "graph-notes",
-			// CI refuses to deploy while this placeholder is here (docs/deploy.md §B).
+			// CI refuses to deploy while this holds the REPLACE_AFTER_d1_create placeholder (docs/deploy.md §B).
 			"database_id": "3a5a38a6-7030-40a0-98b1-1c0d9e5f93f7"
 		}
 	]
