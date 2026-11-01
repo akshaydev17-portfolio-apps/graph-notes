@@ -2,7 +2,7 @@
 
 /**
  * /graph/ — the one page. Picks a graph (`?g=<slug>`, else the last one viewed,
- * else the first), shows the cached copy at once, then refreshes from the network.
+ * else the first), keeps `?g=` in step with it, shows the cached copy at once, then refreshes from the network.
  */
 import { ReactFlowProvider } from '@xyflow/react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -12,6 +12,7 @@ import remarkGfm from 'remark-gfm';
 import { GraphView } from '@/components/GraphView';
 import { clusterColor, clustersByNode, hiddenNodeIds, type Graph, type GraphSummary } from '@/lib/graph';
 import { fetchFresh, graphUrl, graphsUrl, readCached, type Fresh } from '@/lib/graphData';
+import { chooseGraph, withGraphParam } from '@/lib/graphSelection';
 import { applyUpdate, registerServiceWorker } from '@/lib/serviceWorker';
 
 const LAST_GRAPH_KEY = 'graph-notes:last-graph';
@@ -36,9 +37,16 @@ function remember(slug: string) {
   }
 }
 
+function showInUrl(slug: string) {
+  window.history.replaceState(window.history.state, '', withGraphParam(window.location.href, slug));
+}
+
 function pickSlug(list: GraphSummary[]): string | null {
-  const wanted = new URLSearchParams(window.location.search).get('g') ?? remembered();
-  return list.find((g) => g.slug === wanted)?.slug ?? list[0]?.slug ?? null;
+  const choice = chooseGraph(list, new URLSearchParams(window.location.search).get('g'), remembered());
+  if (!choice) return null;
+  if (choice.remember) remember(choice.slug);
+  showInUrl(choice.slug);
+  return choice.slug;
 }
 
 function formatDate(iso: string | undefined): string {
@@ -88,7 +96,6 @@ export default function Page() {
   // The chosen graph: cached first, then fresh.
   useEffect(() => {
     if (!slug) return;
-    remember(slug);
     let live = true;
     const show = (g: Graph) => {
       if (!live) return;
@@ -142,6 +149,8 @@ export default function Page() {
           value={slug ?? ''}
           onChange={(e) => {
             setShownClusters(new Set());
+            remember(e.target.value);
+            showInUrl(e.target.value);
             setSlug(e.target.value);
           }}
           aria-label="Graph"
