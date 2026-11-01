@@ -93,7 +93,8 @@ ingest → API Worker → frontend Worker.
 - `https://akshayprabhakant.com/quiz` and `/chat-archives` still work (routes untouched).
 - **iPhone (Safari):** open `/graph`, sign in, Share → Add to Home Screen. Open
   from the home screen; wait for "✓ Offline ready". Turn on Airplane Mode, force-quit,
-  reopen: the graph must still draw. Then off Airplane Mode, push a canvas change,
+  reopen: the graph must still draw, and every graph in the picker must open with its
+  groups expanding and its notes opening. Then off Airplane Mode, push a canvas change,
   reopen: the graph refreshes; push a frontend change: "Update ready, tap to reload".
 - **Android (Chrome):** the same, via the Install prompt / ⋮ → Install app.
 - Let the Access session expire (or clear its cookie): the app still opens from the

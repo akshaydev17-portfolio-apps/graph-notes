@@ -12,7 +12,7 @@ import remarkGfm from 'remark-gfm';
 
 import { GraphView } from '@/components/GraphView';
 import { clusterColor, clustersByNode, hiddenNodeIds, type Graph, type GraphSummary } from '@/lib/graph';
-import { fetchFresh, graphUrl, graphsUrl, readCached, type Fresh } from '@/lib/graphData';
+import { fetchFresh, graphUrl, graphsUrl, readCached, saveGraphsForOffline, type Fresh } from '@/lib/graphData';
 import { chooseGraph, withGraphParam } from '@/lib/graphSelection';
 import { applyUpdate, registerServiceWorker } from '@/lib/serviceWorker';
 
@@ -89,6 +89,7 @@ export default function Page() {
         if (choice?.rewriteUrl) showInUrl(choice.slug);
         setList(fresh.data.graphs);
         setSlug(choice?.slug ?? null);
+        void saveGraphsForOffline(fresh.data.graphs.map((g) => g.slug).filter((s) => s !== choice?.slug));
       } else {
         setSync(fresh.kind);
       }

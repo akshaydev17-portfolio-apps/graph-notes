@@ -98,6 +98,15 @@ jobs:
         working-directory: frontend
         run: npm run build:check
 
+      # The export must link its manifest with crossorigin="use-credentials":
+      # without the Access cookie the manifest request gets the login redirect
+      # and Chrome refuses to install the app.
+      - name: Frontend — installability contract of the export
+        working-directory: frontend
+        env:
+          EXPORT_DIR: .next-build
+        run: npm run test:export
+
   deploy-api:
     name: Deploy API
     runs-on: ubuntu-latest
