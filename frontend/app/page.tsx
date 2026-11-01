@@ -2,7 +2,7 @@
 
 /**
  * /graph/ — the one page. Picks a graph (`?g=<slug>`, else the last one viewed,
- * else the first), keeps `?g=` in step with it, shows the cached copy at once, then refreshes from the network.
+ * else the first), keeps `?g=` in step with a picked graph, shows the cached copy at once, then refreshes from the network.
  */
 import { ReactFlowProvider } from '@xyflow/react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -41,12 +41,8 @@ function showInUrl(slug: string) {
   window.history.replaceState(window.history.state, '', withGraphParam(window.location.href, slug));
 }
 
-function pickSlug(list: GraphSummary[]): string | null {
-  const choice = chooseGraph(list, new URLSearchParams(window.location.search).get('g'), remembered());
-  if (!choice) return null;
-  if (choice.remember) remember(choice.slug);
-  showInUrl(choice.slug);
-  return choice.slug;
+function chooseOnLoad(list: GraphSummary[]) {
+  return chooseGraph(list, new URLSearchParams(window.location.search).get('g'), remembered());
 }
 
 function formatDate(iso: string | undefined): string {
@@ -81,12 +77,15 @@ export default function Page() {
       const cached = await readCached<{ graphs: GraphSummary[] }>(graphsUrl());
       if (cached) {
         setList(cached.graphs);
-        setSlug((s) => s ?? pickSlug(cached.graphs));
+        setSlug(chooseOnLoad(cached.graphs)?.slug ?? null);
       }
       const fresh = await fetchFresh<{ graphs: GraphSummary[] }>(graphsUrl());
       if (fresh.kind === 'ok') {
+        const choice = chooseOnLoad(fresh.data.graphs);
+        if (choice?.remember) remember(choice.slug);
+        if (choice?.rewriteUrl) showInUrl(choice.slug);
         setList(fresh.data.graphs);
-        setSlug((s) => (s && fresh.data.graphs.some((g) => g.slug === s) ? s : pickSlug(fresh.data.graphs)));
+        setSlug(choice?.slug ?? null);
       } else {
         setSync(fresh.kind);
       }
