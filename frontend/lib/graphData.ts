@@ -70,3 +70,12 @@ export async function fetchFresh<T>(url: string): Promise<Fresh<T>> {
   return { kind: 'ok', data };
 }
 
+/**
+ * Saves each graph for offline reading, so one online visit covers every graph in
+ * the list, not just the one on screen. Same rules as fetchFresh; a graph that
+ * fails keeps whatever copy it had, and nothing is reported.
+ */
+export async function saveGraphsForOffline(slugs: string[]): Promise<void> {
+  await Promise.all(slugs.map((slug) => fetchFresh(graphUrl(slug)).catch(() => undefined)));
+}
+
