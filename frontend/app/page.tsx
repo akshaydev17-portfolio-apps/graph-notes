@@ -97,6 +97,7 @@ export default function Page() {
   // The chosen graph: cached first, then fresh.
   useEffect(() => {
     if (!slug) return;
+    setShownClusters(new Set());
     let live = true;
     const show = (g: Graph) => {
       if (!live) return;
@@ -149,7 +150,6 @@ export default function Page() {
           className="graph-picker"
           value={slug ?? ''}
           onChange={(e) => {
-            setShownClusters(new Set());
             remember(e.target.value);
             showInUrl(e.target.value);
             setSlug(e.target.value);
