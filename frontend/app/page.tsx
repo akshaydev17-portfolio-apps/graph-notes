@@ -76,8 +76,10 @@ export default function Page() {
     (async () => {
       const cached = await readCached<{ graphs: GraphSummary[] }>(graphsUrl());
       if (cached) {
+        const choice = chooseOnLoad(cached.graphs);
+        if (choice?.remember) remember(choice.slug);
         setList(cached.graphs);
-        setSlug(chooseOnLoad(cached.graphs)?.slug ?? null);
+        setSlug(choice?.slug ?? null);
       }
       const fresh = await fetchFresh<{ graphs: GraphSummary[] }>(graphsUrl());
       if (fresh.kind === 'ok') {
