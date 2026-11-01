@@ -22,6 +22,21 @@ A personal knowledge graph at **akshayprabhakant.com/graph**.
 Each `canvas/<slug>.canvas` is one graph, picked with the selector (or
 `/graph/?g=<slug>`). Slugs are lowercase letters, digits and `-`.
 
+## Publishing a new or edited graph
+
+Open this repo as the Obsidian vault and pull first (`git pull`) so the push is not rejected.
+
+1. **Edit in Obsidian**: change a file in `canvas/`, or add `canvas/<slug>.canvas` for a new graph.
+2. **Check** (optional): `cd backend && python3 ingest.py --check ../canvas`.
+3. **Commit and push to `main`**:
+   ```sh
+   git add canvas && git commit -m "Update graphs" && git push
+   ```
+4. **Wait for CI** (a few minutes, in the Actions tab). When it is green the graph is live at
+   `akshayprabhakant.com/graph` (or `/graph/?g=<slug>`); the installed app picks it up the next
+   time it opens online. A canvas that fails validation fails the run and the site keeps the last
+   good version.
+
 ## Layout
 
 ```
