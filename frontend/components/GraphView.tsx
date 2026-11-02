@@ -64,7 +64,7 @@ function SideHandles() {
 
 function NoteNode({ data }: NodeProps<Node<NoteData>>) {
   const n = data.node;
-  const accent = canvasColor(n.color, 'var(--border)');
+  const accent = canvasColor(n.color, 'var(--card-line)');
   const body =
     n.type === 'text' ? <Markdown remarkPlugins={[remarkGfm]}>{n.text ?? ''}</Markdown> : <p>{noteTitle(n)}</p>;
   return (

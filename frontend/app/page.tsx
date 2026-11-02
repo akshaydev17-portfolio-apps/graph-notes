@@ -9,6 +9,7 @@ import { ReactFlowProvider } from '@xyflow/react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { ThemePicker } from 'site-themes/react';
 
 import { GraphView } from '@/components/GraphView';
 import { clusterColor, clustersByNode, hiddenNodeIds, type Graph, type GraphSummary } from '@/lib/graph';
@@ -167,6 +168,7 @@ export default function Page() {
         <button className="chip" onClick={() => setDrawerOpen((o) => !o)}>
           Clusters{graph ? ` (${graph.clusters.length})` : ''}
         </button>
+        <ThemePicker hideLabel />
       </header>
 
       <div className="status">

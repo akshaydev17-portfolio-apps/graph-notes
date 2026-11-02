@@ -55,5 +55,6 @@ cd frontend && npm ci && NEXT_PUBLIC_API_BASE=http://127.0.0.1:8787 npm run dev
 ```
 
 Tests: `cd backend && uv run pytest`, `cd frontend && npm run test:lib && npm run test:worker`;
-after `npm run build`, `npm run test:export` checks the export is installable.
+after `npm run build`, `npm run test:export` checks the export is installable and themed
+offline (boot script inline in `<head>`, themed CSS and fonts precached).
 Validate canvases: `cd backend && python3 ingest.py --check ../canvas`.
