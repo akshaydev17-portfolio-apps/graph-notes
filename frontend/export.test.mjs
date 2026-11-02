@@ -97,3 +97,25 @@ test('the app CSS never redefines a site-themes token', () => {
   const redefined = [...app.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]).filter((t) => tokens.has(t));
   assert.deepEqual(redefined, []);
 });
+
+// Font contract: site-themes' --font-mono resolves var(--font-plex-mono) on <html>.
+// next/font downloads IBM Plex Mono at build time; the export must self-host it,
+// precache it, and reference no third-party font host.
+test('IBM Plex Mono is self-hosted, defined on <html>, and precached', () => {
+  const css = readdirSync(cssDir).map((f) => readFileSync(new URL(f, cssDir), 'utf8')).join('\n');
+  const htmlClasses = (html.match(/<html\b[^>]*\bclass="([^"]*)"/) ?? [])[1]?.split(/\s+/) ?? [];
+  const definesVar = htmlClasses.some((c) => new RegExp(`\\.${c}\\s*\\{[^}]*--font-plex-mono\\s*:`).test(css));
+  assert.ok(definesVar, `no <html> class defines --font-plex-mono (classes: ${htmlClasses.join(' ')})`);
+
+  const faces = [...css.matchAll(/@font-face\s*\{[^}]*\}/g)].map((m) => m[0]).filter((f) => /IBM Plex Mono/.test(f));
+  assert.ok(faces.length > 0, 'no @font-face for IBM Plex Mono in the exported CSS');
+  const srcs = faces.flatMap((f) => [...f.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/g)].map((m) => m[1]));
+  assert.ok(srcs.length > 0);
+  const { urls } = precacheList(fileURLToPath(out));
+  for (const src of srcs) {
+    assert.ok(src.startsWith('/graph/_next/static/media/'), `font not self-hosted: ${src}`);
+    assert.ok(existsSync(new URL(src.slice('/graph/'.length), out)), `${src} missing from the export`);
+    assert.ok(urls.includes(src), `${src} is not precached`);
+  }
+  assert.doesNotMatch(html + css, /fonts\.(googleapis|gstatic)\.com/);
+});

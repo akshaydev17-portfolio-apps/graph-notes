@@ -78,7 +78,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .sheet {
   position: absolute; z-index: 20; left: 0; right: 0; bottom: 0; max-height: 60vh; overflow: auto;
   padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); background: var(--card);
-  border-top: 1px solid var(--border); border-radius: 16px 16px 0 0; box-shadow: 0 -8px 30px rgb(0 0 0 / 0.15);
+  border-top: 1px solid var(--border); border-radius: var(--radius-card) var(--radius-card) 0 0;
+  /* Accepted exception: a neutral translucent upward shadow; site-themes has no upward-shadow token. */
+  box-shadow: 0 -8px 30px rgb(0 0 0 / 0.15);
 }
 .sheet-body { max-width: 720px; margin: 0 auto; overflow-wrap: anywhere; }
 .sheet-body h1, .sheet-body h2 { margin-top: 0; }
