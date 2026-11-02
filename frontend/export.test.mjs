@@ -90,12 +90,31 @@ test('the service worker precaches the page with the boot script and the themed 
   for (const f of themedCss) assert.ok(urls.includes(`/graph/_next/static/css/${f}`), `${f} is not precached`);
 });
 
-test('the app CSS never redefines a site-themes token', () => {
-  const themes = readFileSync(new URL('./node_modules/site-themes/dist/themes.css', import.meta.url), 'utf8');
-  const tokens = new Set([...themes.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]));
-  const app = readFileSync(new URL('./app/globals.css', import.meta.url), 'utf8');
-  const redefined = [...app.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]).filter((t) => tokens.has(t));
-  assert.deepEqual(redefined, []);
+// Each (selector, token) declaration in the package's generated themes.css (:root
+// plus one block per theme) must appear exactly as often in everything the export
+// ships; the minifier may merge identical blocks, so selectors are counted one by
+// one. Any extra pair is an app rule that would override the themes.
+test('the exported CSS never redefines a site-themes token', () => {
+  const declarations = (css) => {
+    const counts = new Map();
+    for (const [, selectors, body] of css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{};]+)\{([^{}]*)\}/g)) {
+      for (const [, name] of body.matchAll(/(--[a-z0-9-]+)\s*:/g)) {
+        for (const selector of selectors.split(',').map((s) => s.replace(/["'\s]/g, ''))) {
+          const key = `${selector} ${name}`;
+          counts.set(key, (counts.get(key) ?? 0) + 1);
+        }
+      }
+    }
+    return counts;
+  };
+  const themes = declarations(readFileSync(new URL('./node_modules/site-themes/dist/themes.css', import.meta.url), 'utf8'));
+  const shipped = declarations(readdirSync(cssDir).map((f) => readFileSync(new URL(f, cssDir), 'utf8')).join('\n'));
+  const tokens = new Set([...themes.keys()].map((key) => key.split(' ')[1]));
+  for (const id of [':root', ...THEME_IDS.map((id) => `[data-theme=${id}]`)]) assert.equal(themes.get(`${id} --accent`), 1, id);
+  const mismatched = [...new Set([...themes.keys(), ...shipped.keys()])]
+    .filter((key) => tokens.has(key.split(' ')[1]) && themes.get(key) !== shipped.get(key))
+    .map((key) => `${key}: ${shipped.get(key) ?? 0} (expected ${themes.get(key) ?? 0})`);
+  assert.deepEqual(mismatched, []);
 });
 
 // Font contract: site-themes' --font-mono resolves var(--font-plex-mono) on <html>.
