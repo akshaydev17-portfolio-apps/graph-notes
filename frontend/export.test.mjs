@@ -5,9 +5,16 @@
 // Installability contract of the static export. /graph is behind
 // Cloudflare Access, so the manifest must be fetched with the Access cookie, and
 // everything the install points at must sit inside the app's /graph/ scope.
+// Theming contract: the site-themes boot script is inline in <head> and the
+// themed CSS is bundled, and both are in the service worker's precache, so the
+// stored theme shows on the first frame with no request, offline included.
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import { THEME_IDS } from 'site-themes';
+
+import { precacheList } from './scripts/write-sw.mjs';
 
 const out = new URL(`./${process.env.EXPORT_DIR ?? 'out'}/`, import.meta.url);
 const html = readFileSync(new URL('index.html', out), 'utf8');
@@ -32,4 +39,61 @@ test('the manifest has 192 and 512 PNG icons that exist in the export', () => {
     assert.ok(icon.src.startsWith('/graph/'), icon.src);
     assert.ok(existsSync(new URL(icon.src.slice('/graph/'.length), out)), `${icon.src} missing from out/`);
   }
+});
+
+const head = html.slice(0, html.indexOf('</head>'));
+const cssDir = new URL('_next/static/css/', out);
+const themedCss = readdirSync(cssDir).filter((f) => {
+  const css = readFileSync(new URL(f, cssDir), 'utf8');
+  return THEME_IDS.every((id) => new RegExp(`\\[data-theme=["']?${id}["']?\\]`).test(css));
+});
+
+/** Runs an inline head script against a stub window; returns the data-theme it set. */
+function themeSetBy(script, { stored, dark }) {
+  let theme = null;
+  const window = {
+    document: { documentElement: { setAttribute: (name, value) => name === 'data-theme' && (theme = value) } },
+    localStorage: { getItem: (key) => (key === 'site-theme' ? stored : null) },
+    matchMedia: () => ({ matches: dark, addEventListener() {} }),
+    addEventListener() {},
+  };
+  new Function('window', script)(window);
+  return theme;
+}
+
+// The build minifies the boot function, so the inline text is not bootScript
+// byte for byte; it is checked by what it does. Next hoists its stylesheet links
+// to the top of <head>; an inline script after them still runs before the parser
+// reaches <body>, so nothing paints unthemed.
+test('the site-themes boot script is inline in <head>, behind no blocking script', () => {
+  const inline = [...head.matchAll(/<script>([\s\S]*?)<\/script>/g)].filter((m) => m[1].includes('__siteThemeBoot'));
+  assert.equal(inline.length, 1, 'inline boot script missing from <head>');
+  const script = inline[0][1];
+  assert.equal(themeSetBy(script, { stored: 'slate-dark', dark: false }), 'slate-dark');
+  assert.equal(themeSetBy(script, { stored: null, dark: true }), 'classic-dark');
+  assert.equal(themeSetBy(script, { stored: 'system', dark: false }), 'classic-light');
+  assert.equal(themeSetBy(script, { stored: 'removed-theme', dark: false }), 'classic-light');
+  for (const id of THEME_IDS) assert.equal(themeSetBy(script, { stored: id, dark: false }), id);
+  const before = head.slice(0, inline[0].index);
+  const blocking = (before.match(/<script\b[^>]*\bsrc=[^>]*>/g) ?? []).filter((t) => !/\basync\b|\bdefer\b/.test(t));
+  assert.deepEqual(blocking, []);
+});
+
+test('one exported stylesheet carries every site-themes theme', () => {
+  assert.equal(themedCss.length, 1, `themed CSS files: ${themedCss.join(', ')}`);
+  assert.match(head, new RegExp(`<link\\b[^>]*rel="stylesheet"[^>]*href="/graph/_next/static/css/${themedCss[0]}"`));
+});
+
+test('the service worker precaches the page with the boot script and the themed CSS', () => {
+  const { urls } = precacheList(fileURLToPath(out));
+  assert.ok(urls.includes('/graph/'), 'the page (and its inline boot script) is not precached');
+  for (const f of themedCss) assert.ok(urls.includes(`/graph/_next/static/css/${f}`), `${f} is not precached`);
+});
+
+test('the app CSS never redefines a site-themes token', () => {
+  const themes = readFileSync(new URL('./node_modules/site-themes/dist/themes.css', import.meta.url), 'utf8');
+  const tokens = new Set([...themes.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]));
+  const app = readFileSync(new URL('./app/globals.css', import.meta.url), 'utf8');
+  const redefined = [...app.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]).filter((t) => tokens.has(t));
+  assert.deepEqual(redefined, []);
 });

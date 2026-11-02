@@ -100,7 +100,9 @@ jobs:
 
       # The export must link its manifest with crossorigin="use-credentials":
       # without the Access cookie the manifest request gets the login redirect
-      # and Chrome refuses to install the app.
+      # and Chrome refuses to install the app. The same test checks the theming
+      # contract: the site-themes boot script is inline in <head> and the themed
+      # CSS is in the service worker's precache, so the theme works offline.
       - name: Frontend — installability contract of the export
         working-directory: frontend
         env:
