@@ -82,6 +82,10 @@ secrets:
   token value does not change, so the GitHub secret stays as it is.
 - `CLOUDFLARE_ACCOUNT_ID`.
 
+For the daily site-themes bump PR, also turn on Settings → Actions → General →
+"Allow GitHub Actions to create and approve pull requests" (see
+`.github/workflows/site-themes-bump.yml`).
+
 ## E. First deploy
 
 Push to `main` (or Actions → CI → Run workflow). Order: tests → migrations →
