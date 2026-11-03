@@ -69,7 +69,10 @@ test('the site-themes boot script is inline in <head>, behind no blocking script
   const inline = [...head.matchAll(/<script>([\s\S]*?)<\/script>/g)].filter((m) => m[1].includes('__siteThemeBoot'));
   assert.equal(inline.length, 1, 'inline boot script missing from <head>');
   const script = inline[0][1];
-  assert.equal(themeSetBy(script, { stored: 'slate-dark', dark: false }), 'slate-dark');
+  for (const removed of ['slate-light', 'slate-dark']) {
+    assert.equal(themeSetBy(script, { stored: removed, dark: false }), 'classic-light');
+    assert.equal(themeSetBy(script, { stored: removed, dark: true }), 'classic-dark');
+  }
   assert.equal(themeSetBy(script, { stored: null, dark: true }), 'classic-dark');
   assert.equal(themeSetBy(script, { stored: 'system', dark: false }), 'classic-light');
   assert.equal(themeSetBy(script, { stored: 'removed-theme', dark: false }), 'classic-light');
