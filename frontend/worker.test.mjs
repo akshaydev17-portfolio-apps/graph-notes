@@ -95,7 +95,8 @@ test('serves sw.js no-cache so app updates are seen on the next online visit', a
 // Stand-in bindings; the real compose() runs only in workerd, which
 // shell-contract/contract.test.mjs covers.
 const HTML = '<!DOCTYPE html><html><head><meta charSet="utf-8"/></head><body>page</body></html>';
-const page = () => new Response(HTML, { headers: { 'content-type': 'text/html' } });
+const page = () =>
+  new Response(HTML, { headers: { 'content-type': 'text/html', etag: '"as-built"', 'last-modified': 'Mon, 02 Nov 2026 00:00:00 GMT' } });
 
 /** SHELL: compose() marks the page (reading its body, as the RPC transfer does); fetch() echoes the path. */
 function shell({ fail } = {}) {
@@ -117,6 +118,12 @@ function shell({ fail } = {}) {
   };
 }
 
+test('unbound, an HTML page keeps its validators', async () => {
+  const res = await call({ ASSETS: assets(page) }, 'https://akshayprabhakant.com/graph/');
+  assert.equal(res.headers.get('etag'), '"as-built"');
+  assert.equal(res.headers.get('last-modified'), 'Mon, 02 Nov 2026 00:00:00 GMT');
+});
+
 test('with SHELL bound, HTML pages are composed with the app name and the forwarded asset base', async () => {
   const env = { ASSETS: assets(page), SHELL: shell() };
   for (const path of ['/graph', '/graph/', '/graph/?g=notes', '/graph/signin']) {
@@ -137,6 +144,9 @@ test('fail open: compose() rejecting (site-shell missing, unreachable or throwin
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('x-site-shell'), null);
     assert.equal(await res.text(), HTML, 'the page as built, not a 500 from the spent body');
+    assert.equal(res.headers.get('etag'), null, 'no validator, so it is never revalidated into an uncomposed 304');
+    assert.equal(res.headers.get('last-modified'), null);
+    assert.equal(res.headers.get('content-type'), 'text/html');
     assert.deepEqual(env.ASSETS.seen.map((u) => u.pathname + u.search), ['/?g=notes', '/?g=notes'], 'the same page fetched again');
   }
   assert.equal(errors.mock.callCount(), 2);

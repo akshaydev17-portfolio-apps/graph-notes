@@ -97,18 +97,23 @@ async function networkFirstPage(event) {
   const network = fetch(event.request);
   network.catch(() => {}); // a late failure after the timeout fallback is not an error
   const cached = await caches.match('/graph/', { cacheName: APP_CACHE, ignoreSearch: true });
-  let res;
+  // With nothing cached there is nothing to fall back to, so no deadline.
+  if (!cached) return network.catch(() => Response.error());
+  const fresh = network.then((res) => refreshCachedPage(event, res));
+  fresh.catch(() => {});
   try {
-    // With nothing cached there is nothing to fall back to, so no deadline.
-    res = cached ? await Promise.race([network, timeout(NAV_TIMEOUT_MS)]) : await network;
+    return (await Promise.race([fresh, timeout(NAV_TIMEOUT_MS)])) || cached;
   } catch {
-    return cached || Response.error();
+    return cached;
   }
-  if (!cached) return res;
+}
+
+/** Caches `res` as /graph/ and returns it when it is this version's page; otherwise null. */
+async function refreshCachedPage(event, res) {
   const html = (res.headers.get('content-type') || '').startsWith('text/html');
-  if (res.status !== 200 || res.redirected || !html) return cached;
+  if (res.status !== 200 || res.redirected || !html) return null;
   const text = await res.clone().text();
-  if (!isThisVersionsPage(text)) return cached;
+  if (!isThisVersionsPage(text)) return null;
   const cache = await caches.open(APP_CACHE);
   await cache.put('/graph/', res.clone());
   event.waitUntil(cacheShellFiles(new Response(text)));

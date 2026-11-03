@@ -183,6 +183,29 @@ test('a site-shell release reaches the installed app on its next online launch, 
   assert.equal(await (await sw.request(`/graph/_site/${NEW}/site.js`)).text(), `site.js ${NEW}`);
 });
 
+test('a page whose body fails after its headers, or that cannot be stored, falls back to the cached page', async () => {
+  const sw = await installed();
+  sw.net.routes['/graph/'] = () =>
+    new Response(new ReadableStream({
+      start(c) {
+        c.enqueue(new TextEncoder().encode('<!DOCTYPE html><html><head>'));
+        c.error(new TypeError('network error'));
+      },
+    }), { headers: { 'content-type': 'text/html' } });
+  const res = await sw.request('/graph/', { navigate: true });
+  assert.equal(res.status, 200);
+  assert.equal(await res.text(), page({ build: OLD }));
+
+  sw.net.routes['/graph/'] = () => html(page({ build: NEW }));
+  const open = sw.caches.open;
+  sw.caches.open = async (name) => ({ ...(await open(name)), put: async () => { throw new Error('QuotaExceededError'); } });
+  assert.equal(await (await sw.request('/graph/', { navigate: true })).text(), page({ build: OLD }));
+  sw.caches.open = open;
+
+  sw.net.offline = true;
+  assert.equal(await (await sw.request('/graph/', { navigate: true })).text(), page({ build: OLD }), 'the offline copy is untouched');
+});
+
 test('an expired Access session (302 to the login) opens the cached page instead, as before', async () => {
   const sw = await installed();
   sw.net.routes['/graph/'] = () =>

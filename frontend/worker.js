@@ -37,7 +37,9 @@ export default {
  * binding, or when site-shell is missing, unreachable or throws, the visitor
  * gets the page exactly as built. The page's body went to site-shell with the
  * call, so the fallback fetches the page again (a static asset, so free);
- * returning `res` there would answer 500 ("Body has already been used").
+ * returning `res` there would answer 500 ("Body has already been used"). The
+ * fallback carries no validator, like a composed page, so the browser never
+ * revalidates it into a 304 that would skip site-shell on later visits.
  */
 async function withShell(res, env, refetch, app, assetBase) {
   const type = res.headers.get('content-type') || '';
@@ -46,7 +48,11 @@ async function withShell(res, env, refetch, app, assetBase) {
     return await env.SHELL.compose(res, { app, assetBase });
   } catch (err) {
     console.error('site-shell: compose failed, serving the page as built:', String(err));
-    return refetch();
+    const page = await refetch();
+    const headers = new Headers(page.headers);
+    headers.delete('etag');
+    headers.delete('last-modified');
+    return new Response(page.body, { status: page.status, statusText: page.statusText, headers });
   }
 }
 

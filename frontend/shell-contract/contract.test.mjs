@@ -36,12 +36,20 @@ const PAGES = {
   '/graph/signin': 'signin.html',
 };
 
+/** site-shell's ASSET_BASE var, which wins over the assetBase the app passes; /graph/_site/ when unset. */
+function shellAssetBase() {
+  const json = readFileSync(SHELL, 'utf8').replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m, str) => str ?? '');
+  return JSON.parse(json).vars?.ASSET_BASE ?? '/graph/_site/';
+}
+
 let build;
+let assetBase;
 before(() => {
   assert.ok(siteThemes, 'set SITE_THEMES_DIR to a checkout of akshayDev17/site-themes');
   assert.ok(existsSync(SHELL), `no site-shell config at ${SHELL}`);
   assert.ok(existsSync(join(out, 'sw.js')), 'no static export: run `npm run build` first');
   build = JSON.parse(readFileSync(join(siteThemes, 'shell/generated/build.json'), 'utf8'));
+  assetBase = shellAssetBase();
 });
 
 const scratch = mkdtempSync(join(tmpdir(), 'graph-shell-contract-'));
@@ -93,7 +101,7 @@ const asBuilt = (file) => readFileSync(join(out, file), 'utf8');
 function composed(file) {
   const page = asBuilt(file);
   assert.equal(page.split(META).length, 2, `${file} has exactly one ${META}`);
-  const scripts = build.scripts.map((f) => `<script defer src="/graph/_site/${build.id}/${f}"></script>`).join('');
+  const scripts = build.scripts.map((f) => `<script defer src="${assetBase}${build.id}/${f}"></script>`).join('');
   return page.replace(META, META + build.inline + scripts);
 }
 
