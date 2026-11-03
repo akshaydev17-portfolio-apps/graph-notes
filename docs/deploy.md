@@ -93,8 +93,8 @@ site-themes catalogue change reaches /graph with site-shell's next deploy, with
 no graph-notes change. It fails open: with site-shell missing, unreachable or
 throwing, `worker.js` fetches the page again and serves it exactly as built,
 which shows Classic Light (the `:where(:root)` fallback in `globals.css`) with no
-picker and no site path. **Deploy order:** site-shell must exist before this Worker is deployed
-with the binding, or `wrangler deploy` refuses ("Worker A declares a binding to
+picker and no site path. **Deploy order:** site-shell must exist before this Worker
+is deployed with the binding, or `wrangler deploy` refuses ("Worker A declares a binding to
 Worker B, which does not yet exist"). Access still runs before the Worker, so
 `/graph/_site/*` is as private as the rest of `/graph`.
 

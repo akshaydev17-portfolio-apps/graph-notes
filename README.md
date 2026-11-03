@@ -56,8 +56,8 @@ cd frontend && npm ci && NEXT_PUBLIC_API_BASE=http://127.0.0.1:8787 npm run dev
 
 Tests: `cd backend && uv run pytest`, `cd frontend && npm run test:lib && npm run test:worker && npm run test:sw`;
 after `npm run build`, `npm run test:export` checks the export is installable, carries no
-theme of its own (only the `<site-theme-picker>` element and the Classic Light fallback)
-and precaches its CSS and fonts, and
+theme of its own (only the `<site-theme-picker>` element, an empty site path slot and the
+Classic Light fallback) and precaches its CSS and fonts, and
 `SITE_THEMES_DIR=<checkout of akshayDev17/site-themes> npm run test:shell` runs the
 Worker against the real site-shell in `wrangler dev`, including a headless Chrome pass
 (the installed Google Chrome) that fails on any hydration or console error.
@@ -70,11 +70,11 @@ fills the page's `<site-slot name="site-path">`, a thin line above the control b
 the site path: `akshayprabhakant.com / <the apps>`, Graph Notes marked as the current
 page (graph notes is one page, so it passes no tail crumbs), and a bottom sheet in
 place of the apps on portrait phones. The slot is empty as built, so the line is hidden
-wherever site-shell does not run. The app
-bundles no theme. If site-shell is ever down, the page is served exactly as built:
-the `:where(:root)` Classic Light block at the top of `globals.css` keeps every shared
-token defined, and there is no picker and no site path. `next dev` has no Worker in front, so it looks
-the same way. For theme work, run the export behind both Workers:
+wherever site-shell does not run. The app bundles no theme. If site-shell is ever
+down, the page is served exactly as built: the `:where(:root)` Classic Light block at
+the top of `globals.css` keeps every shared token defined, and there is no picker and
+no site path. `next dev` has no Worker in front, so it looks the same way. For theme
+work, run the export behind both Workers:
 `npm run build && npx wrangler dev -c wrangler.jsonc -c <site-themes>/shell/wrangler.jsonc`
 (this Worker stands in for the zone's `/_site/*` route there).
 The service worker opens the page network-first, so a site-shell release reaches the

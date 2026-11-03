@@ -16,8 +16,9 @@
  * Every HTML page then passes through site-shell (the `SHELL` service binding,
  * akshayDev17/site-themes `shell/`), which adds the shared site theme to the
  * page's <head> as it streams out and fills the page's
- * <site-slot name="site-path"> with the site path (the app switcher). `/graph/_site/*` and `/_site/*` forward to
- * site-shell's own files (its picker script). In production the zone routes
+ * <site-slot name="site-path"> with the site path (the app switcher).
+ * `/graph/_site/*` and `/_site/*` forward to site-shell's own files (its
+ * picker script). In production the zone routes
  * `/_site/*` to site-shell directly (and Access answers `/graph/*` first), so
  * this Worker sees `/_site/*` only under `wrangler dev`, where it stands in for
  * that route.
