@@ -137,7 +137,7 @@ test('bound to site-shell: every page gains the theme head block after <meta cha
     assert.equal(res.headers.get('etag'), null, `${path}: composed HTML carries no validator`);
     const { slot, rest } = splitSlot(body);
     assert.equal(rest, composed(file), `${path}: the exported page plus the head block, and the slot's content`);
-    if (file === 'index.html') assert.match(slot, /^<style data-site-shell>.*<nav [^>]*aria-label="Site path"/s, `${path}: the site path`);
+    if (file === 'index.html') assert.match(slot, /^<style data-site-shell>.*<nav [^>]*aria-label="Site"/s, `${path}: the site path`);
     else assert.equal(slot, null, `${path}: no site path on the sign-in redirect`);
     assert.ok(body.indexOf(META) < 1024, `${path}: <meta charset> stays inside the first 1024 bytes`);
     assert.equal(headOf(body).match(/data-site-shell/g).length, 2, `${path}: one boot <script> and one tokens <style>`);
@@ -207,7 +207,8 @@ test('bound to site-shell, in a browser: every page hydrates with no console err
     assert.deepEqual(theme, { attr: 'classic-dark', surface: '#0F1220' }, `${path}: the stored theme, from site-shell's block`);
     if (path !== '/graph/signin') {
       await page.waitForSelector('site-theme-picker:defined', { state: 'attached', timeout: 10_000 });
-      const value = await page.evaluate(() => document.querySelector('site-theme-picker').shadowRoot.querySelector('select').value);
+      const value = await page.evaluate(() => document.querySelector('site-theme-picker').shadowRoot
+        .querySelector('[role="option"][aria-selected="true"]')?.dataset.value);
       assert.equal(value, 'classic-dark', `${path}: the picker shows the stored choice`);
     }
     assert.deepEqual(errors, [], `${path}: no hydration or console error`);
@@ -227,14 +228,12 @@ async function answerApi(context) {
   await context.route(/\/graph\/api\/graphs\/[^/]+$/, (r) => r.fulfill({ json: GRAPH }));
 }
 
-// Apps inline wherever there is room; on portrait phones (640 px and below) a
-// button that opens a bottom sheet. The site name reads "AP" at 900 px and below.
-const SWITCH = /^Graph Notes\s*, switch app$/;
+// One row of apps, Home first, at every width; it scrolls sideways where it does not fit.
 const VIEWPORTS = [
-  { name: 'desktop 1440', width: 1440, height: 900, inline: true, site: 'akshayprabhakant.com home' },
-  { name: 'laptop 1280', width: 1280, height: 800, inline: true, site: 'akshayprabhakant.com home' },
-  { name: 'phone landscape', width: 844, height: 390, inline: true, site: 'AP' },
-  { name: 'phone portrait', width: 390, height: 844, inline: false, site: 'AP' },
+  { name: 'desktop 1440', width: 1440, height: 900 },
+  { name: 'laptop 1280', width: 1280, height: 800 },
+  { name: 'phone landscape', width: 844, height: 390 },
+  { name: 'phone portrait', width: 390, height: 844 },
 ];
 
 test('bound, in a browser: the site path line sits above the control bar, marks Graph Notes, and keeps the full-screen layout', async (t) => {
@@ -256,20 +255,9 @@ test('bound, in a browser: the site path line sits above the control bar, marks 
       const state = await page.evaluate(() => {
         const shown = (el) => el.getClientRects().length > 0 && el.getBoundingClientRect().width > 0;
         const box = (sel) => document.querySelector(sel).getBoundingClientRect();
-        const nav = document.querySelector('site-slot[name="site-path"] nav[aria-label="Site path"]');
+        const nav = document.querySelector('site-slot[name="site-path"] nav[aria-label="Site"]');
         if (!nav) return { nav: false };
         const visible = [...nav.querySelectorAll('a, button, [aria-current]')].filter(shown);
-        const pill = [...nav.querySelectorAll('button')].find(shown);
-        const pillBox = pill?.getBoundingClientRect();
-        const hit = (y) => document.elementFromPoint(pillBox.left + pillBox.width / 2, y) === pill;
-        // The button is drawn 34 px tall; its tap area is the run of points that still hit it.
-        const tapHeight = () => {
-          let top = pillBox.top;
-          let bottom = pillBox.bottom - 1;
-          while (hit(top - 1)) top -= 1;
-          while (hit(bottom + 1)) bottom += 1;
-          return bottom - top + 1;
-        };
         return {
           nav: true,
           theme: document.documentElement.dataset.theme,
@@ -277,14 +265,12 @@ test('bound, in a browser: the site path line sits above the control bar, marks 
           // next/font's self-hosted face, not a local font that happens to share the name.
           selfHosted: [...document.fonts].some((f) => f.family.replace(/"/g, '') === 'Newsreader' && f.status === 'loaded'),
           size: getComputedStyle(nav).fontSize,
-          site: [...nav.querySelectorAll(':scope > a[href="/"]')].filter(shown).map((a) => a.textContent),
-          apps: [...nav.querySelectorAll('li')].filter(shown).map((li) => {
+          apps: [...nav.querySelectorAll('li')].map((li) => {
             const el = li.firstElementChild;
             return { text: el.textContent, href: el.getAttribute('href'), current: el.getAttribute('aria-current') };
           }),
-          crumbs: visible.filter((el) => el.getAttribute('aria-current') === 'page' && !el.closest('li')).length,
-          small: visible.filter((el) => el !== pill && el.getBoundingClientRect().height < 44).map((el) => el.outerHTML),
-          pill: pill ? { text: pill.textContent, tap: tapHeight() } : null,
+          trail: Boolean(document.querySelector('site-slot[name="site-path"] nav[aria-label="Breadcrumb"]')),
+          small: visible.filter((el) => el.getBoundingClientRect().height < 44).map((el) => el.outerHTML),
           line: { pathBottom: box('site-slot[name="site-path"]').bottom, barTop: box('.bar').top },
           screen: { canvasBottom: box('.canvas').bottom, height: innerHeight, scroll: document.scrollingElement.scrollHeight },
         };
@@ -293,23 +279,15 @@ test('bound, in a browser: the site path line sits above the control bar, marks 
       assert.equal(state.theme, theme, `${at}: theme`);
       assert.deepEqual([state.font, state.selfHosted], ['Newsreader', true], `${at}: the path is set in the self-hosted Newsreader`);
       assert.equal(state.size, '15px', `${at}: 15 px`);
-      assert.deepEqual(state.site, [vp.site], `${at}: the home link`);
-      assert.equal(state.crumbs, 0, `${at}: graph notes is one page, so no tail crumbs`);
+      assert.equal(state.trail, false, `${at}: graph notes is one page, so no trail line`);
       assert.deepEqual(state.small, [], `${at}: every visible link is at least 44 px tall`);
-      if (vp.inline) {
-        assert.equal(state.pill, null, `${at}: no switch button where the apps fit inline`);
-        assert.equal(state.apps.length, listed.length, `${at}: every listed app inline`);
-        listed.forEach((app, i) => {
-          const item = state.apps[i];
-          assert.ok(item.text.startsWith(app.label), `${at}: ${app.label} in order (got ${item.text})`);
-          if (app.id === 'graph') assert.deepEqual([item.href, item.current], [null, 'page'], `${at}: Graph Notes is the current page`);
-          else assert.deepEqual([item.href, item.current], [app.path, null], `${at}: ${app.label} links to ${app.path}`);
-        });
-      } else {
-        assert.deepEqual(state.apps, [], `${at}: the apps fold into the switch button`);
-        assert.ok(state.pill.text.startsWith('Graph Notes'), `${at}: the switch button names the current app`);
-        assert.ok(state.pill.tap >= 44, `${at}: a 44 px tap area (got ${state.pill.tap})`);
-      }
+      assert.equal(state.apps.length, listed.length, `${at}: every listed app in the row`);
+      listed.forEach((app, i) => {
+        const item = state.apps[i];
+        assert.ok(item.text.startsWith(app.label), `${at}: ${app.label} in order (got ${item.text})`);
+        const current = app.id === 'graph' ? 'page' : null;
+        assert.deepEqual([item.href, item.current], [app.path, current], `${at}: ${app.label} links to ${app.path}`);
+      });
       assert.ok(state.line.pathBottom <= state.line.barTop + 0.5, `${at}: the path line sits above the control bar`);
       assert.ok(Math.abs(state.screen.canvasBottom - state.screen.height) <= 1, `${at}: the graph still fills the screen`);
       assert.ok(state.screen.scroll <= state.screen.height, `${at}: the page does not scroll`);
@@ -323,21 +301,6 @@ test('bound, in a browser: the site path line sits above the control bar, marks 
       assert.ok(drawer.top >= drawer.barBottom, `${at}: the drawer opens below the bar (${drawer.top} < ${drawer.barBottom})`);
       await page.getByRole('button', { name: /^Clusters/ }).click();
 
-      if (!vp.inline) {
-        await page.getByRole('button', { name: SWITCH }).click();
-        const sheet = page.getByRole('dialog', { name: 'Apps on akshayprabhakant.com' });
-        await sheet.waitFor({ state: 'visible' });
-        const rows = await sheet.evaluate((d) => ({
-          open: d.open,
-          atBottom: Math.abs(d.getBoundingClientRect().bottom - innerHeight) <= 1,
-          links: [...d.querySelectorAll('li a')].map((a) => ({ href: a.getAttribute('href'), current: a.getAttribute('aria-current') })),
-        }));
-        assert.equal(rows.open, true, `${at}: the sheet opens`);
-        assert.equal(rows.atBottom, true, `${at}: as a bottom sheet`);
-        assert.deepEqual(rows.links, listed.map((a) => ({ href: a.path, current: a.id === 'graph' ? 'page' : null })), `${at}: every app, Graph Notes current`);
-        await sheet.getByRole('button', { name: 'Close' }).click();
-        await sheet.waitFor({ state: 'hidden' });
-      }
       assert.deepEqual(errors, [], `${at}: no hydration or console error`);
       await context.close();
     }
@@ -361,12 +324,11 @@ test('bound, in a browser, then offline: the cached composed page still shows th
   await page.reload({ waitUntil: 'load' });
   await page.waitForSelector('site-theme-picker:defined', { state: 'attached', timeout: 10_000 });
   const offline = await page.evaluate(() => ({
-    path: Boolean(document.querySelector('site-slot[name="site-path"] nav[aria-label="Site path"]')),
+    path: Boolean(document.querySelector('site-slot[name="site-path"] nav[aria-label="Site"]')),
     controlled: Boolean(navigator.serviceWorker.controller),
   }));
   assert.deepEqual(offline, { path: true, controlled: true }, 'served by the service worker, with the site path');
-  await page.getByRole('button', { name: SWITCH }).click();
-  await page.getByRole('dialog', { name: 'Apps on akshayprabhakant.com' }).waitFor({ state: 'visible' });
+  await page.getByRole('link', { name: /^Graph Notes/ }).and(page.locator('[aria-current="page"]')).waitFor({ state: 'attached' });
   await context.close();
 });
 
