@@ -55,18 +55,23 @@ cd frontend && npm ci && NEXT_PUBLIC_API_BASE=http://127.0.0.1:8787 npm run dev
 ```
 
 Tests: `cd backend && uv run pytest`, `cd frontend && npm run test:lib && npm run test:worker && npm run test:sw`;
-after `npm run build`, `npm run test:export` checks the export is installable and themed
-offline (boot script inline in `<head>`, themed CSS and fonts precached), and
+after `npm run build`, `npm run test:export` checks the export is installable, carries no
+theme of its own (only the `<site-theme-picker>` element and the Classic Light fallback)
+and precaches its CSS and fonts, and
 `SITE_THEMES_DIR=<checkout of akshayDev17/site-themes> npm run test:shell` runs the
-Worker against the real site-shell in `wrangler dev`.
+Worker against the real site-shell in `wrangler dev`, including a headless Chrome pass
+(the installed Google Chrome) that fails on any hydration or console error.
 
-The shared site theme also comes from site-shell (`akshayDev17/site-themes`, `shell/`):
+The shared site theme comes only from site-shell (`akshayDev17/site-themes`, `shell/`):
 in production `frontend/worker.js` passes every HTML page through its `compose()` over
-the `SHELL` service binding, which adds the theme's boot script and tokens to `<head>`,
-and `/graph/_site/*` forwards to site-shell's files. `next dev` has no Worker in front,
-so the dev server shows the theme the app still bundles from the `site-themes` package.
-If site-shell is ever down, the page is served exactly as built; the `:where(:root)`
-Classic Light block at the top of `globals.css` keeps every shared token defined.
+the `SHELL` service binding, which adds the theme's boot script and tokens to `<head>`
+and loads its `/_site/<build>/site.js`, which defines `<site-theme-picker>`. The app
+bundles no theme. If site-shell is ever down, the page is served exactly as built:
+the `:where(:root)` Classic Light block at the top of `globals.css` keeps every shared
+token defined, and there is no picker. `next dev` has no Worker in front, so it looks
+the same way. For theme work, run the export behind both Workers:
+`npm run build && npx wrangler dev -c wrangler.jsonc -c <site-themes>/shell/wrangler.jsonc`
+(this Worker stands in for the zone's `/_site/*` route there).
 The service worker opens the page network-first, so a site-shell release reaches the
 installed app on its next online launch; offline it serves the cached page as before.
 Validate canvases: `cd backend && python3 ingest.py --check ../canvas`.

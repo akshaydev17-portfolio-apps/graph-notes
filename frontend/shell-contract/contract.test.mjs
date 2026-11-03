@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const frontend = join(here, '..');
@@ -142,6 +143,46 @@ test('bound to site-shell: every page gains the theme head block after <meta cha
   const gone = await fetch(`${s.base}/graph/_site/000000000000/site.js`);
   assert.equal(gone.status, 404);
   assert.equal(gone.headers.get('cache-control'), 'no-store');
+  // The zone's /_site/* route, which this Worker stands in for under wrangler dev.
+  const routed = await fetch(`${s.base}/_site/${build.id}/site.js`);
+  assert.equal(routed.status, 200);
+  assert.match(await routed.text(), /site-theme-picker/);
+});
+
+// In the installed Google Chrome (channel 'chrome'; GitHub's Ubuntu runners ship
+// it), so CI downloads no browser. Only loads this Worker answers in production
+// are counted: /graph/api/* is the API Worker (not running here) and the zone
+// routes /_site/* to site-shell, which this Worker stands in for under wrangler dev.
+const ROUTED = /^\/(?:graph(?!\/api\/)|_site)(?:\/|$)/;
+
+test('bound to site-shell, in a browser: every page hydrates with no console error, themed from site-shell', async (t) => {
+  const s = await session(t, [APP, SHELL]);
+  const browser = await chromium.launch({ channel: 'chrome' });
+  t.after(() => browser.close());
+  for (const path of Object.keys(PAGES)) {
+    const context = await browser.newContext({ colorScheme: 'light' });
+    await context.addInitScript(() => localStorage.setItem('site-theme', 'classic-dark'));
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (err) => errors.push(String(err)));
+    page.on('console', (msg) => {
+      const from = msg.location().url;
+      if (msg.type() === 'error' && (!from || ROUTED.test(new URL(from).pathname))) errors.push(msg.text());
+    });
+    await page.goto(`${s.base}${path}`, { waitUntil: 'networkidle' });
+    const theme = await page.evaluate(() => ({
+      attr: document.documentElement.dataset.theme,
+      surface: getComputedStyle(document.documentElement).getPropertyValue('--surface').trim(),
+    }));
+    assert.deepEqual(theme, { attr: 'classic-dark', surface: '#0F1220' }, `${path}: the stored theme, from site-shell's block`);
+    if (path !== '/graph/signin') {
+      await page.waitForSelector('site-theme-picker:defined', { state: 'attached', timeout: 10_000 });
+      const value = await page.evaluate(() => document.querySelector('site-theme-picker').shadowRoot.querySelector('select').value);
+      assert.equal(value, 'classic-dark', `${path}: the picker shows the stored choice`);
+    }
+    assert.deepEqual(errors, [], `${path}: no hydration or console error`);
+    await context.close();
+  }
 });
 
 test('unbound: with no SHELL binding every page is served exactly as built', async (t) => {
@@ -152,6 +193,32 @@ test('unbound: with no SHELL binding every page is served exactly as built', asy
     assert.equal(res.headers.get('x-site-shell'), null, path);
     assert.equal(await res.text(), asBuilt(file), path);
   }
+});
+
+// After the package was dropped the page has no theme of its own, so failing
+// open means the :where(:root) Classic Light fallback and no picker.
+test('unbound, in a browser: Classic Light from the fallback, no picker, no console error', async (t) => {
+  const s = await session(t, [UNBOUND]);
+  const browser = await chromium.launch({ channel: 'chrome' });
+  t.after(() => browser.close());
+  const context = await browser.newContext({ colorScheme: 'dark' });
+  await context.addInitScript(() => localStorage.setItem('site-theme', 'classic-dark'));
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (err) => errors.push(String(err)));
+  page.on('console', (msg) => {
+    const from = msg.location().url;
+    if (msg.type() === 'error' && (!from || ROUTED.test(new URL(from).pathname))) errors.push(msg.text());
+  });
+  await page.goto(`${s.base}/graph/`, { waitUntil: 'networkidle' });
+  const state = await page.evaluate(() => ({
+    surface: getComputedStyle(document.documentElement).getPropertyValue('--surface').trim(),
+    accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),
+    picker: Boolean(customElements.get('site-theme-picker')),
+  }));
+  assert.deepEqual(state, { surface: '#EEF1F8', accent: '#3A4BD8', picker: false });
+  assert.deepEqual(errors, []);
+  await context.close();
 });
 
 test('bound, site-shell not running: compose rejects and the page is fetched again as built', async (t) => {
