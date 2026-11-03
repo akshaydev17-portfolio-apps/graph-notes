@@ -8,14 +8,45 @@
  * Install is all-or-nothing (`addAll`): if any file fails to download, this
  * worker is discarded and the previous version keeps serving. A new version waits
  * until the page sends SKIP_WAITING (the "Update ready, tap to reload" prompt).
+ *
+ * The page reaches the reader through site-shell (see worker.js), which adds the
+ * shared site theme to its <head>. So that a site-shell release reaches the
+ * installed app on its next online launch, with no app release:
+ * - Navigations go to the network first. The answer replaces the cached /graph/
+ *   only when it is this version's page (every /graph/_next/ file it names is
+ *   precached), so a new app release still waits for "tap to reload" and never
+ *   lands in the offline copy without its files. Offline, on a network error,
+ *   after NAV_TIMEOUT_MS, or on any other answer (an expired Access session's
+ *   302 to the login, a 404, the next release's page), the cached /graph/ is
+ *   served, as before.
+ * - site-shell's /_site/<build>/ files (the picker script) are immutable, so they
+ *   are served cache-first from SHELL_CACHE. The files the cached page names are
+ *   fetched into it when that page is cached, so they work offline even if the
+ *   page never loaded them while online.
+ *   Both spellings are covered: /graph/_site/ (forwarded by worker.js) and /_site/
+ *   (once akshayprabhakant.com/_site/* is routed to site-shell).
+ * If site-shell is down, the page arrives as built, names no /_site/ file, and
+ * all of this is a no-op.
  */
 const VERSION = '__VERSION__';
 const FILES = __FILES__;
 const APP_CACHE = `graph-app-${VERSION}`;
+const SHELL_CACHE = 'graph-site-shell';
+const NAV_TIMEOUT_MS = 3000;
 const NETWORK_ONLY = [/^\/graph\/api\//, /^\/graph\/signin\/?$/, /^\/graph\/sw\.js$/];
+const SHELL_FILE = /^(?:\/graph)?\/_site\/[0-9a-f]{12}\//;
+const SHELL_REF = /\b(?:src|href)="((?:\/graph)?\/_site\/[0-9a-f]{12}\/[^"]+)"/g;
+const APP_REF = /\/graph\/_next\/[^"'\\\s)]+/g;
+const PRECACHED = new Set(FILES);
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(APP_CACHE).then((cache) => cache.addAll(FILES)));
+  event.waitUntil(
+    (async () => {
+      const cache = await caches.open(APP_CACHE);
+      await cache.addAll(FILES);
+      await cacheShellFiles(await cache.match('/graph/'));
+    })(),
+  );
 });
 
 self.addEventListener('message', (event) => {
@@ -24,10 +55,11 @@ self.addEventListener('message', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches
-      .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('graph-app-') && k !== APP_CACHE).map((k) => caches.delete(k))))
-      .then(() => self.clients.claim()),
+    (async () => {
+      const keys = await caches.keys();
+      await Promise.all(keys.filter((k) => k.startsWith('graph-app-') && k !== APP_CACHE).map((k) => caches.delete(k)));
+      await self.clients.claim();
+    })(),
   );
 });
 
@@ -35,16 +67,83 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   const url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== self.location.origin) return;
+
+  if (SHELL_FILE.test(url.pathname)) {
+    event.respondWith(cacheFirst(req, SHELL_CACHE));
+    return;
+  }
   if (!url.pathname.startsWith('/graph') || NETWORK_ONLY.some((re) => re.test(url.pathname))) return;
 
   if (req.mode === 'navigate') {
     // Every page of this app is the one viewer page; ?g= picks the graph client-side.
-    event.respondWith(
-      caches.match('/graph/', { cacheName: APP_CACHE, ignoreSearch: true }).then((hit) => hit || fetch(req)),
-    );
+    event.respondWith(networkFirstPage(event));
     return;
   }
   event.respondWith(
     caches.match(req, { cacheName: APP_CACHE, ignoreSearch: true }).then((hit) => hit || fetch(req)),
   );
 });
+
+async function cacheFirst(req, cacheName) {
+  const cache = await caches.open(cacheName);
+  const hit = await cache.match(req);
+  if (hit) return hit;
+  const res = await fetch(req);
+  if (res.ok) await cache.put(req, res.clone());
+  return res;
+}
+
+async function networkFirstPage(event) {
+  const network = fetch(event.request);
+  network.catch(() => {}); // a late failure after the timeout fallback is not an error
+  const cached = await caches.match('/graph/', { cacheName: APP_CACHE, ignoreSearch: true });
+  // With nothing cached there is nothing to fall back to, so no deadline.
+  if (!cached) return network.catch(() => Response.error());
+  const fresh = network.then((res) => refreshCachedPage(event, res));
+  event.waitUntil(fresh.catch(() => {}));
+  try {
+    return (await Promise.race([fresh, timeout(NAV_TIMEOUT_MS)])) || cached;
+  } catch {
+    return cached;
+  }
+}
+
+/** Caches `res` as /graph/ and returns it when it is this version's page; otherwise null. */
+async function refreshCachedPage(event, res) {
+  const html = (res.headers.get('content-type') || '').startsWith('text/html');
+  if (res.status !== 200 || res.redirected || !html) return null;
+  const text = await res.clone().text();
+  if (!isThisVersionsPage(text)) return null;
+  const cache = await caches.open(APP_CACHE);
+  await cache.put('/graph/', res.clone());
+  event.waitUntil(cacheShellFiles(new Response(text)));
+  return res;
+}
+
+function timeout(ms) {
+  return new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms));
+}
+
+/** True when every /graph/_next/ file the page names is in this worker's precache. */
+function isThisVersionsPage(html) {
+  return (html.match(APP_REF) || []).every((path) => PRECACHED.has(path));
+}
+
+/**
+ * Caches the /_site/ files `page` names into SHELL_CACHE. Never throws: these
+ * files only carry the picker (the theme itself is inline in the page), so a
+ * failure here must not fail an install or a navigation.
+ */
+async function cacheShellFiles(page) {
+  try {
+    if (!page) return;
+    const html = await page.clone().text();
+    const wanted = new Set([...html.matchAll(SHELL_REF)].map((m) => new URL(m[1], self.location.origin).href));
+    const cache = await caches.open(SHELL_CACHE);
+    for (const url of wanted) {
+      if (!(await cache.match(url))) await cache.add(url).catch(() => {});
+    }
+  } catch {
+    // best effort, see above
+  }
+}

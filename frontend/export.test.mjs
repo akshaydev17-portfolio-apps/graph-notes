@@ -8,6 +8,10 @@
 // Theming contract: the site-themes boot script is inline in <head> and the
 // themed CSS is bundled, and both are in the service worker's precache, so the
 // stored theme shows on the first frame with no request, offline included.
+// In production site-shell also composes its own boot and tokens into <head>
+// (worker.js); the CSS carries a :where(:root) Classic Light fallback for when
+// neither is there, and the service worker recognises this version's page by
+// the /graph/_next/ files it names, so all of them must be precached.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -93,6 +97,11 @@ test('the service worker precaches the page with the boot script and the themed 
   for (const f of themedCss) assert.ok(urls.includes(`/graph/_next/static/css/${f}`), `${f} is not precached`);
 });
 
+const FALLBACK = ':where(:root)';
+/** name -> value of every custom property in a declaration block, whitespace removed. */
+const tokensIn = (body) =>
+  new Map([...body.matchAll(/(--[a-z0-9-]+)\s*:([^;}]*)/g)].map(([, name, value]) => [name, value.replace(/\s+/g, '')]));
+
 // Each (selector, token) declaration in the package's generated themes.css (:root
 // plus one block per theme) must appear exactly as often in everything the export
 // ships; the minifier may merge identical blocks, so selectors are counted one by
@@ -103,6 +112,7 @@ test('the exported CSS never redefines a site-themes token', () => {
     for (const [, selectors, body] of css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{};]+)\{([^{}]*)\}/g)) {
       for (const [, name] of body.matchAll(/(--[a-z0-9-]+)\s*:/g)) {
         for (const selector of selectors.split(',').map((s) => s.replace(/["'\s]/g, ''))) {
+          if (selector === FALLBACK) continue; // zero specificity: it overrides nothing (next test)
           const key = `${selector} ${name}`;
           counts.set(key, (counts.get(key) ?? 0) + 1);
         }
@@ -118,6 +128,28 @@ test('the exported CSS never redefines a site-themes token', () => {
     .filter((key) => tokens.has(key.split(' ')[1]) && themes.get(key) !== shipped.get(key))
     .map((key) => `${key}: ${shipped.get(key) ?? 0} (expected ${themes.get(key) ?? 0})`);
   assert.deepEqual(mismatched, []);
+});
+
+// The fallback is Classic Light (the package's :root block), token for token,
+// so a page that site-shell could not compose (and that no longer bundles the
+// package) still has every token its rules use with no var() fallback.
+test('the exported CSS carries the :where(:root) Classic Light fallback for every site-themes token', () => {
+  const css = readdirSync(cssDir).map((f) => readFileSync(new URL(f, cssDir), 'utf8')).join('\n');
+  const blocks = [...css.matchAll(/:where\(:root\)\{([^{}]*)\}/g)];
+  assert.equal(blocks.length, 1, 'exactly one :where(:root) block');
+  const themes = readFileSync(new URL('./node_modules/site-themes/dist/themes.css', import.meta.url), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '');
+  const classicLight = tokensIn(themes.match(/(?:^|\})\s*:root\s*\{([^{}]*)\}/)[1]);
+  assert.ok(classicLight.size > 0);
+  assert.deepEqual(Object.fromEntries(tokensIn(blocks[0][1])), Object.fromEntries(classicLight));
+  assert.match(blocks[0][1], /color-scheme:light/);
+});
+
+test('every /graph/_next/ file the page names is precached (how sw.js knows its own page)', () => {
+  const { urls } = precacheList(fileURLToPath(out));
+  const named = [...new Set(html.match(/\/graph\/_next\/[^"'\\\s)]+/g))];
+  assert.ok(named.length > 0);
+  assert.deepEqual(named.filter((path) => !urls.includes(path)), []);
 });
 
 // Font contract: site-themes' --font-mono resolves var(--font-plex-mono) on <html>.

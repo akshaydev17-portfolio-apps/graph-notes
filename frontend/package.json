@@ -8,7 +8,9 @@
     "build:check": "NEXT_DIST_DIR=.next-build next build",
     "test:lib": "node --experimental-strip-types --test lib/*.test.ts",
     "test:worker": "node --test worker.test.mjs",
-    "test:export": "node --test export.test.mjs"
+    "test:export": "node --test export.test.mjs",
+    "test:sw": "node --test sw.test.mjs",
+    "test:shell": "node --test shell-contract/contract.test.mjs"
   },
   "dependencies": {
     "@xyflow/react": "12.10.0",
