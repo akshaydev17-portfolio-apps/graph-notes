@@ -15,26 +15,31 @@ const OLD = '1132669f0ee1';
 const NEW = '58622bbccf0f';
 const FILES = ['/graph/', '/graph/_next/static/chunks/main-abc.js', '/graph/_next/static/css/app.css', '/graph/manifest.webmanifest'];
 
-/** The exported page; with `build`, as site-shell composes it (boot inline, picker script deferred). */
-function page({ build, chunk = 'main-abc' } = {}) {
-  const shell = build ? `<script data-site-shell>boot</script><script defer src="/graph/_site/${build}/site.js"></script>` : '';
+/**
+ * The exported page; with `build`, as site-shell composes it (boot inline, picker script deferred).
+ * `base` is the asset base site-shell names: /graph/_site/ (forwarded by the app) or /_site/ (routed).
+ */
+function page({ build, chunk = 'main-abc', base = '/graph/_site/' } = {}) {
+  const shell = build ? `<script data-site-shell>boot</script><script defer src="${base}${build}/site.js"></script>` : '';
   return `<!DOCTYPE html><html><head><meta charSet="utf-8"/>${shell}<link rel="stylesheet" href="/graph/_next/static/css/app.css"/>`
     + `<script src="/graph/_next/static/chunks/${chunk}.js" async=""></script></head><body>`
     + `<script>self.__next_f.push([1,"\\"/graph/_next/static/chunks/${chunk}.js\\""])</script></body></html>`;
 }
 const html = (body, init = {}) => new Response(body, { ...init, headers: { 'content-type': 'text/html', ...init.headers } });
 
-/** A network whose answer per path can be changed between steps; `offline` rejects, `hang` never answers. */
+/** A network whose answer per path can be changed between steps; `offline` rejects, `slow` answers after the nav timeout. */
 function network() {
-  const net = { offline: false, hang: false, seen: [], routes: {} };
+  const net = { offline: false, slow: false, seen: [], routes: {} };
   net.routes['/graph/'] = () => html(page({ build: OLD }));
   for (const f of FILES.slice(1)) net.routes[f] = () => new Response(`file ${f}`);
   net.routes[`/graph/_site/${OLD}/site.js`] = () => new Response(`site.js ${OLD}`);
   net.routes[`/graph/_site/${NEW}/site.js`] = () => new Response(`site.js ${NEW}`);
+  net.routes[`/_site/${OLD}/site.js`] = () => new Response(`routed site.js ${OLD}`);
+  net.routes[`/_site/${NEW}/site.js`] = () => new Response(`routed site.js ${NEW}`);
   net.fetch = async (req) => {
     const url = new URL(typeof req === 'string' ? req : req.url, ORIGIN);
     net.seen.push(url.pathname);
-    if (net.hang) return new Promise(() => {});
+    if (net.slow) await new Promise((r) => setTimeout(r, 30));
     if (net.offline) throw new TypeError('Failed to fetch');
     const route = net.routes[url.pathname];
     return route ? route() : new Response('Not Found', { status: 404 });
@@ -111,17 +116,33 @@ function serviceWorker({ files = FILES, net = network(), caches = cacheStorage(n
     listeners[type]({ waitUntil: (p) => waits.push(p) });
     await Promise.all(waits);
   };
-  /** Fires a fetch event; returns the response the worker gave, or null when it let the browser handle it. */
+  /**
+   * Fires a fetch event; returns the response the worker gave, or null when it let the browser handle it.
+   * As in a browser, waitUntil() throws once dispatch is over and no extension (respondWith's included)
+   * is still pending; the helper returns only after every extension has settled.
+   */
   const request = async (path, { navigate = false } = {}) => {
     let answer = null;
+    let dispatching = true;
+    let pending = 0;
     const waits = [];
+    const extend = (p) => {
+      if (!dispatching && pending === 0) throw new DOMException('the event has finished', 'InvalidStateError');
+      pending++;
+      waits.push(p);
+      Promise.resolve(p).finally(() => pending--).catch(() => {});
+    };
     listeners.fetch({
       request: { url: new URL(path, ORIGIN).href, method: 'GET', mode: navigate ? 'navigate' : 'no-cors' },
-      respondWith: (p) => (answer = p),
-      waitUntil: (p) => waits.push(p),
+      respondWith: (p) => {
+        answer = p;
+        extend(p);
+      },
+      waitUntil: extend,
     });
+    dispatching = false;
     const res = answer && (await answer);
-    await Promise.all(waits);
+    for (let i = 0; i < waits.length; i++) await waits[i];
     return res;
   };
   return { net, caches, install: () => lifecycle('install'), activate: () => lifecycle('activate'), request };
@@ -166,9 +187,36 @@ test('offline: the cached composed page opens, with its picker script, for any ?
 
 test('a slow network falls back to the cached page', async () => {
   const sw = await installed();
-  sw.net.hang = true;
+  sw.net.slow = true;
   const res = await sw.request('/graph/', { navigate: true });
   assert.equal(await res.text(), page({ build: OLD }));
+});
+
+test('a site-shell release that answers after the timeout is still stored, with its picker script, for next time', async () => {
+  const sw = await installed();
+  sw.net.slow = true;
+  sw.net.routes['/graph/'] = () => html(page({ build: NEW }));
+  const res = await sw.request('/graph/', { navigate: true });
+  assert.equal(await res.text(), page({ build: OLD }), 'the cached page is served at the timeout');
+
+  sw.net.offline = true;
+  assert.equal(await (await sw.request('/graph/', { navigate: true })).text(), page({ build: NEW }));
+  assert.equal(await (await sw.request(`/graph/_site/${NEW}/site.js`)).text(), `site.js ${NEW}`);
+});
+
+test('routed /_site/ spelling: install, a site-shell release and offline all use the picker script the page names', async () => {
+  const net = network();
+  net.routes['/graph/'] = () => html(page({ build: OLD, base: '/_site/' }));
+  const sw = await installed({ net });
+  assert.deepEqual(sw.caches.paths('graph-site-shell'), [`/_site/${OLD}/site.js`]);
+
+  net.routes['/graph/'] = () => html(page({ build: NEW, base: '/_site/' }));
+  assert.equal(await (await sw.request('/graph/', { navigate: true })).text(), page({ build: NEW, base: '/_site/' }));
+  assert.deepEqual(sw.caches.paths('graph-site-shell').sort(), [`/_site/${OLD}/site.js`, `/_site/${NEW}/site.js`]);
+
+  net.offline = true;
+  assert.equal(await (await sw.request('/graph/?g=notes', { navigate: true })).text(), page({ build: NEW, base: '/_site/' }));
+  assert.equal(await (await sw.request(`/_site/${NEW}/site.js`)).text(), `routed site.js ${NEW}`);
 });
 
 test('a site-shell release reaches the installed app on its next online launch, and works offline after', async () => {

@@ -100,7 +100,7 @@ async function networkFirstPage(event) {
   // With nothing cached there is nothing to fall back to, so no deadline.
   if (!cached) return network.catch(() => Response.error());
   const fresh = network.then((res) => refreshCachedPage(event, res));
-  fresh.catch(() => {});
+  event.waitUntil(fresh.catch(() => {}));
   try {
     return (await Promise.race([fresh, timeout(NAV_TIMEOUT_MS)])) || cached;
   } catch {
