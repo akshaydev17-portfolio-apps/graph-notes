@@ -67,9 +67,9 @@ in production `frontend/worker.js` passes every HTML page through its `compose()
 the `SHELL` service binding, which adds the theme's boot script and tokens to `<head>`
 and loads its `/_site/<build>/site.js`, which defines `<site-theme-picker>`. It also
 fills the page's `<site-slot name="site-path">`, a thin line above the control bar, with
-the site path: `akshayprabhakant.com / <the apps>`, Graph Notes marked as the current
-page (graph notes is one page, so it passes no tail crumbs), and a bottom sheet in
-place of the apps on portrait phones. The slot is empty as built, so the line is hidden
+the site path: one row of the apps, Home first, at every width (it scrolls sideways
+where it does not fit), Graph Notes marked as the current page (graph notes is one
+page, so it passes no trail). The slot is empty as built, so the line is hidden
 wherever site-shell does not run. The app bundles no theme. If site-shell is ever
 down, the page is served exactly as built: the `:where(:root)` Classic Light block at
 the top of `globals.css` keeps every shared token defined, and there is no picker and
