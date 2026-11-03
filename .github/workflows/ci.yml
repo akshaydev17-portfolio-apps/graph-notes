@@ -110,8 +110,9 @@ jobs:
       # without the Access cookie the manifest request gets the login redirect
       # and Chrome refuses to install the app. The same test checks the theming
       # contract: the export carries no theme of its own (site-shell adds it),
-      # only the <site-theme-picker> element and the :where(:root) Classic Light
-      # fallback, and the service worker precaches the page and its CSS.
+      # only the <site-theme-picker> element, an empty site path slot and the
+      # :where(:root) Classic Light fallback, and the service worker precaches
+      # the page and its CSS.
       - name: Frontend — installability contract of the export
         working-directory: frontend
         env:
@@ -121,7 +122,8 @@ jobs:
       # The Worker against the real site-shell, in local workerd (no account):
       # every page composed byte for byte; every page hydrating in headless
       # Chrome (the runner's installed Google Chrome) with no console error, in
-      # the stored theme, with an upgraded <site-theme-picker>; and the fail-open
+      # the stored theme, with an upgraded <site-theme-picker>; the site path
+      # above the control bar, online and offline; and the fail-open
       # cases (unbound, which shows the Classic Light fallback with no picker;
       # site-shell not running; site-shell throwing). site-themes is public,
       # and its main branch is what deploys site-shell. `build`, not

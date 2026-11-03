@@ -20,6 +20,9 @@ const LAST_GRAPH_KEY = 'graph-notes:last-graph';
 const BUILD_VERSION = process.env.NEXT_PUBLIC_BUILD_VERSION ?? 'dev';
 const BUILD_DATE = process.env.NEXT_PUBLIC_BUILD_DATE ?? '';
 
+// One object, so React never rewrites the slot that site-shell filled.
+const SITE_PATH_FALLBACK = { __html: '' };
+
 type Sync = 'loading' | 'fresh' | Exclude<Fresh<unknown>['kind'], 'ok'>;
 
 function remembered(): string | null {
@@ -147,119 +150,124 @@ export default function Page() {
 
   return (
     <main className="app">
-      <header className="bar">
-        <select
-          className="graph-picker"
-          value={slug ?? ''}
-          onChange={(e) => {
-            remember(e.target.value);
-            showInUrl(e.target.value);
-            setSlug(e.target.value);
-          }}
-          aria-label="Graph"
-        >
-          {list.map((g) => (
-            <option key={g.slug} value={g.slug}>
-              {g.title}
-            </option>
-          ))}
-        </select>
-        <button className="chip" onClick={() => setDrawerOpen((o) => !o)}>
-          Clusters{graph ? ` (${graph.clusters.length})` : ''}
-        </button>
-        {/* Defined by site-shell's site.js; an empty element where site-shell is absent (next dev). */}
-        <site-theme-picker hide-label="" />
-      </header>
-
-      <div className="status">
-        {graph && offlineReady && <span className="badge ok">✓ Offline ready · graph from {date}</span>}
-        {graph && !offlineReady && <span className="badge">Graph from {date}</span>}
-        {sync === 'offline' && <span className="badge warn">Offline: showing the saved copy</span>}
-        {sync === 'signin' && (
-          <a className="badge warn" href="/graph/signin">
-            Sign in to refresh
-          </a>
-        )}
-        {sync === 'error' && <span className="badge warn">Could not refresh; showing the saved copy</span>}
-        {update && (
-          <button className="badge update" onClick={() => applyUpdate(update)}>
-            Update ready, tap to reload
-          </button>
-        )}
-      </div>
-
-      <div className="canvas">
-        {graph ? (
-          <ReactFlowProvider>
-            <GraphView
-              graph={graph}
-              collapsed={collapsed}
-              hidden={hidden}
-              shownClusters={shownClusters}
-              focusCluster={focusCluster}
-              onToggleGroup={toggleGroup}
-              onOpenNote={setOpenNote}
-            />
-          </ReactFlowProvider>
-        ) : (
-          <p className="empty">
-            {sync === 'loading' ? 'Loading…' : sync === 'signin' ? 'Sign in to load the graph.' : 'No saved copy yet. Open once while online.'}
-          </p>
-        )}
-      </div>
-
-      {drawerOpen && graph && (
-        <aside className="drawer">
-          <h2>Clusters</h2>
-          {graph.clusters.length === 0 && <p className="muted">No clusters. Add #tags on a note’s last line.</p>}
-          <ul>
-            {graph.clusters.map((c) => (
-              <li key={c.name}>
-                <label>
-                  <input type="checkbox" checked={shownClusters.has(c.name)} onChange={() => toggleCluster(c.name)} />
-                  <span className="swatch" style={{ background: clusterColor(c) }} />#{c.name}
-                  <span className="muted"> {c.members.length}</span>
-                </label>
-                <button className="link" onClick={() => setFocusCluster(c.name)}>
-                  focus
-                </button>
-              </li>
+      {/* The site path (site-shell fills it at the edge, see worker.js). Empty as built, so the
+          line stays hidden when site-shell is absent; graph notes is one page, so no tail crumbs. */}
+      <site-slot name="site-path" data-tail="[]" dangerouslySetInnerHTML={SITE_PATH_FALLBACK} suppressHydrationWarning />
+      <div className="stage">
+        <header className="bar">
+          <select
+            className="graph-picker"
+            value={slug ?? ''}
+            onChange={(e) => {
+              remember(e.target.value);
+              showInUrl(e.target.value);
+              setSlug(e.target.value);
+            }}
+            aria-label="Graph"
+          >
+            {list.map((g) => (
+              <option key={g.slug} value={g.slug}>
+                {g.title}
+              </option>
             ))}
-          </ul>
-          <div className="drawer-actions">
-            <button className="link" onClick={() => setShownClusters(new Set(graph.clusters.map((c) => c.name)))}>
-              show all
-            </button>
-            <button className="link" onClick={() => setShownClusters(new Set())}>
-              hide all
-            </button>
-          </div>
-          <p className="muted small">
-            App {BUILD_VERSION.slice(0, 7)}
-            {BUILD_DATE ? ` · built ${formatDate(BUILD_DATE)}` : ''}
-          </p>
-        </aside>
-      )}
-
-      {note && (
-        <section className="sheet" role="dialog" aria-label="Note">
-          <button className="sheet-close" onClick={() => setOpenNote(null)} aria-label="Close">
-            ×
+          </select>
+          <button className="chip" onClick={() => setDrawerOpen((o) => !o)}>
+            Clusters{graph ? ` (${graph.clusters.length})` : ''}
           </button>
-          <div className="sheet-body">
-            {note.type === 'text' ? <Markdown remarkPlugins={[remarkGfm]}>{note.text ?? ''}</Markdown> : <p>{note.file ?? note.url}</p>}
-            {(memberships.get(note.id) ?? []).length > 0 && (
-              <p className="tags">
-                {(memberships.get(note.id) ?? []).map((t) => (
-                  <span key={t} className="tag">
-                    #{t}
-                  </span>
-                ))}
-              </p>
-            )}
-          </div>
-        </section>
-      )}
+          {/* Defined by site-shell's site.js; an empty element where site-shell is absent (next dev). */}
+          <site-theme-picker hide-label="" />
+        </header>
+
+        <div className="status">
+          {graph && offlineReady && <span className="badge ok">✓ Offline ready · graph from {date}</span>}
+          {graph && !offlineReady && <span className="badge">Graph from {date}</span>}
+          {sync === 'offline' && <span className="badge warn">Offline: showing the saved copy</span>}
+          {sync === 'signin' && (
+            <a className="badge warn" href="/graph/signin">
+              Sign in to refresh
+            </a>
+          )}
+          {sync === 'error' && <span className="badge warn">Could not refresh; showing the saved copy</span>}
+          {update && (
+            <button className="badge update" onClick={() => applyUpdate(update)}>
+              Update ready, tap to reload
+            </button>
+          )}
+        </div>
+
+        <div className="canvas">
+          {graph ? (
+            <ReactFlowProvider>
+              <GraphView
+                graph={graph}
+                collapsed={collapsed}
+                hidden={hidden}
+                shownClusters={shownClusters}
+                focusCluster={focusCluster}
+                onToggleGroup={toggleGroup}
+                onOpenNote={setOpenNote}
+              />
+            </ReactFlowProvider>
+          ) : (
+            <p className="empty">
+              {sync === 'loading' ? 'Loading…' : sync === 'signin' ? 'Sign in to load the graph.' : 'No saved copy yet. Open once while online.'}
+            </p>
+          )}
+        </div>
+
+        {drawerOpen && graph && (
+          <aside className="drawer">
+            <h2>Clusters</h2>
+            {graph.clusters.length === 0 && <p className="muted">No clusters. Add #tags on a note’s last line.</p>}
+            <ul>
+              {graph.clusters.map((c) => (
+                <li key={c.name}>
+                  <label>
+                    <input type="checkbox" checked={shownClusters.has(c.name)} onChange={() => toggleCluster(c.name)} />
+                    <span className="swatch" style={{ background: clusterColor(c) }} />#{c.name}
+                    <span className="muted"> {c.members.length}</span>
+                  </label>
+                  <button className="link" onClick={() => setFocusCluster(c.name)}>
+                    focus
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div className="drawer-actions">
+              <button className="link" onClick={() => setShownClusters(new Set(graph.clusters.map((c) => c.name)))}>
+                show all
+              </button>
+              <button className="link" onClick={() => setShownClusters(new Set())}>
+                hide all
+              </button>
+            </div>
+            <p className="muted small">
+              App {BUILD_VERSION.slice(0, 7)}
+              {BUILD_DATE ? ` · built ${formatDate(BUILD_DATE)}` : ''}
+            </p>
+          </aside>
+        )}
+
+        {note && (
+          <section className="sheet" role="dialog" aria-label="Note">
+            <button className="sheet-close" onClick={() => setOpenNote(null)} aria-label="Close">
+              ×
+            </button>
+            <div className="sheet-body">
+              {note.type === 'text' ? <Markdown remarkPlugins={[remarkGfm]}>{note.text ?? ''}</Markdown> : <p>{note.file ?? note.url}</p>}
+              {(memberships.get(note.id) ?? []).length > 0 && (
+                <p className="tags">
+                  {(memberships.get(note.id) ?? []).map((t) => (
+                    <span key={t} className="tag">
+                      #{t}
+                    </span>
+                  ))}
+                </p>
+              )}
+            </div>
+          </section>
+        )}
+      </div>
     </main>
   );
 }
