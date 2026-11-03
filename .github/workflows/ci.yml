@@ -87,10 +87,18 @@ jobs:
         run: npm run test:lib
 
       # worker.js strips the /graph prefix and re-prefixes redirects; a regression
-      # there sends a reader out of the app to GitHub Pages.
+      # there sends a reader out of the app to GitHub Pages. It also passes pages
+      # through site-shell, failing open (stand-in bindings here).
       - name: Frontend — static-assets Worker tests
         working-directory: frontend
         run: npm run test:worker
+
+      # The generated sw.js against a stand-in Cache Storage and network:
+      # offline, an expired Access session, a site-shell release reaching the
+      # installed app, a new app release still waiting for "tap to reload".
+      - name: Frontend — service worker tests
+        working-directory: frontend
+        run: npm run test:sw
 
       # build:check, not build: it writes .next-build/ so it cannot collide
       # with a dev server's .next/. It runs the type check as part of the build.
@@ -108,6 +116,24 @@ jobs:
         env:
           EXPORT_DIR: .next-build
         run: npm run test:export
+
+      # The Worker against the real site-shell, in local workerd (no account):
+      # every page composed byte for byte, and the fail-open cases (unbound,
+      # site-shell not running, site-shell throwing). site-themes is public,
+      # and its main branch is what deploys site-shell. `build`, not
+      # `build:check`: wrangler.jsonc serves out/, which only `build` writes.
+      - uses: actions/checkout@v6
+        with:
+          repository: akshayDev17/site-themes
+          ref: main
+          path: site-themes
+
+      - name: Frontend — site-shell contract
+        working-directory: frontend
+        env:
+          NEXT_PUBLIC_API_BASE: ''
+          SITE_THEMES_DIR: ${{ github.workspace }}/site-themes
+        run: npm run build && npm run test:shell
 
   deploy-api:
     name: Deploy API

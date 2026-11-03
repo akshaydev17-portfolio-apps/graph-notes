@@ -38,11 +38,15 @@ export function precacheList(outDir) {
   return { urls: files.map(urlFor), version: hash.digest('hex').slice(0, 12) };
 }
 
+/** The sw.js source for a precache list: the template with its two placeholders filled. */
+export function serviceWorkerSource({ urls, version }) {
+  const template = readFileSync(new URL('./sw-template.js', import.meta.url), 'utf8');
+  return template.replace("'__VERSION__'", JSON.stringify(version)).replace('__FILES__', JSON.stringify(urls, null, 2));
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const outDir = process.argv[2] ?? 'out';
   const { urls, version } = precacheList(outDir);
-  const template = readFileSync(new URL('./sw-template.js', import.meta.url), 'utf8');
-  const sw = template.replace("'__VERSION__'", JSON.stringify(version)).replace('__FILES__', JSON.stringify(urls, null, 2));
-  writeFileSync(join(outDir, 'sw.js'), sw);
+  writeFileSync(join(outDir, 'sw.js'), serviceWorkerSource({ urls, version }));
   console.log(`sw.js: version ${version}, ${urls.length} files precached`);
 }

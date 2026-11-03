@@ -86,6 +86,17 @@ For the daily site-themes bump PR, also turn on Settings → Actions → General
 "Allow GitHub Actions to create and approve pull requests" (see
 `.github/workflows/site-themes-bump.yml`).
 
+**The shared site theme: site-shell.** The frontend Worker binds the Worker
+`site-shell` (`akshayDev17/site-themes`, `shell/`) as `SHELL` and passes every
+200 HTML page through its `compose()`, which inserts the theme's boot script and
+tokens right after `<meta charset>`. `/graph/_site/*` forwards to site-shell's
+own files (its picker script). It fails open: with site-shell missing,
+unreachable or throwing, `worker.js` fetches the page again and serves it exactly
+as built. **Deploy order:** site-shell must exist before this Worker is deployed
+with the binding, or `wrangler deploy` refuses ("Worker A declares a binding to
+Worker B, which does not yet exist"). Access still runs before the Worker, so
+`/graph/_site/*` is as private as the rest of `/graph`.
+
 ## E. First deploy
 
 Push to `main` (or Actions → CI → Run workflow). Order: tests → migrations →
@@ -100,6 +111,8 @@ ingest → API Worker → frontend Worker.
   reopen: the graph must still draw, and every graph in the picker must open with its
   groups expanding and its notes opening. Then off Airplane Mode, push a canvas change,
   reopen: the graph refreshes; push a frontend change: "Update ready, tap to reload".
+  A site-shell release (akshayDev17/site-themes) needs no reload prompt: the next
+  online launch shows it, and the offline copy follows.
 - **Android (Chrome):** the same, via the Install prompt / ⋮ → Install app.
 - Let the Access session expire (or clear its cookie): the app still opens from the
   saved copy and shows "Sign in to refresh"; tapping it goes through the login and back.

@@ -90,3 +90,88 @@ test('serves sw.js no-cache so app updates are seen on the next online visit', a
   const res = await call(env, 'https://akshayprabhakant.com/graph/sw.js');
   assert.equal(res.headers.get('cache-control'), 'no-cache');
 });
+
+// ── site-shell (the SHELL service binding) ─────────────────────────────────
+// Stand-in bindings; the real compose() runs only in workerd, which
+// shell-contract/contract.test.mjs covers.
+const HTML = '<!DOCTYPE html><html><head><meta charSet="utf-8"/></head><body>page</body></html>';
+const page = () => new Response(HTML, { headers: { 'content-type': 'text/html' } });
+
+/** SHELL: compose() marks the page (reading its body, as the RPC transfer does); fetch() echoes the path. */
+function shell({ fail } = {}) {
+  const calls = { compose: [], fetch: [] };
+  return {
+    calls,
+    compose: async (res, opts) => {
+      calls.compose.push(opts);
+      const body = await res.text();
+      if (fail) throw new Error(fail);
+      return new Response(body.replace('<meta charSet="utf-8"/>', '$&<script data-site-shell></script>'), {
+        headers: { 'content-type': 'text/html', 'x-site-shell': `test; app=${opts.app}` },
+      });
+    },
+    fetch: async (req) => {
+      calls.fetch.push(new URL(req.url).pathname);
+      return new Response('site.js', { headers: { 'content-type': 'text/javascript' } });
+    },
+  };
+}
+
+test('with SHELL bound, HTML pages are composed with the app name and the forwarded asset base', async () => {
+  const env = { ASSETS: assets(page), SHELL: shell() };
+  for (const path of ['/graph', '/graph/', '/graph/?g=notes', '/graph/signin']) {
+    const res = await call(env, `https://akshayprabhakant.com${path}`);
+    assert.equal(res.status, 200, path);
+    assert.equal(res.headers.get('x-site-shell'), 'test; app=graph', path);
+    assert.match(await res.text(), /<meta charSet="utf-8"\/><script data-site-shell><\/script>/, path);
+  }
+  assert.ok(env.SHELL.calls.compose.every((o) => o.app === 'graph' && o.assetBase === '/graph/_site/'));
+  assert.equal(env.ASSETS.seen.length, 4, 'one ASSETS fetch per page when compose succeeds');
+});
+
+test('fail open: compose() rejecting (site-shell missing, unreachable or throwing) re-fetches the page as built', async (t) => {
+  const errors = t.mock.method(console, 'error', () => {});
+  for (const fail of ['Worker "site-shell" not found.', 'fault: compose threw']) {
+    const env = { ASSETS: assets(page), SHELL: shell({ fail }) };
+    const res = await call(env, 'https://akshayprabhakant.com/graph/?g=notes');
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('x-site-shell'), null);
+    assert.equal(await res.text(), HTML, 'the page as built, not a 500 from the spent body');
+    assert.deepEqual(env.ASSETS.seen.map((u) => u.pathname + u.search), ['/?g=notes', '/?g=notes'], 'the same page fetched again');
+  }
+  assert.equal(errors.mock.callCount(), 2);
+  assert.match(String(errors.mock.calls[0].arguments[0]), /site-shell: compose failed/);
+});
+
+test('non-HTML, redirects, 404s and sw.js never reach compose(); sw.js stays no-cache', async () => {
+  const responses = {
+    '/_next/static/css/app.css': () => new Response('a{}', { headers: { 'content-type': 'text/css', etag: 'W/"1"' } }),
+    '/play/': () => new Response(null, { status: 308, headers: { location: '/play' } }),
+    '/missing': () => new Response('nope', { status: 404, headers: { 'content-type': 'text/html' } }),
+    '/sw.js': () => new Response('sw', { headers: { 'content-type': 'application/javascript' } }),
+  };
+  const env = { ASSETS: assets((u) => responses[u.pathname]()), SHELL: shell() };
+  for (const path of Object.keys(responses)) {
+    const res = await call(env, `https://akshayprabhakant.com/graph${path}`);
+    assert.equal(res.headers.get('x-site-shell'), null, path);
+  }
+  assert.equal(env.SHELL.calls.compose.length, 0);
+  assert.equal((await call(env, 'https://akshayprabhakant.com/graph/play/')).headers.get('location'), '/graph/play');
+  assert.equal((await call(env, 'https://akshayprabhakant.com/graph/sw.js')).headers.get('cache-control'), 'no-cache');
+  assert.equal((await call(env, 'https://akshayprabhakant.com/graph/_next/static/css/app.css')).headers.get('etag'), 'W/"1"');
+});
+
+test('/graph/_site/* forwards to site-shell with the prefix stripped', async () => {
+  const env = { ASSETS: assets(page), SHELL: shell() };
+  const res = await call(env, 'https://akshayprabhakant.com/graph/_site/1132669f0ee1/site.js');
+  assert.equal(await res.text(), 'site.js');
+  assert.deepEqual(env.SHELL.calls.fetch, ['/_site/1132669f0ee1/site.js']);
+  assert.deepEqual(env.ASSETS.seen, []);
+});
+
+test('/graph/_site/* without SHELL falls through to ASSETS as before', async () => {
+  const env = { ASSETS: assets(() => new Response('Not Found', { status: 404 })) };
+  const res = await call(env, 'https://akshayprabhakant.com/graph/_site/1132669f0ee1/site.js');
+  assert.equal(res.status, 404);
+  assert.deepEqual(env.ASSETS.seen.map((u) => u.pathname), ['/_site/1132669f0ee1/site.js']);
+});

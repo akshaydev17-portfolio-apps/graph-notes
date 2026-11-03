@@ -12,6 +12,12 @@
  *
  * sw.js is served `no-cache` so a phone picks up a new app version the next time
  * it is online instead of after the HTTP cache expires.
+ *
+ * Every HTML page then passes through site-shell (the `SHELL` service binding,
+ * akshayDev17/site-themes `shell/`), which adds the shared site theme to the
+ * page's <head> as it streams out. `/graph/_site/*` forwards to site-shell's own
+ * files (its picker script), through this route until akshayprabhakant.com/_site/*
+ * is routed to site-shell directly.
  */
 const PREFIX = /^\/graph(?=\/|$)/;
 
@@ -19,10 +25,30 @@ export default {
   async fetch(req, env) {
     const u = new URL(req.url);
     u.pathname = u.pathname.replace(PREFIX, '') || '/';
-    const res = await env.ASSETS.fetch(new Request(u, req));
-    return markNoCache(reprefixRedirect(res, u), u.pathname);
+    if (u.pathname.startsWith('/_site/') && env.SHELL) return env.SHELL.fetch(new Request(u, req));
+    const page = () => env.ASSETS.fetch(new Request(u, req));
+    const res = await withShell(reprefixRedirect(await page(), u), env, page, 'graph', '/graph/_site/');
+    return markNoCache(res, u.pathname);
   },
 };
+
+/**
+ * Passes an HTML page through site-shell's compose(), failing open: with no
+ * binding, or when site-shell is missing, unreachable or throws, the visitor
+ * gets the page exactly as built. The page's body went to site-shell with the
+ * call, so the fallback fetches the page again (a static asset, so free);
+ * returning `res` there would answer 500 ("Body has already been used").
+ */
+async function withShell(res, env, refetch, app, assetBase) {
+  const type = res.headers.get('content-type') || '';
+  if (!env.SHELL || res.status !== 200 || !type.startsWith('text/html')) return res;
+  try {
+    return await env.SHELL.compose(res, { app, assetBase });
+  } catch (err) {
+    console.error('site-shell: compose failed, serving the page as built:', String(err));
+    return refetch();
+  }
+}
 
 function reprefixRedirect(res, origin) {
   const location = res.status >= 300 && res.status < 400 ? res.headers.get('location') : null;
