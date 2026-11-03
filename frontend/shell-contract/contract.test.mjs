@@ -207,7 +207,8 @@ test('bound to site-shell, in a browser: every page hydrates with no console err
     assert.deepEqual(theme, { attr: 'classic-dark', surface: '#0F1220' }, `${path}: the stored theme, from site-shell's block`);
     if (path !== '/graph/signin') {
       await page.waitForSelector('site-theme-picker:defined', { state: 'attached', timeout: 10_000 });
-      const value = await page.evaluate(() => document.querySelector('site-theme-picker').shadowRoot.querySelector('select').value);
+      const value = await page.evaluate(() => document.querySelector('site-theme-picker').shadowRoot
+        .querySelector('[role="option"][aria-selected="true"]')?.dataset.value);
       assert.equal(value, 'classic-dark', `${path}: the picker shows the stored choice`);
     }
     assert.deepEqual(errors, [], `${path}: no hydration or console error`);
