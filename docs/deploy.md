@@ -85,14 +85,15 @@ secrets:
 **The shared site theme: site-shell.** The frontend Worker binds the Worker
 `site-shell` (`akshayDev17/site-themes`, `shell/`) as `SHELL` and passes every
 200 HTML page through its `compose()`, which inserts the theme's boot script and
-tokens right after `<meta charset>`, plus its picker script from
+tokens right after `<meta charset>` and fills the page's site path slot (the app
+switcher above the control bar), plus its picker script from
 `/_site/<build>/site.js` (the zone routes `/_site/*` to site-shell;
 `/graph/_site/*` also forwards there). The app bundles no theme of its own, so a
 site-themes catalogue change reaches /graph with site-shell's next deploy, with
 no graph-notes change. It fails open: with site-shell missing, unreachable or
 throwing, `worker.js` fetches the page again and serves it exactly as built,
 which shows Classic Light (the `:where(:root)` fallback in `globals.css`) with no
-picker. **Deploy order:** site-shell must exist before this Worker is deployed
+picker and no site path. **Deploy order:** site-shell must exist before this Worker is deployed
 with the binding, or `wrangler deploy` refuses ("Worker A declares a binding to
 Worker B, which does not yet exist"). Access still runs before the Worker, so
 `/graph/_site/*` is as private as the rest of `/graph`.

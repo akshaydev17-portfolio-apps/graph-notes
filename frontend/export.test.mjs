@@ -73,6 +73,14 @@ test('the page renders the plain <site-theme-picker hide-label> element, which s
   assert.match(html, /<site-theme-picker hide-label=""><\/site-theme-picker>/);
 });
 
+// site-shell fills the slot at the edge; as built it is empty (hidden by the CSS),
+// so the page looks as before wherever site-shell is absent. One page, no tail crumbs.
+test('the page places one empty site path slot, first in <main>, with no tail crumbs; the sign-in redirect has none', () => {
+  assert.equal(html.match(/<site-slot\b/g)?.length, 1);
+  assert.match(html, /<main class="app"><site-slot name="site-path" data-tail="\[\]"><\/site-slot><div class="stage">/);
+  assert.equal(readFileSync(new URL('signin.html', out), 'utf8').includes('<site-slot'), false);
+});
+
 test('the CSS declares the shared tokens only in the :where(:root) Classic Light fallback', () => {
   const all = sheets().flatMap(rules);
   const declaring = all.filter((r) => TOKENS.some((t) => new RegExp(`(^|;)\\s*--${t}\\s*:`).test(r.body)));
@@ -107,24 +115,27 @@ test('every /graph/_next/ file the page names is precached (how sw.js knows its 
   assert.deepEqual(named.filter((path) => !urls.includes(path)), []);
 });
 
-// Font contract: the shared --font-mono token resolves var(--font-plex-mono) on <html>.
-// next/font downloads IBM Plex Mono at build time; the export must self-host it,
-// precache it, and reference no third-party font host.
-test('IBM Plex Mono is self-hosted, defined on <html>, and precached', () => {
-  const css = readdirSync(cssDir).map((f) => readFileSync(new URL(f, cssDir), 'utf8')).join('\n');
-  const htmlClasses = (html.match(/<html\b[^>]*\bclass="([^"]*)"/) ?? [])[1]?.split(/\s+/) ?? [];
-  const definesVar = htmlClasses.some((c) => new RegExp(`\\.${c}\\s*\\{[^}]*--font-plex-mono\\s*:`).test(css));
-  assert.ok(definesVar, `no <html> class defines --font-plex-mono (classes: ${htmlClasses.join(' ')})`);
+// Font contract: the shared --font-mono and --font-serif tokens resolve var(--font-plex-mono)
+// and var(--font-newsreader) on <html> (Newsreader sets site-shell's site path).
+// next/font downloads both at build time; the export must self-host them, precache
+// them, and reference no third-party font host.
+for (const [family, variable] of [['IBM Plex Mono', '--font-plex-mono'], ['Newsreader', '--font-newsreader']]) {
+  test(`${family} is self-hosted, defined on <html>, and precached`, () => {
+    const css = readdirSync(cssDir).map((f) => readFileSync(new URL(f, cssDir), 'utf8')).join('\n');
+    const htmlClasses = (html.match(/<html\b[^>]*\bclass="([^"]*)"/) ?? [])[1]?.split(/\s+/) ?? [];
+    const definesVar = htmlClasses.some((c) => new RegExp(`\\.${c}\\s*\\{[^}]*${variable}\\s*:`).test(css));
+    assert.ok(definesVar, `no <html> class defines ${variable} (classes: ${htmlClasses.join(' ')})`);
 
-  const faces = [...css.matchAll(/@font-face\s*\{[^}]*\}/g)].map((m) => m[0]).filter((f) => /IBM Plex Mono/.test(f));
-  assert.ok(faces.length > 0, 'no @font-face for IBM Plex Mono in the exported CSS');
-  const srcs = faces.flatMap((f) => [...f.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/g)].map((m) => m[1]));
-  assert.ok(srcs.length > 0);
-  const { urls } = precacheList(fileURLToPath(out));
-  for (const src of srcs) {
-    assert.ok(src.startsWith('/graph/_next/static/media/'), `font not self-hosted: ${src}`);
-    assert.ok(existsSync(new URL(src.slice('/graph/'.length), out)), `${src} missing from the export`);
-    assert.ok(urls.includes(src), `${src} is not precached`);
-  }
-  assert.doesNotMatch(html + css, /fonts\.(googleapis|gstatic)\.com/);
-});
+    const faces = [...css.matchAll(/@font-face\s*\{[^}]*\}/g)].map((m) => m[0]).filter((f) => f.includes(family));
+    assert.ok(faces.length > 0, `no @font-face for ${family} in the exported CSS`);
+    const srcs = faces.flatMap((f) => [...f.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/g)].map((m) => m[1]));
+    assert.ok(srcs.length > 0);
+    const { urls } = precacheList(fileURLToPath(out));
+    for (const src of srcs) {
+      assert.ok(src.startsWith('/graph/_next/static/media/'), `font not self-hosted: ${src}`);
+      assert.ok(existsSync(new URL(src.slice('/graph/'.length), out)), `${src} missing from the export`);
+      assert.ok(urls.includes(src), `${src} is not precached`);
+    }
+    assert.doesNotMatch(html + css, /fonts\.(googleapis|gstatic)\.com/);
+  });
+}
