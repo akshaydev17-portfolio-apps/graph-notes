@@ -22,7 +22,7 @@
  * - site-shell's /_site/<build>/ files (the picker script) are immutable, so they
  *   are served cache-first from SHELL_CACHE. The files the cached page names are
  *   fetched into it when that page is cached, so they work offline even if the
- *   page never loaded them while online; files no cached page names are dropped.
+ *   page never loaded them while online.
  *   Both spellings are covered: /graph/_site/ (forwarded by worker.js) and /_site/
  *   (once akshayprabhakant.com/_site/* is routed to site-shell).
  * If site-shell is down, the page arrives as built, names no /_site/ file, and
@@ -44,8 +44,7 @@ self.addEventListener('install', (event) => {
     (async () => {
       const cache = await caches.open(APP_CACHE);
       await cache.addAll(FILES);
-      // Add only: the worker still in control may need the files its page names.
-      await keepShellFiles(await cache.match('/graph/'), { prune: false });
+      await cacheShellFiles(await cache.match('/graph/'));
     })(),
   );
 });
@@ -59,7 +58,6 @@ self.addEventListener('activate', (event) => {
     (async () => {
       const keys = await caches.keys();
       await Promise.all(keys.filter((k) => k.startsWith('graph-app-') && k !== APP_CACHE).map((k) => caches.delete(k)));
-      await keepShellFiles(await caches.match('/graph/', { cacheName: APP_CACHE }), { prune: true });
       await self.clients.claim();
     })(),
   );
@@ -113,7 +111,7 @@ async function networkFirstPage(event) {
   if (!isThisVersionsPage(text)) return cached;
   const cache = await caches.open(APP_CACHE);
   await cache.put('/graph/', res.clone());
-  event.waitUntil(keepShellFiles(new Response(text), { prune: true }));
+  event.waitUntil(cacheShellFiles(new Response(text)));
   return res;
 }
 
@@ -127,12 +125,11 @@ function isThisVersionsPage(html) {
 }
 
 /**
- * Caches the /_site/ files `page` names into SHELL_CACHE and, with `prune`,
- * drops every file it does not name. Never throws: these files only carry the
- * picker (the theme itself is inline in the page), so a failure here must not
- * fail an install or a navigation.
+ * Caches the /_site/ files `page` names into SHELL_CACHE. Never throws: these
+ * files only carry the picker (the theme itself is inline in the page), so a
+ * failure here must not fail an install or a navigation.
  */
-async function keepShellFiles(page, { prune }) {
+async function cacheShellFiles(page) {
   try {
     if (!page) return;
     const html = await page.clone().text();
@@ -140,9 +137,6 @@ async function keepShellFiles(page, { prune }) {
     const cache = await caches.open(SHELL_CACHE);
     for (const url of wanted) {
       if (!(await cache.match(url))) await cache.add(url).catch(() => {});
-    }
-    if (prune) {
-      for (const req of await cache.keys()) if (!wanted.has(req.url)) await cache.delete(req);
     }
   } catch {
     // best effort, see above

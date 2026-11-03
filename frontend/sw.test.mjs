@@ -71,8 +71,6 @@ function cacheStorage(net) {
         }
         for (const [h, res] of got) entries.set(h, res);
       },
-      keys: async () => [...entries.keys()].map((url) => ({ url })),
-      delete: async (req) => entries.delete(href(req)),
     };
     return cache;
   };
@@ -178,7 +176,7 @@ test('a site-shell release reaches the installed app on its next online launch, 
   sw.net.routes['/graph/'] = () => html(page({ build: NEW }));
   const res = await sw.request('/graph/?g=notes', { navigate: true });
   assert.equal(await res.text(), page({ build: NEW }), 'the network page is served');
-  assert.deepEqual(sw.caches.paths('graph-site-shell'), [`/graph/_site/${NEW}/site.js`], 'new picker cached, old one dropped');
+  assert.deepEqual(sw.caches.paths('graph-site-shell').sort(), [`/graph/_site/${OLD}/site.js`, `/graph/_site/${NEW}/site.js`], 'new picker cached');
 
   sw.net.offline = true;
   assert.equal(await (await sw.request('/graph/', { navigate: true })).text(), page({ build: NEW }), 'the offline copy is the new page');
@@ -205,16 +203,16 @@ test('a new app release is not taken from the network: it waits for "tap to relo
   assert.equal(await (await sw.request('/graph/', { navigate: true })).text(), page({ build: OLD }));
 });
 
-test('site-shell down: the page as built replaces the cached one and the picker cache empties', async () => {
+test('site-shell down: the page as built replaces the cached one and the picker cache is left alone', async () => {
   const sw = await installed();
   sw.net.routes['/graph/'] = () => html(page());
   assert.equal(await (await sw.request('/graph/', { navigate: true })).text(), page());
-  assert.deepEqual(sw.caches.paths('graph-site-shell'), []);
+  assert.deepEqual(sw.caches.paths('graph-site-shell'), [`/graph/_site/${OLD}/site.js`]);
   sw.net.offline = true;
   assert.equal(await (await sw.request('/graph/', { navigate: true })).text(), page());
 });
 
-test('a new worker adds its page\'s picker script at install and drops the rest only once it activates', async () => {
+test('a new worker adds its page\'s picker script at install and keeps the old one through activate', async () => {
   const net = network();
   const caches = cacheStorage(net);
   await installed({ net, caches });
@@ -223,7 +221,7 @@ test('a new worker adds its page\'s picker script at install and drops the rest 
   await next.install();
   assert.deepEqual(caches.paths('graph-site-shell').sort(), [`/graph/_site/${OLD}/site.js`, `/graph/_site/${NEW}/site.js`]);
   await next.activate();
-  assert.deepEqual(caches.paths('graph-site-shell'), [`/graph/_site/${NEW}/site.js`]);
+  assert.deepEqual(caches.paths('graph-site-shell').sort(), [`/graph/_site/${OLD}/site.js`, `/graph/_site/${NEW}/site.js`]);
 });
 
 test('site-shell files are cache-first under both spellings; API, sign-in and sw.js stay network-only', async () => {
