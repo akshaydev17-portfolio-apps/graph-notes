@@ -15,9 +15,11 @@
  *
  * Every HTML page then passes through site-shell (the `SHELL` service binding,
  * akshayDev17/site-themes `shell/`), which adds the shared site theme to the
- * page's <head> as it streams out. `/graph/_site/*` forwards to site-shell's own
- * files (its picker script), through this route until akshayprabhakant.com/_site/*
- * is routed to site-shell directly.
+ * page's <head> as it streams out. `/graph/_site/*` and `/_site/*` forward to
+ * site-shell's own files (its picker script). In production the zone routes
+ * `/_site/*` to site-shell directly (and Access answers `/graph/*` first), so
+ * this Worker sees `/_site/*` only under `wrangler dev`, where it stands in for
+ * that route.
  */
 const PREFIX = /^\/graph(?=\/|$)/;
 

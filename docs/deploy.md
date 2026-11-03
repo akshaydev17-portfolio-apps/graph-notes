@@ -82,17 +82,17 @@ secrets:
   token value does not change, so the GitHub secret stays as it is.
 - `CLOUDFLARE_ACCOUNT_ID`.
 
-For the daily site-themes bump PR, also turn on Settings → Actions → General →
-"Allow GitHub Actions to create and approve pull requests" (see
-`.github/workflows/site-themes-bump.yml`).
-
 **The shared site theme: site-shell.** The frontend Worker binds the Worker
 `site-shell` (`akshayDev17/site-themes`, `shell/`) as `SHELL` and passes every
 200 HTML page through its `compose()`, which inserts the theme's boot script and
-tokens right after `<meta charset>`. `/graph/_site/*` forwards to site-shell's
-own files (its picker script). It fails open: with site-shell missing,
-unreachable or throwing, `worker.js` fetches the page again and serves it exactly
-as built. **Deploy order:** site-shell must exist before this Worker is deployed
+tokens right after `<meta charset>`, plus its picker script from
+`/_site/<build>/site.js` (the zone routes `/_site/*` to site-shell;
+`/graph/_site/*` also forwards there). The app bundles no theme of its own, so a
+site-themes catalogue change reaches /graph with site-shell's next deploy, with
+no graph-notes change. It fails open: with site-shell missing, unreachable or
+throwing, `worker.js` fetches the page again and serves it exactly as built,
+which shows Classic Light (the `:where(:root)` fallback in `globals.css`) with no
+picker. **Deploy order:** site-shell must exist before this Worker is deployed
 with the binding, or `wrangler deploy` refuses ("Worker A declares a binding to
 Worker B, which does not yet exist"). Access still runs before the Worker, so
 `/graph/_site/*` is as private as the rest of `/graph`.

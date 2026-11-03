@@ -185,3 +185,11 @@ test('/graph/_site/* without SHELL falls through to ASSETS as before', async () 
   assert.equal(res.status, 404);
   assert.deepEqual(env.ASSETS.seen.map((u) => u.pathname), ['/_site/1132669f0ee1/site.js']);
 });
+
+test('/_site/* forwards to site-shell as is (only under wrangler dev; the zone routes it to site-shell)', async () => {
+  const env = { ASSETS: assets(page), SHELL: shell() };
+  const res = await call(env, 'https://akshayprabhakant.com/_site/1132669f0ee1/site.js');
+  assert.equal(await res.text(), 'site.js');
+  assert.deepEqual(env.SHELL.calls.fetch, ['/_site/1132669f0ee1/site.js']);
+  assert.deepEqual(env.ASSETS.seen, []);
+});
