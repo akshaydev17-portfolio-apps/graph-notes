@@ -75,7 +75,8 @@ function NoteNode({ data }: NodeProps<Node<NoteData>>) {
         borderStyle: borderStyle(n.style),
         borderRadius: shapeRadius(n.style),
         textAlign: (n.style.textAlign as 'left' | 'center' | 'right') ?? 'left',
-        background: n.color ? `color-mix(in srgb, ${accent} 10%, var(--card))` : 'var(--card)',
+        // 80% opaque, so edges drawn behind a card stay visible through it
+        background: `color-mix(in srgb, ${n.color ? `color-mix(in srgb, ${accent} 10%, var(--card))` : 'var(--card)'} 80%, transparent)`,
       }}
     >
       <SideHandles />
