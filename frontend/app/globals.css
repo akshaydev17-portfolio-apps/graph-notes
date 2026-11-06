@@ -106,3 +106,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .sheet-close { position: absolute; right: 12px; top: 8px; border: 0; background: none; font-size: 26px; color: var(--muted); }
 .tags { display: flex; flex-wrap: wrap; gap: 6px; }
 .tag { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); }
+
+/* Phones only: React Flow sets edge labels at 10px, too small to read on a phone;
+   raise them to 12px there. Wider screens keep React Flow's size. */
+@media (max-width: 640px) {
+  .react-flow .react-flow__edge .react-flow__edge-text { font-size: 0.75rem; }
+}
