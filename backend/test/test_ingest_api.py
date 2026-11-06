@@ -79,7 +79,7 @@ class IngestThenReadTest(unittest.TestCase):
     def test_rerunning_the_same_commit_is_idempotent(self):
         self.db.executescript(ingest_script(self.canvases, "abc123", "2026-10-31T10:00:00Z"))
         count = asyncio.run(self.db.prepare("SELECT COUNT(*) AS n FROM graph_versions").first())["n"]
-        self.assertEqual(count, 1)
+        self.assertEqual(count, len(self.canvases))  # one version per graph, not one per run
 
     def test_a_removed_canvas_file_drops_its_graph(self):
         self.db.executescript(ingest_script({"other": self.canvases["example"]}, "x", "2026-11-02T00:00:00Z"))
