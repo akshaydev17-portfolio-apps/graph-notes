@@ -48,8 +48,9 @@ import {
 } from '@/lib/graphData';
 import { chooseGraph, withGraphParam } from '@/lib/graphSelection';
 import { applyUpdate, registerServiceWorker } from '@/lib/serviceWorker';
+import { signOut, STORAGE_PREFIX } from '@/lib/signOut';
 
-const LAST_GRAPH_KEY = 'graph-notes:last-graph';
+const LAST_GRAPH_KEY = `${STORAGE_PREFIX}last-graph`;
 const BUILD_VERSION = process.env.NEXT_PUBLIC_BUILD_VERSION ?? 'dev';
 const BUILD_DATE = process.env.NEXT_PUBLIC_BUILD_DATE ?? '';
 
@@ -142,6 +143,9 @@ export default function Page() {
   const [preview, setPreview] = useState<VersionDoc | null>(null);
   const [notice, setNotice] = useState<Notice>(null);
   const [listToken, setListToken] = useState(0);
+  // Who a fresh list says is reading: set only while the server confirms a session; Sign out shows while it is set and the page is online.
+  const [reader, setReader] = useState<string | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
   const [graphToken, setGraphToken] = useState(0);
   const online = useOnline();
   const shownSlug = useRef<string | null>(null);
@@ -169,12 +173,21 @@ export default function Page() {
     }
   }, []);
 
+  useEffect(() => {
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) window.location.reload();
+    };
+    window.addEventListener('pageshow', restored);
+    return () => window.removeEventListener('pageshow', restored);
+  }, []);
+
   // The graph list: online the fresh one, offline the saved one. No graph is chosen (so none is
   // drawn from the saved copy) until then.
   useEffect(() => {
     (async () => {
       const { fresh, saved, anotherReader } = await loadGraphList();
       if (anotherReader) forget();
+      setReader(fresh.kind === 'ok' ? (fresh.data.me ?? null) : null);
       if (fresh.kind === 'ok') {
         const graphs = fresh.data.graphs;
         setList(graphs);
@@ -510,6 +523,13 @@ export default function Page() {
     return null;
   };
 
+  const leave = async () => {
+    if (!mayDiscard('signing out discards them. Sign out anyway?')) return;
+    ed.allowLeaving();
+    setSigningOut(true);
+    await signOut();
+  };
+
   const download = async () => {
     setMenuOpen(false);
     setNotice({ text: 'Preparing the download…' });
@@ -588,6 +608,11 @@ export default function Page() {
           </button>
           {/* Defined by site-shell's site.js; an empty element where site-shell is absent (next dev). */}
           <site-theme-picker hide-label="" />
+          {reader && online && (
+            <button className="chip sign-out" onClick={leave} disabled={signingOut} aria-busy={signingOut} title={`Signed in as ${reader}`}>
+              Sign out
+            </button>
+          )}
         </header>
 
         <div className="status">

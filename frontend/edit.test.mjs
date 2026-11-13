@@ -57,7 +57,7 @@ async function start(t, command, args, options, ready) {
 
 /** The app as an owner sees it: the page, the API behind it, and the errors the page raised.
  *  `phone` opens it on a phone, 390px wide unless it gives another width. */
-async function openApp(t, { phone = false } = {}) {
+async function openApp(t, { phone = false, cameFrom = null } = {}) {
   const [port, inspector, apiPort] = [await freePort(), await freePort(), await freePort()];
   const base = `http://127.0.0.1:${port}`;
   const api = `http://127.0.0.1:${apiPort}`;
@@ -92,6 +92,8 @@ async function openApp(t, { phone = false } = {}) {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (err) => errors.push(String(err)));
+  // A page of this site the tab showed before the app, one entry back in its history.
+  if (cameFrom) await page.goto(base + cameFrom);
   await page.goto(`${base}/graph/?g=example`);
   await page.waitForSelector('.react-flow__node');
   const stored = async (slug) => (await fetch(`${api}/graph/api/graphs/${slug}`)).json();
@@ -553,6 +555,71 @@ test('on phones from 320px to 640px wide, the edit toolbar fits the canvas, and 
     assert.ok(fit.scroll <= fit.client, `at ${width}px the toolbar's tools (${fit.scroll}px) fit inside it (${fit.client}px)`);
     assert.ok(fit.barRight <= fit.paneRight && fit.lastRight <= fit.barRight, `at ${width}px the toolbar and its last tool end inside the canvas (${JSON.stringify(fit)})`);
     assert.ok(fit.page <= fit.viewport, `at ${width}px the page (${fit.page}px) does not scroll sideways`);
+  }
+  assert.deepEqual(errors, []);
+});
+
+/** Access's answer to a signed-out request: a redirect to its login. */
+const toLogin = (route) => route.fulfill({ status: 302, headers: { location: 'https://team.cloudflareaccess.invalid/cdn-cgi/access/login' } });
+const signedOutApi = async (route, call) => !call.includes('/graph/api/public/') && (await toLogin(route), true);
+
+test('Sign out shows only when signed in, clears the saved graphs, ends the session and lands on the public graphs', async (t) => {
+  const { page, errors, net } = await openApp(t, { cameFrom: '/graph/public?from=before' });
+  const signOut = page.getByRole('button', { name: 'Sign out' });
+  await signOut.waitFor();
+  assert.equal(await signOut.getAttribute('title'), 'Signed in as owner@example.test');
+  await pickerOf(page).selectOption('kmeans-in-production'); // remembered in local storage
+  const saved = () => page.evaluate(async () => ({
+    data: (await caches.has('graph-data-v1')) ? (await (await caches.open('graph-data-v1')).keys()).length : 0,
+    storage: Object.keys(localStorage).filter((k) => k.startsWith('graph-notes:')),
+  }));
+  assert.ok((await eventually(saved, (s) => s.data > 0 && s.storage.length > 0)).data > 0, 'the visit saved graphs for offline');
+
+  // Access's logout clears its cookie, then sends the reader to its returnTo; from then on it turns the API's private routes away.
+  let loggedOut = false;
+  await page.context().route('**/cdn-cgi/access/logout*', (route) => {
+    loggedOut = true;
+    net.instead = signedOutApi;
+    const returnTo = new URL(route.request().url()).searchParams.get('returnTo');
+    return route.fulfill({ status: 302, headers: { location: returnTo } });
+  });
+  await signOut.click();
+  await page.waitForURL(/\/graph\/public$/);
+  await page.getByRole('link', { name: 'Sign in' }).waitFor();
+  assert.ok(loggedOut, 'the session was ended at Access');
+  assert.deepEqual(await saved(), { data: 0, storage: [] });
+  // Signed out, the public page's way back is Sign in, which goes through /graph/signin to /graph.
+  assert.equal(await page.getByRole('link', { name: 'Sign in' }).getAttribute('href'), '/graph/signin');
+
+  // The logout replaced /graph in the tab's history: Back skips the app and returns to the page
+  // the tab showed before it, signed out. (The reload of a page restored from the back/forward
+  // cache cannot be shown here: Playwright's Chromium turns that cache off.)
+  const app = page.url().replace(/public$/, '');
+  await page.goBack();
+  assert.match(page.url(), /\/graph\/public\?from=before$/);
+  await page.getByRole('link', { name: 'Sign in' }).waitFor();
+  assert.equal(await page.getByRole('combobox', { name: 'Graph', exact: true }).count(), 0, 'not the app, whose picker lists the private graphs');
+
+  // Back on the app with no session: no Sign out, and no graph from the saved copy.
+  await page.goto(app);
+  await page.getByText('to load your graphs').waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Sign out' }).count(), 0);
+  assert.equal(await page.locator('.react-flow__node').count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test('on phones from 320px to 640px wide, Sign out shares the first row with the graph picker', async (t) => {
+  const { page, errors } = await openApp(t, { phone: 320 });
+  await page.getByRole('button', { name: 'Sign out' }).waitFor();
+  for (const width of [320, 360, 390, 560]) {
+    await page.setViewportSize({ width, height: 844 });
+    const at = await page.evaluate(() => {
+      const box = (sel) => document.querySelector(sel).getBoundingClientRect();
+      return { picker: box('.graph-picker'), out: box('.sign-out'), bar: box('.bar'), page: document.documentElement.scrollWidth, viewport: innerWidth };
+    });
+    assert.ok(Math.abs(at.out.top - at.picker.top) < 4, `at ${width}px Sign out is on the picker's row`);
+    assert.ok(at.out.right <= at.bar.right && at.page <= at.viewport, `at ${width}px Sign out ends inside the bar and the page does not scroll sideways`);
+    assert.ok(at.picker.width >= 180, `at ${width}px the picker keeps room for a title (${at.picker.width}px)`);
   }
   assert.deepEqual(errors, []);
 });

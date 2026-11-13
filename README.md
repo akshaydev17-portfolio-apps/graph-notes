@@ -12,6 +12,9 @@ A personal knowledge graph at **akshayprabhakant.com/graph**.
   Online, the app shows a saved copy only once the server confirms the same person is signed in;
   offline (or while the server cannot check sign-ins) it shows whatever this device last saved,
   whoever saved it, so the device's holder can read it.
+- **Sign out** (top bar, signed in): forgets this browser's saved copy of your graphs, ends the
+  Access session through Cloudflare's logout, and returns (its `returnTo`) to `/graph/public`,
+  whose **Sign in** leads back to `/graph`.
 - **Obsidian**: ⋯ → **Download for Obsidian** saves a zip of every graph as `.canvas` files (Advanced
   Canvas attributes kept). Unzip it and open the folder as a vault to read it offline on the laptop;
   edits made there are not sent back.

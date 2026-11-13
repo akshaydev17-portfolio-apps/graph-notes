@@ -268,6 +268,10 @@ textarea.input { resize: vertical; min-height: 120px; font-family: var(--font-mo
 @media (max-width: 560px) {
   .bar { flex-wrap: wrap; row-gap: 8px; }
   .graph-picker { flex: 1 1 100%; }
+  /* Signed in, Sign out shares the first row with the picker (6rem holds it and the gap),
+     so the row below keeps the four controls it fits. */
+  .bar:has(.sign-out) .graph-picker { flex-basis: calc(100% - 6rem); order: -2; }
+  .bar .sign-out { order: -1; }
   .banner { margin: 0 12px 8px; font-size: 13px; }
   textarea.input { min-height: 96px; height: 110px; }
 }

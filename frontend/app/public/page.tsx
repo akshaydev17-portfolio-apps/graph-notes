@@ -19,6 +19,7 @@ import { VisibilityIcon } from '@/components/EditToolbar';
 import { GraphView, type Selection } from '@/components/GraphView';
 import { clustersByNode, hiddenNodeIds, type GraphSummary } from '@/lib/graph';
 import { publicGraphUrl, publicGraphsUrl, toGraph, type GraphResponse } from '@/lib/graphData';
+import { checkSession } from '@/lib/signOut';
 
 const SITE_PATH_FALLBACK = { __html: '' };
 const NO_SELECTION: Selection = { nodes: [], edges: [] };
@@ -65,8 +66,11 @@ export default function PublicPage() {
   const [graph, setGraph] = useState<Load<GraphResponse>>({ kind: 'loading' });
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [openNote, setOpenNote] = useState<string | null>(null);
+  // Signed out (where Sign out lands the reader), the way back is Sign in; otherwise "Your graphs".
+  const [signedOut, setSignedOut] = useState(false);
 
   useEffect(() => {
+    void checkSession().then((s) => setSignedOut(s === 'signed-out'));
     setSlug(wantedSlug());
     const back = () => setSlug(wantedSlug());
     window.addEventListener('popstate', back);
@@ -134,8 +138,9 @@ export default function PublicPage() {
               All public graphs
             </button>
           )}
-          <a className="chip" href="/graph/">
-            Your graphs
+          {/* /graph/signin always goes to the network, where Access asks for the sign-in, then returns to /graph/. */}
+          <a className="chip" href={signedOut ? '/graph/signin' : '/graph/'}>
+            {signedOut ? 'Sign in' : 'Your graphs'}
           </a>
           <site-theme-picker hide-label="" />
         </header>
