@@ -305,3 +305,13 @@ test('site-shell files are cache-first under both spellings; API, sign-in and sw
     assert.equal(await sw.request(path, { navigate: path === '/graph/signin' }), null, path);
   }
 });
+
+test('the public page is network-only: it is never served from, nor stored as, the cached app page', async () => {
+  const sw = await installed();
+  const before = await (await sw.caches.match('/graph/')).text();
+  sw.net.routes['/graph/public'] = () => html(page({ build: NEW }).replace('<body>', '<body>public list'));
+  for (const path of ['/graph/public', '/graph/public?g=example', '/graph/public.txt']) {
+    assert.equal(await sw.request(path, { navigate: !path.endsWith('.txt') }), null, `${path} goes to the network`);
+  }
+  assert.equal(await (await sw.caches.match('/graph/')).text(), before, 'the cached /graph/ is untouched');
+});

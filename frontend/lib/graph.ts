@@ -36,7 +36,18 @@ export type GraphEdge = {
 };
 
 export type Cluster = { name: string; color: string | null; source: 'tag' | 'group' | 'both'; members: string[] };
-export type Version = { commit_sha: string; committed_at: string };
+/**
+ * A saved version. A copy cached by the v1 app (before D1 became the master copy)
+ * has only `commit_sha` and `committed_at`; the API still sends both for that app.
+ */
+export type Version = {
+  n?: number;
+  saved_at?: string;
+  saved_by?: string;
+  action?: string;
+  commit_sha?: string;
+  committed_at?: string;
+};
 export type Graph = {
   slug: string;
   title: string;
@@ -45,7 +56,24 @@ export type Graph = {
   edges: GraphEdge[];
   clusters: Cluster[];
 };
-export type GraphSummary = { slug: string; title: string; version: Version | null };
+export type Visibility = 'private' | 'public';
+/**
+ * A graph in a list. `mine` is false for another owner's public graph (read-only,
+ * no emails); a copy cached by the v1 app has neither field and is the reader's own.
+ */
+export type GraphSummary = {
+  slug: string;
+  title: string;
+  version: Version | null;
+  deleted_at?: string | null;
+  mine?: boolean;
+  visibility?: Visibility;
+};
+
+/** When a version was saved, from either shape. */
+export function savedAt(version: Version | null | undefined): string | undefined {
+  return version?.saved_at ?? version?.committed_at;
+}
 
 export type Rect = { x: number; y: number; width: number; height: number };
 
@@ -116,9 +144,9 @@ export function edgeDash(style: Style): string | undefined {
   }
 }
 
-/** Advanced Canvas `pathfindingMethod` -> React Flow edge type. */
+/** Advanced Canvas `pathfindingMethod` (bezier | direct | square | a-star) -> React Flow edge type. */
 export function edgeType(style: Style): 'default' | 'straight' | 'smoothstep' {
-  if (style.pathfindingMethod === 'straight') return 'straight';
+  if (style.pathfindingMethod === 'direct' || style.pathfindingMethod === 'straight') return 'straight';
   if (style.pathfindingMethod === 'square' || style.pathfindingMethod === 'a-star') return 'smoothstep';
   return 'default';
 }

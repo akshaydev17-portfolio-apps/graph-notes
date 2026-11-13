@@ -43,6 +43,22 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .graph-picker { flex: 1; min-width: 0; font: inherit; font-weight: 600; padding: 6px 8px; border-radius: 8px;
   border: 1px solid var(--card-line); background: var(--bg); color: var(--text); }
 .chip { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--card-line); background: var(--bg); white-space: nowrap; }
+.chip:disabled { opacity: .5; cursor: not-allowed; }
+.chip:focus-visible, .button:focus-visible, .tool:focus-visible, .input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.edit-toggle.on { background: var(--accent); border-color: var(--accent); color: var(--card); font-weight: 600; }
+.icon-chip { padding: 6px 10px; line-height: 1; font-weight: 700; letter-spacing: 1px; }
+
+.menu-anchor { position: relative; flex: none; }
+.menu {
+  position: absolute; z-index: 30; right: 0; top: calc(100% + 6px); min-width: 220px; padding: 6px;
+  border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--card); box-shadow: var(--shadow-hover);
+  display: flex; flex-direction: column;
+}
+.menu button { text-align: left; border: 0; background: none; padding: 8px 10px; border-radius: 6px; }
+.menu button:hover:not(:disabled) { background: var(--surface-2); }
+.menu button:disabled { color: var(--muted); cursor: not-allowed; }
+.menu hr { width: 100%; border: 0; border-top: 1px solid var(--border); margin: 4px 0; }
+.menu-note { margin: 2px 10px 6px; font-size: 12px; color: var(--warn); }
 .bar site-theme-picker { flex: none; }
 .bar site-theme-picker::part(select) { padding: 6px 8px; border-radius: 8px; background: var(--bg); }
 
@@ -53,9 +69,34 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .badge.ok { color: var(--ok); border-color: currentColor; }
 .badge.warn { color: var(--warn); border-color: currentColor; }
 .badge.update { color: var(--card); background: var(--accent); border-color: var(--accent); }
+.badge .link { font-size: inherit; text-decoration: underline; }
+.badge svg { vertical-align: -2px; margin-right: 2px; }
+.badge.public { color: var(--accent); border-color: currentColor; font-weight: 600; }
+a.badge.public:hover { background: color-mix(in srgb, var(--accent) 8%, var(--card)); }
+.badge a { color: inherit; }
+.badge-close { border: 0; background: none; color: var(--muted); padding: 0 0 0 8px; line-height: 1; }
+
+/* Something to decide: a conflict, a version being previewed. */
+.banner {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
+  margin: 0 16px 8px; padding: 10px 14px; border-radius: var(--radius-card);
+  border: 1px solid var(--border); background: var(--card); color: var(--text); font-size: 14px;
+}
+.banner.warn { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, var(--card)); }
+.banner.preview { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--card)); }
+.banner-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.button { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--card-line); background: var(--card); color: var(--text); white-space: nowrap; }
+.button:hover:not(:disabled) { border-color: var(--card-line-hover); }
+.button:disabled { opacity: .5; cursor: not-allowed; }
+.button.primary { background: var(--accent); border-color: var(--accent); color: var(--card); font-weight: 600; }
+.button.danger { background: var(--danger); border-color: var(--danger); color: var(--card); font-weight: 600; }
 
 .canvas { position: relative; flex: 1; min-height: 0; }
 .empty { padding: 24px 16px; color: var(--muted); }
+.canvas-hint { position: absolute; z-index: 4; left: 50%; top: 45%; transform: translate(-50%, -50%); margin: 0; max-width: calc(100% - 32px);
+  padding: 10px 16px; border-radius: var(--radius-card); background: var(--card); border: 1px dashed var(--card-line); color: var(--muted);
+  text-align: center; pointer-events: none; }
 
 .note {
   width: 100%; height: 100%; overflow: hidden; padding: 8px 12px;
@@ -68,6 +109,51 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .group { width: 100%; height: 100%; border: 2px solid; border-radius: 12px; }
 .group-label { border: 0; background: none; font-weight: 700; padding: 8px 12px; text-align: left; }
 .side-handle { opacity: 0; pointer-events: none; width: 1px; height: 1px; min-width: 0; min-height: 0; border: 0; }
+.note-ref { overflow-wrap: anywhere; color: var(--accent); }
+.note-placeholder { color: var(--muted); font-style: italic; }
+
+/* Editing: side dots to connect from, a ring on the selection, resize handles. */
+.react-flow.editing .side-handle {
+  pointer-events: all; width: 12px; height: 12px; border-radius: 50%;
+  background: var(--card); border: 2px solid var(--accent); transition: opacity .12s;
+}
+.react-flow.editing .react-flow__node:hover .side-handle,
+.react-flow.editing .react-flow__node.selected .side-handle,
+.react-flow.editing.connecting .side-handle { opacity: 1; }
+@media (hover: none) { .react-flow.editing .react-flow__node.selected .side-handle { width: 18px; height: 18px; } }
+.react-flow.editing .react-flow__node.selected > .note,
+.react-flow.editing .react-flow__node.selected > .group { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--accent); }
+.react-flow.editing .react-flow__node-note { cursor: grab; }
+.resize-handle.react-flow__resize-control.handle { width: 10px; height: 10px; border-radius: 3px; background: var(--card); border: 2px solid var(--accent); }
+.resize-line.react-flow__resize-control.line { border-color: transparent; }
+.react-flow.editing .react-flow__edge.selected .react-flow__edge-text { font-weight: 600; }
+
+.edit-toolbar {
+  position: absolute; z-index: 5; left: 12px; top: 12px; display: flex; align-items: center; gap: 4px; padding: 4px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--card); box-shadow: var(--shadow-rest);
+}
+.tool { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; padding: 6px 10px; border-radius: 6px; white-space: nowrap; }
+.tool:hover:not(:disabled) { background: var(--surface-2); }
+.tool:disabled { color: var(--muted); opacity: .5; cursor: not-allowed; }
+.tool.icon { padding: 6px 8px; color: var(--text); }
+.tool.icon svg { display: block; }
+.tool span { color: var(--accent); font-weight: 700; }
+.tool-sep { width: 1px; align-self: stretch; margin: 4px 2px; background: var(--border); }
+.tool .tool-word { color: inherit; font-weight: inherit; }
+.tool.visibility { color: var(--muted); font-weight: 600; }
+.tool.visibility.public { color: var(--accent); }
+.tool.visibility svg { flex: none; }
+
+/* The public page: a heading in the bar where there is no graph yet, and the list of public graphs. */
+.bar-title { flex: 1; min-width: 0; margin: 0; font-size: 17px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+a.chip { color: var(--text); text-decoration: none; }
+.public-list { max-width: 720px; margin: 0 auto; padding: 16px; overflow: auto; height: 100%; }
+.public-intro { margin: 0 0 12px; font-size: 14px; }
+.public-list ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.public-card { display: flex; flex-direction: column; gap: 2px; padding: 14px 16px; border-radius: var(--radius-card);
+  border: 1px solid var(--card-line); background: var(--card); color: var(--text); text-decoration: none; box-shadow: var(--shadow-rest); }
+.public-card:hover { border-color: var(--card-line-hover); box-shadow: var(--shadow-hover); }
+.public-card-title { font-weight: 600; font-size: 16px; overflow-wrap: anywhere; }
 .outlines { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
 
 .react-flow { --xy-background-color: var(--bg); --xy-edge-label-background-color: var(--card); --xy-edge-label-color: var(--text);
@@ -78,19 +164,72 @@ button { font: inherit; color: inherit; cursor: pointer; }
   --xy-minimap-background-color: var(--card); --xy-minimap-node-background-color: var(--line-strong);
   --xy-minimap-mask-background-color: color-mix(in srgb, var(--bg) 70%, transparent); }
 
-.drawer {
-  position: absolute; z-index: 10; right: 12px; top: calc(64px + env(safe-area-inset-top)); width: min(320px, calc(100vw - 24px));
-  max-height: 70vh; overflow: auto; padding: 12px 16px; border-radius: var(--radius-card); border: 1px solid var(--border);
+/* Side panels (clusters, history, trash, the editor's inspector): over the canvas, at the right,
+   so the bar, the status line and any banner above the canvas stay in view. */
+.panel {
+  position: absolute; z-index: 10; right: 12px; top: 12px; width: min(320px, calc(100vw - 24px));
+  max-height: calc(100% - 24px); overflow: auto; padding: 12px 16px; border-radius: var(--radius-card); border: 1px solid var(--border);
   background: var(--card); box-shadow: var(--shadow-hover);
 }
-.app > site-slot:not(:empty) + .stage .drawer { top: 64px; }
-.drawer h2 { font-size: 15px; margin: 0 0 8px; }
+.panel h2 { font-size: 15px; margin: 0 0 8px; }
 .drawer ul { list-style: none; margin: 0; padding: 0; }
 .drawer li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; }
 .drawer label { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
 .swatch { width: 12px; height: 12px; border-radius: 3px; flex: none; }
 .drawer-actions { display: flex; gap: 12px; padding-top: 8px; }
 .link { border: 0; background: none; color: var(--accent); padding: 0; }
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.panel-head h2 { margin: 0; }
+.icon-button { border: 0; background: none; color: var(--muted); font-size: 22px; line-height: 1; padding: 0 4px; }
+.small-print { font-size: 12px; }
+
+/* The inspector's fields. */
+.field { display: flex; flex-direction: column; gap: 4px; margin: 12px 0 0; }
+.field-label { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.field-hint { font-weight: 400; text-transform: none; letter-spacing: 0; }
+.input {
+  width: 100%; font: inherit; font-size: 14px; padding: 6px 8px; border-radius: 8px;
+  border: 1px solid var(--card-line); background: var(--bg); color: var(--text);
+}
+textarea.input { resize: vertical; min-height: 120px; font-family: var(--font-mono); font-size: 13px; line-height: 1.45; }
+.input.mono { font-family: var(--font-mono); }
+.check { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 14px; }
+.danger-button { margin-top: 16px; width: 100%; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--danger); background: none; color: var(--danger); font-weight: 600; }
+.danger-button:hover { background: color-mix(in srgb, var(--danger) 8%, transparent); }
+.swatches { display: flex; flex-wrap: wrap; gap: 6px; }
+.swatch-button { position: relative; width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--card-line); padding: 0; cursor: pointer; }
+.swatch-button[aria-checked="true"] { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--text); }
+.swatch-button.none { background: linear-gradient(135deg, var(--card) 45%, var(--danger) 45%, var(--danger) 55%, var(--card) 55%); }
+.swatch-button.custom { background: conic-gradient(#e5484d, #e2b203, #30a46c, #05a2c2, #3e63dd, #8e4ec6, #e5484d); overflow: hidden; }
+.swatch-button.custom input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; border: 0; padding: 0; }
+.tag-input { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px; border-radius: 8px; border: 1px solid var(--card-line); background: var(--bg); }
+.tag-input .tag { display: inline-flex; align-items: center; gap: 2px; background: var(--card); }
+.tag-input .tag button { border: 0; background: none; color: var(--muted); padding: 0 0 0 2px; line-height: 1; }
+.tag-draft { flex: 1; min-width: 90px; border: 0; background: none; font: inherit; font-size: 14px; color: var(--text); outline: none; padding: 2px; }
+
+/* History and trash. */
+.versions, .trash { list-style: none; margin: 8px 0 0; padding: 0; }
+.version { display: grid; grid-template-columns: 3.4em minmax(0, 1fr); column-gap: 10px; width: 100%; text-align: left;
+  border: 0; background: none; padding: 8px; border-radius: 8px; }
+.version:hover { background: var(--surface-2); }
+.versions li.current .version { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.version-n { grid-row: span 2; font-family: var(--font-mono); font-size: 13px; color: var(--muted); padding-top: 1px; }
+.version-what { font-size: 14px; overflow-wrap: anywhere; }
+.version-when { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pill { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 11px; color: var(--ok); border: 1px solid currentColor; vertical-align: 1px; }
+.trash li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--border); }
+.trash-what { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+
+/* Dialogs. */
+.modal {
+  width: min(440px, calc(100vw - 32px)); padding: 20px; border-radius: var(--radius-card); border: 1px solid var(--border);
+  background: var(--card); color: var(--text); box-shadow: var(--shadow-hover);
+}
+.modal::backdrop { background: color-mix(in srgb, var(--text) 35%, transparent); }
+.modal h2 { margin: 0 0 4px; font-size: 18px; }
+.modal p { margin: 12px 0 0; line-height: 1.5; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.form-error { color: var(--danger); font-size: 13px; margin: 10px 0 0; }
 .muted { color: var(--muted); }
 .small { font-size: 12px; margin: 12px 0 0; }
 
@@ -111,4 +250,30 @@ button { font: inherit; color: inherit; cursor: pointer; }
    raise them to 12px there. Wider screens keep React Flow's size. */
 @media (max-width: 640px) {
   .react-flow .react-flow__edge .react-flow__edge-text { font-size: 0.75rem; }
+  /* Panels become bottom sheets, so the graph stays visible above them. */
+  .panel {
+    top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 60%;
+    border-radius: var(--radius-card) var(--radius-card) 0 0; padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  }
+  .bar { gap: 6px; padding-left: 12px; padding-right: 12px; }
+  .chip { padding: 6px 10px; }
+  /* The edit toolbar stays within the canvas: Private/Public shows its icon only (the status
+     line names a public graph), and anything still too wide scrolls sideways, never off screen. */
+  .edit-toolbar { max-width: calc(100% - 24px); overflow-x: auto; scrollbar-width: none; }
+  .tool { padding: 6px 8px; }
+  .tool .tool-word { display: none; }
+}
+/* Narrow phones: the graph picker gets the first row to itself, so its title stays readable
+   beside Edit, the menu, Clusters and site-shell's theme picker on the row below. */
+@media (max-width: 560px) {
+  .bar { flex-wrap: wrap; row-gap: 8px; }
+  .graph-picker { flex: 1 1 100%; }
+  .banner { margin: 0 12px 8px; font-size: 13px; }
+  textarea.input { min-height: 96px; height: 110px; }
+}
+/* The narrowest phones (360px is common): tighter tools and gaps, so the edit toolbar still
+   fits the canvas whole. */
+@media (max-width: 380px) {
+  .edit-toolbar { gap: 2px; }
+  .tool { padding: 6px; }
 }

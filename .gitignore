@@ -8,12 +8,18 @@ next-env.d.ts
 __pycache__/
 .venv/
 .env
+.dev.vars
 *.db
 .superpowers/
 
-# ingest output (generated in CI)
-backend/ingest.sql
+# canvas import and its check (generated in CI)
+backend/import.sql
+backend/d1.json
 .claude/
+
+# written by pywrangler (dev, deploy)
+backend/python_modules/
+.venv-workers/
 
 # Obsidian vault settings (per machine)
 .obsidian/

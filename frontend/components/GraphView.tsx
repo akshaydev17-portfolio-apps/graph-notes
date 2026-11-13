@@ -1,7 +1,13 @@
 'use client';
 
 /**
- * The canvas: React Flow at the positions stored in the .canvas file, view-only.
+ * The canvas: React Flow at the positions stored in the .canvas file.
+ *
+ * Viewing, it is read-only: pan, zoom, tap a card for its note. Editing, cards
+ * move, resize, connect side to side and delete, and a group carries the cards
+ * wholly inside it, as in Obsidian. React Flow holds positions while a gesture is
+ * in progress; the result is handed up once the gesture ends (`onPlace`), so the
+ * document changes once per drag, not once per frame.
  *
  * Groups are ordinary nodes drawn behind the notes (not React Flow parents),
  * because canvas containment is geometric and a note may sit inside several
@@ -15,20 +21,28 @@ import {
   Handle,
   MarkerType,
   MiniMap,
+  NodeResizer,
   Position,
   ReactFlow,
   ViewportPortal,
+  applyNodeChanges,
   useReactFlow,
+  type Connection,
   type Edge,
+  type EdgeChange,
   type Node,
+  type NodeChange,
   type NodeProps,
+  type NodeSelectionChange,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { createOutline } from 'bubblesets-js';
-import { useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
+import { insideGroup, type CanvasDoc } from '@/lib/canvas';
+import { mergeNodes, sameSelection, selectionAfter, type Selection } from '@/lib/flow';
 import {
   COLLAPSED_HEIGHT,
   borderStyle,
@@ -44,11 +58,17 @@ import {
   type Cluster,
   type Graph,
   type GraphNode,
+  type Side,
 } from '@/lib/graph';
 
-type NoteData = { node: GraphNode };
-type GroupData = { node: GraphNode; collapsed: boolean; onToggle: (id: string) => void };
+export type { Selection };
+export type Rect = { x: number; y: number; width?: number; height?: number };
 
+type Resized = (id: string, rect: Required<Rect>) => void;
+type NoteData = { node: GraphNode; editing: boolean; onResized: Resized };
+type GroupData = NoteData & { collapsed: boolean; onToggle: (id: string) => void };
+
+const MIN_SIZE = 40;
 const SIDES = [
   ['top', Position.Top],
   ['right', Position.Right],
@@ -56,17 +76,31 @@ const SIDES = [
   ['left', Position.Left],
 ] as const;
 
-function SideHandles() {
+function SideHandles({ editing }: { editing: boolean }) {
   return SIDES.map(([id, position]) => (
-    <Handle key={id} id={id} type="source" position={position} className="side-handle" isConnectable={false} />
+    <Handle key={id} id={id} type="source" position={position} className="side-handle" isConnectable={editing} />
   ));
 }
 
-function NoteNode({ data }: NodeProps<Node<NoteData>>) {
+function Resizer({ id, data, selected, keepHeight }: { id: string; data: NoteData; selected: boolean; keepHeight?: boolean }) {
+  return (
+    <NodeResizer
+      isVisible={data.editing && selected && !keepHeight}
+      minWidth={MIN_SIZE}
+      minHeight={MIN_SIZE}
+      lineClassName="resize-line"
+      handleClassName="resize-handle"
+      onResizeEnd={(_, r) => data.onResized(id, { x: r.x, y: r.y, width: r.width, height: r.height })}
+    />
+  );
+}
+
+function NoteNode({ id, data, selected }: NodeProps<Node<NoteData>>) {
   const n = data.node;
   const accent = canvasColor(n.color, 'var(--card-line)');
+  const invisible = n.style.border === 'invisible';
   const body =
-    n.type === 'text' ? <Markdown remarkPlugins={[remarkGfm]}>{n.text ?? ''}</Markdown> : <p>{noteTitle(n)}</p>;
+    n.type === 'text' ? <Markdown remarkPlugins={[remarkGfm]}>{n.text ?? ''}</Markdown> : <p className="note-ref">{noteTitle(n)}</p>;
   return (
     <div
       className="note"
@@ -76,22 +110,34 @@ function NoteNode({ data }: NodeProps<Node<NoteData>>) {
         borderRadius: shapeRadius(n.style),
         textAlign: (n.style.textAlign as 'left' | 'center' | 'right') ?? 'left',
         // 80% opaque, so edges drawn behind a card stay visible through it
-        background: `color-mix(in srgb, ${n.color ? `color-mix(in srgb, ${accent} 10%, var(--card))` : 'var(--card)'} 80%, transparent)`,
+        background: invisible
+          ? 'transparent'
+          : `color-mix(in srgb, ${n.color ? `color-mix(in srgb, ${accent} 10%, var(--card))` : 'var(--card)'} 80%, transparent)`,
       }}
     >
-      <SideHandles />
+      <Resizer id={id} data={data} selected={selected} />
+      <SideHandles editing={data.editing} />
       {body}
+      {data.editing && n.type === 'text' && !(n.text ?? '').trim() && <p className="note-placeholder">Empty note</p>}
     </div>
   );
 }
 
-function GroupNode({ id, data }: NodeProps<Node<GroupData>>) {
+function GroupNode({ id, data, selected }: NodeProps<Node<GroupData>>) {
   const n = data.node;
   const accent = canvasColor(n.color, 'var(--muted)');
   return (
     <div className="group" style={{ borderColor: accent, background: `color-mix(in srgb, ${accent} 6%, transparent)` }}>
-      <SideHandles />
-      <button className="group-label" style={{ color: accent }} onClick={() => data.onToggle(id)}>
+      <Resizer id={id} data={data} selected={selected} keepHeight={data.collapsed} />
+      <SideHandles editing={data.editing} />
+      <button
+        className="group-label nodrag"
+        style={{ color: accent }}
+        onClick={(e) => {
+          e.stopPropagation();
+          data.onToggle(id);
+        }}
+      >
         {data.collapsed ? '▸' : '▾'} {n.label || 'Group'}
       </button>
     </div>
@@ -101,25 +147,49 @@ function GroupNode({ id, data }: NodeProps<Node<GroupData>>) {
 // 'canvasGroup', not 'group': React Flow styles its built-in 'group' type as a white box.
 const nodeTypes = { note: NoteNode, canvasGroup: GroupNode };
 
-function flowNodes(graph: Graph, collapsed: Set<string>, hidden: Set<string>, onToggle: (id: string) => void): Node[] {
+/**
+ * Where a card's side handles are, from its size alone: the middle of each side, as the
+ * stylesheet places the 1px `.side-handle`s. React Flow measures the real handles once a card
+ * is drawn, but it forgets them whenever a card is hidden (a collapsed group) and has not
+ * measured a card that has just appeared; with these it can still draw the card's
+ * relationships, in the same frame as the card.
+ */
+function sideHandles(width: number, height: number): NonNullable<Node['handles']> {
+  const at = { top: [width / 2, 0], right: [width, height / 2], bottom: [width / 2, height], left: [0, height / 2] } as const;
+  return SIDES.map(([id, position]) => ({ id, type: 'source' as const, position, x: at[id][0] - 0.5, y: at[id][1] - 0.5, width: 1, height: 1 }));
+}
+
+function flowNodes(
+  graph: Graph,
+  collapsed: Set<string>,
+  hidden: Set<string>,
+  editing: boolean,
+  selected: Set<string>,
+  onToggle: (id: string) => void,
+  onResized: Resized,
+): Node[] {
   return graph.nodes.map((n) => {
     const isGroup = n.type === 'group';
     const closed = isGroup && collapsed.has(n.id);
+    const height = closed ? COLLAPSED_HEIGHT : n.height;
     return {
       id: n.id,
       type: isGroup ? 'canvasGroup' : 'note',
       position: { x: n.x, y: n.y },
       width: n.width,
-      height: closed ? COLLAPSED_HEIGHT : n.height,
+      height,
+      handles: sideHandles(n.width, height),
       hidden: hidden.has(n.id),
       zIndex: isGroup ? -1 : 1,
-      selectable: !isGroup,
-      data: isGroup ? { node: n, collapsed: closed, onToggle } : { node: n },
+      selectable: editing || !isGroup,
+      selected: editing && selected.has(n.id),
+      data: isGroup ? { node: n, editing, collapsed: closed, onToggle, onResized } : { node: n, editing, onResized },
     };
   });
 }
 
-function flowEdges(graph: Graph): Edge[] {
+/** A relationship is hidden with either of its cards (inside a collapsed group), in the same render. */
+function flowEdges(graph: Graph, selected: Set<string>, hidden: Set<string>): Edge[] {
   const byId = new Map(graph.nodes.map((n) => [n.id, n]));
   return graph.edges.flatMap((e) => {
     const from = byId.get(e.from);
@@ -128,6 +198,7 @@ function flowEdges(graph: Graph): Edge[] {
     const [autoFrom, autoTo] = facingSides(from, to);
     const color = canvasColor(e.color, 'var(--edge)');
     const marker = { type: MarkerType.ArrowClosed, color, width: 18, height: 18 };
+    const isSelected = selected.has(e.id);
     return [{
       id: e.id,
       source: e.from,
@@ -136,9 +207,11 @@ function flowEdges(graph: Graph): Edge[] {
       targetHandle: e.to_side ?? autoTo,
       type: edgeType(e.style),
       label: e.label ?? undefined,
+      hidden: hidden.has(e.from) || hidden.has(e.to),
+      selected: isSelected,
       markerEnd: e.to_end === 'arrow' ? marker : undefined,
       markerStart: e.from_end === 'arrow' ? marker : undefined,
-      style: { stroke: color, strokeWidth: 2, strokeDasharray: edgeDash(e.style) },
+      style: { stroke: color, strokeWidth: isSelected ? 3.5 : 2, strokeDasharray: edgeDash(e.style) },
       labelBgPadding: [6, 3] as [number, number],
       labelBgBorderRadius: 4,
     }];
@@ -155,11 +228,11 @@ function outlinePath(cluster: Cluster, graph: Graph, hidden: Set<string>): strin
   }
 }
 
-function ClusterOutlines({ graph, hidden, shown }: { graph: Graph; hidden: Set<string>; shown: Set<string> }) {
+function ClusterOutlines({ graph, hidden, shown }: { graph: Graph; hidden: Set<string>; shown: (name: string) => boolean }) {
   const paths = useMemo(
     () =>
       graph.clusters
-        .filter((c) => shown.has(c.name))
+        .filter((c) => shown(c.name))
         .map((c) => ({ name: c.name, color: clusterColor(c), d: outlinePath(c, graph, hidden) })),
     [graph, hidden, shown],
   );
@@ -177,46 +250,239 @@ function ClusterOutlines({ graph, hidden, shown }: { graph: Graph; hidden: Set<s
 }
 
 /** Pans the viewport to a cluster's members whenever `focus` changes. */
-function FocusCluster({ graph, focus, hidden }: { graph: Graph; focus: string | null; hidden: Set<string> }) {
+function FocusCluster({ graph, focus, hidden }: { graph: Graph; focus: { name: string } | null; hidden: Set<string> }) {
   const flow = useReactFlow();
   useEffect(() => {
-    const cluster = graph.clusters.find((c) => c.name === focus);
+    const cluster = graph.clusters.find((c) => c.name === focus?.name);
     if (!cluster) return;
     const box = boundsOf(outlineInput(cluster, graph.nodes, hidden).members);
     if (box) flow.fitBounds(box, { duration: 400 });
-  }, [focus, graph, hidden, flow]);
+    // Only a new focus request moves the view, not every edit of the graph.
+  }, [focus, flow]);
   return null;
 }
 
+/** What to keep in view for a selection of one card (the card) or one relationship (the line between its cards' centres). */
+function selectedBox(graph: Graph, selection: Selection): { x: number; y: number; width: number; height: number } | null {
+  if (selection.nodes.length === 1 && selection.edges.length === 0) {
+    return graph.nodes.find((n) => n.id === selection.nodes[0]) ?? null;
+  }
+  if (selection.edges.length === 1 && selection.nodes.length === 0) {
+    const edge = graph.edges.find((e) => e.id === selection.edges[0]);
+    const ends = [edge?.from, edge?.to].map((id) => graph.nodes.find((n) => n.id === id));
+    if (!ends[0] || !ends[1]) return null;
+    const [a, b] = ends.map((n) => ({ x: n!.x + n!.width / 2, y: n!.y + n!.height / 2 }));
+    return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) };
+  }
+  return null;
+}
+
+/**
+ * Pans to a newly selected card or relationship that is out of sight: off screen (a card
+ * just added where there was room), or under the inspector, which covers the right of the
+ * canvas on wide screens and its lower part (a sheet) on phones.
+ */
+function KeepSelectionInView({ graph, selection, editing }: { graph: Graph; selection: Selection; editing: boolean }) {
+  const flow = useReactFlow();
+  const selected = selection.nodes.length + selection.edges.length === 1 ? `${selection.nodes[0] ?? ''}|${selection.edges[0] ?? ''}` : null;
+  useEffect(() => {
+    const node = selected ? selectedBox(graph, selection) : null;
+    const pane = document.querySelector('.react-flow')?.getBoundingClientRect();
+    if (!editing || !node || !pane) return;
+    const phone = window.matchMedia('(max-width: 640px)').matches;
+    // The part of the canvas the inspector and the edit toolbar leave visible, in pane pixels.
+    const view = phone
+      ? { left: 0, top: 64, right: pane.width, bottom: pane.height * 0.38 }
+      : { left: 0, top: 64, right: Math.max(pane.width - 344, pane.width / 2), bottom: pane.height };
+    const zoom = flow.getZoom();
+    const at = flow.flowToScreenPosition({ x: node.x, y: node.y });
+    const box = { left: at.x - pane.left, top: at.y - pane.top, right: at.x - pane.left + node.width * zoom, bottom: at.y - pane.top + node.height * zoom };
+    if (box.left >= view.left && box.top >= view.top && box.right <= view.right && box.bottom <= view.bottom) return;
+    // Centre the card in the visible part: offset from the pane's centre, in flow units.
+    const dx = (pane.width / 2 - (view.left + view.right) / 2) / zoom;
+    const dy = (pane.height / 2 - (view.top + view.bottom) / 2) / zoom;
+    flow.setCenter(node.x + node.width / 2 + dx, node.y + node.height / 2 + dy, { zoom, duration: 300 });
+    // Only a newly selected card or relationship moves the view.
+  }, [selected, editing, flow]);
+  return null;
+}
+
+/** Cards carried by a dragged group: where each started, and which group carries it. */
+type Carry = { start: Map<string, { x: number; y: number }>; by: Map<string, string> };
+
 export function GraphView(props: {
   graph: Graph;
+  doc: CanvasDoc | null;
   collapsed: Set<string>;
   hidden: Set<string>;
-  shownClusters: Set<string>;
-  focusCluster: string | null;
+  shownCluster: (name: string) => boolean;
+  focusCluster: { name: string } | null;
   onToggleGroup: (id: string) => void;
   onOpenNote: (id: string) => void;
+  editing: boolean;
+  selection: Selection;
+  onSelect: (selection: Selection) => void;
+  onPlace: (rects: Map<string, Rect>) => void;
+  onConnect: (from: string, fromSide: Side, to: string, toSide: Side) => void;
+  onDelete: (nodes: string[], edges: string[]) => void;
+  onAddNote: (at: { x: number; y: number }) => void;
 }) {
-  const { graph, collapsed, hidden, onToggleGroup } = props;
-  const nodes = useMemo(() => flowNodes(graph, collapsed, hidden, onToggleGroup), [graph, collapsed, hidden, onToggleGroup]);
-  const edges = useMemo(() => flowEdges(graph), [graph]);
+  const { graph, doc, collapsed, hidden, onToggleGroup, editing, selection, onPlace, onSelect } = props;
+  const flow = useReactFlow();
+  const selectedNodes = useMemo(() => new Set(selection.nodes), [selection.nodes]);
+  const selectedEdges = useMemo(() => new Set(selection.edges), [selection.edges]);
+  const onResized = useCallback<Resized>((id, rect) => onPlace(new Map([[id, rect]])), [onPlace]);
+  const built = useMemo(
+    () => flowNodes(graph, collapsed, hidden, editing, selectedNodes, onToggleGroup, onResized),
+    [graph, collapsed, hidden, editing, selectedNodes, onToggleGroup, onResized],
+  );
+  // One source of truth per field (lib/flow.ts). The document and the selection are the page's;
+  // React Flow's nodes add only what React Flow owns: the size it measured, and a drag or resize
+  // the document has not recorded yet. A new `built` is merged into them, never swapped in, so
+  // React Flow keeps knowing where every card's handles are. The merge happens while rendering,
+  // not in an effect, so React Flow gets the new cards in the same render as the new edges.
+  const [nodes, setNodes] = useState<Node[]>(built);
+  const [merged, setMerged] = useState(built);
+  if (merged !== built) {
+    setMerged(built);
+    setNodes((ns) => mergeNodes(ns, built, merged));
+  }
+  // Relationships have nothing of React Flow's to keep: they come straight from the document.
+  const edges = useMemo<Edge[]>(() => flowEdges(graph, editing ? selectedEdges : new Set(), hidden), [graph, editing, selectedEdges, hidden]);
+
+  const carry = useRef<Carry | null>(null);
+
+  // React Flow reports a click on a card or a relationship, a click on the empty canvas and a
+  // selection box as select changes. They go to the page, which owns the selection; React Flow
+  // shows it once the page hands it back. A click on a relationship arrives as two calls (the
+  // cards deselected, then the relationship selected), so each builds on the one before.
+  const selectionNow = useRef(selection);
+  selectionNow.current = selection;
+  const select = useCallback(
+    (kind: keyof Selection, changes: { id: string; selected: boolean }[]) => {
+      if (!editing || changes.length === 0) return;
+      const next = selectionAfter(selectionNow.current, kind, changes);
+      if (sameSelection(next, selectionNow.current)) return;
+      selectionNow.current = next;
+      onSelect(next);
+    },
+    [editing, onSelect],
+  );
+
+  // Moves and measured sizes are React Flow's to keep. Removals are not applied here: React Flow
+  // also calls `onDelete`, and the page takes them out of the document.
+  const onNodesChange = useCallback(
+    (changes: NodeChange[]) => {
+      const own = changes.filter((c) => c.type === 'position' || c.type === 'dimensions');
+      if (own.length) setNodes((ns) => applyNodeChanges(own, ns));
+      select('nodes', changes.filter((c): c is NodeSelectionChange => c.type === 'select'));
+    },
+    [select],
+  );
+  const onEdgesChange = useCallback(
+    (changes: EdgeChange[]) => select('edges', changes.flatMap((c) => (c.type === 'select' ? [c] : []))),
+    [select],
+  );
+
+  const onNodeDragStart = useCallback(
+    (_: MouseEvent, __: Node, dragged: Node[]) => {
+      if (!doc) return;
+      const moving = new Set(dragged.map((n) => n.id));
+      const next: Carry = { start: new Map(), by: new Map() };
+      for (const n of dragged) {
+        next.start.set(n.id, { ...n.position });
+        if (n.type !== 'canvasGroup') continue;
+        for (const inner of insideGroup(doc, n.id)) {
+          if (moving.has(inner) || next.by.has(inner)) continue;
+          const at = doc.nodes?.find((c) => c.id === inner);
+          if (at) {
+            next.start.set(inner, { x: at.x, y: at.y });
+            next.by.set(inner, n.id);
+          }
+        }
+      }
+      carry.current = next;
+    },
+    [doc],
+  );
+
+  const onNodeDrag = useCallback((_: MouseEvent, __: Node, dragged: Node[]) => {
+    const c = carry.current;
+    if (!c || c.by.size === 0) return;
+    const delta = new Map(
+      dragged.map((n) => {
+        const s = c.start.get(n.id)!;
+        return [n.id, { dx: n.position.x - s.x, dy: n.position.y - s.y }];
+      }),
+    );
+    setNodes((ns) =>
+      ns.map((n) => {
+        const group = c.by.get(n.id);
+        const d = group ? delta.get(group) : undefined;
+        const s = c.start.get(n.id);
+        return d && s ? { ...n, position: { x: s.x + d.dx, y: s.y + d.dy } } : n;
+      }),
+    );
+  }, []);
+
+  const onNodeDragStop = useCallback(
+    (_: MouseEvent, __: Node, dragged: Node[]) => {
+      const c = carry.current;
+      carry.current = null;
+      if (!c) return;
+      const ids = new Set([...dragged.map((n) => n.id), ...c.by.keys()]);
+      const moved = new Map<string, Rect>();
+      for (const n of flow.getNodes()) {
+        const s = c.start.get(n.id);
+        if (ids.has(n.id) && s && (Math.round(n.position.x) !== Math.round(s.x) || Math.round(n.position.y) !== Math.round(s.y))) {
+          moved.set(n.id, { x: n.position.x, y: n.position.y });
+        }
+      }
+      if (moved.size) onPlace(moved);
+    },
+    [flow, onPlace],
+  );
+
+  const onDoubleClick = (e: MouseEvent) => {
+    if (!editing || !(e.target as Element).classList?.contains('react-flow__pane')) return;
+    props.onAddNote(flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }));
+  };
+
   return (
     <ReactFlow
+      className={editing ? 'editing' : undefined}
       nodes={nodes}
       edges={edges}
       nodeTypes={nodeTypes}
       connectionMode={ConnectionMode.Loose}
-      nodesDraggable={false}
-      nodesConnectable={false}
-      edgesFocusable={false}
-      onNodeClick={(_, node) => node.type === 'note' && props.onOpenNote(node.id)}
+      onNodesChange={onNodesChange}
+      onEdgesChange={onEdgesChange}
+      nodesDraggable={editing}
+      nodesConnectable={editing}
+      elementsSelectable={editing}
+      edgesFocusable={editing}
+      zoomOnDoubleClick={!editing}
+      deleteKeyCode={editing ? ['Backspace', 'Delete'] : null}
+      onNodeDragStart={onNodeDragStart}
+      onNodeDrag={onNodeDrag}
+      onNodeDragStop={onNodeDragStop}
+      onConnect={(c: Connection) => {
+        if (c.source && c.target && c.source !== c.target) {
+          props.onConnect(c.source, (c.sourceHandle ?? 'right') as Side, c.target, (c.targetHandle ?? 'left') as Side);
+        }
+      }}
+      onDelete={({ nodes: ns, edges: es }) => props.onDelete(ns.map((n) => n.id), es.map((e) => e.id))}
+      onDoubleClick={onDoubleClick}
+      onNodeClick={(_, node) => !editing && node.type === 'note' && props.onOpenNote(node.id)}
       fitView
+      fitViewOptions={{ maxZoom: 1 }}
       minZoom={0.05}
       maxZoom={3}
       proOptions={{ hideAttribution: true }}
     >
-      <ClusterOutlines graph={graph} hidden={hidden} shown={props.shownClusters} />
+      <ClusterOutlines graph={graph} hidden={hidden} shown={props.shownCluster} />
       <FocusCluster graph={graph} focus={props.focusCluster} hidden={hidden} />
+      <KeepSelectionInView graph={graph} editing={editing} selection={selection} />
       <Background gap={24} />
       <Controls showInteractive={false} />
       <MiniMap pannable zoomable />

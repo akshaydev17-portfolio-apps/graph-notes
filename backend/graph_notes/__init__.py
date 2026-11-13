@@ -1,1 +1,1 @@
-"""graph-notes backend: canvas -> D1 ingest and the read-only /graph/api."""
+"""graph-notes backend: the /graph/api over the D1 master copy, and the one-time canvas import."""

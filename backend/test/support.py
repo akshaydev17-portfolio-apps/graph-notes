@@ -1,0 +1,81 @@
+"""Shared by the backend tests: a migrated SQLite D1, the repo's canvases, and requests
+signed the way Cloudflare Access signs them (dev_access.py), sent through ``serve``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+from pathlib import Path
+
+BACKEND = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(BACKEND))
+
+from dev_access import claims_for, jwks, mint, shared_key  # noqa: E402
+from graph_notes.api import ApiRequest, Reply, serve  # noqa: E402
+from graph_notes.auth import AccessConfig, KeyCache  # noqa: E402
+from graph_notes.sqlite_binding import SqliteD1  # noqa: E402
+from ingest import import_script, load_canvases  # noqa: E402
+
+CANVAS_DIR = BACKEND.parent / "canvas"
+TEAM = "shiny-moon-test.cloudflareaccess.com"
+AUD = "aud-graph-notes"
+ORIGIN = "https://akshayprabhakant.com"
+EMAIL = "owner@example.com"       # the site owner: owns the imported graphs
+OTHER = "someone.else@example.com"  # a second signed-in user
+NOW = 1_794_600_000.0  # 2026-11-13T20:00:00Z
+ACCESS = AccessConfig(TEAM, frozenset({AUD}), frozenset({ORIGIN}))
+D1_STATEMENT_BYTES = 100_000
+FREE_PLAN_QUERIES = 50
+
+
+def run(coroutine):
+    return asyncio.run(coroutine)
+
+
+async def _value(value):
+    return value
+
+
+def key_cache(*keys) -> KeyCache:
+    return KeyCache(lambda: _value(jwks(*(keys or (shared_key(),)))))
+
+
+def fresh_db() -> SqliteD1:
+    db = SqliteD1(":memory:")
+    for path in sorted((BACKEND / "migrations").glob("*.sql")):
+        db.executescript(path.read_text())
+    return db
+
+
+def repo_canvases() -> dict[str, dict]:
+    canvases, errors = load_canvases(CANVAS_DIR)
+    assert errors == [], errors
+    return canvases
+
+
+def imported_db(canvases: dict[str, dict] | None = None) -> SqliteD1:
+    db = fresh_db()
+    db.executescript(import_script(canvases or repo_canvases(), "abc123", "2026-11-01T10:00:00Z", EMAIL))
+    return db
+
+
+def token(now: float = NOW, email: str = EMAIL, **overrides) -> str:
+    return mint(shared_key(), {**claims_for(email, TEAM, AUD, now), **overrides})
+
+
+def write_headers(**extra) -> dict[str, str]:
+    return {"origin": ORIGIN, "x-graph-notes": "1", "content-type": "application/json", **extra}
+
+
+def call(db, method: str, path: str, body: object = None, *, headers: dict | None = None,
+         signed: bool = True, now: float = NOW, keys: KeyCache | None = None, as_user: str = EMAIL) -> Reply:
+    """A request as ``as_user`` (signed by the stand-in Access), or signed out with ``signed=False``."""
+    sent = dict(headers if headers is not None else (write_headers() if method in ("POST", "PUT", "DELETE") else {}))
+    if signed:
+        sent.setdefault("cf-access-jwt-assertion", token(now, email=as_user))
+    path, _, query = path.partition("?")
+    params = dict(p.split("=", 1) for p in query.split("&") if p)
+    text = body if isinstance(body, str) else ("" if body is None else json.dumps(body))
+    return run(serve(ApiRequest(method, path, params, sent, text), db, ACCESS, keys or key_cache(), now))

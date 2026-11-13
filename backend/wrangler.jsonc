@@ -15,6 +15,12 @@
 			"zone_name": "akshayprabhakant.com"
 		}
 	],
+	// Every write must carry an Access assertion from this team (graph_notes/auth.py).
+	// ACCESS_AUD, the /graph Access application's audience tag, is not here: the deploy
+	// job reads it from the Cloudflare API and passes it with --var (ci.yml).
+	"vars": {
+		"ACCESS_TEAM_DOMAIN": "shiny-moon-6b37.cloudflareaccess.com"
+	},
 	"d1_databases": [
 		{
 			"binding": "DB",

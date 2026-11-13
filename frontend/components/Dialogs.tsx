@@ -1,0 +1,156 @@
+'use client';
+
+/**
+ * The graph menu's dialogs: new graph, rename, move to trash. Native <dialog>
+ * (focus trapped, Escape closes), one at a time.
+ */
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+
+import { slugFor } from '@/lib/api';
+
+function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (dialog && !dialog.open) dialog.showModal();
+  }, []);
+  return (
+    <dialog ref={ref} className="modal" onClose={onClose} onCancel={onClose} aria-label={title}>
+      <h2>{title}</h2>
+      {children}
+    </dialog>
+  );
+}
+
+type Submit = () => Promise<string | null>; // an error message, or null when done
+
+function useSubmit(run: Submit, onDone: () => void) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    const problem = await run();
+    setBusy(false);
+    if (problem) setError(problem);
+    else onDone();
+  };
+  return { busy, error, submit };
+}
+
+export function NewGraphDialog({ onCreate, onClose }: { onCreate: (slug: string, title: string) => Promise<string | null>; onClose: () => void }) {
+  const [title, setTitle] = useState('');
+  const [slug, setSlug] = useState('');
+  const [slugTouched, setSlugTouched] = useState(false);
+  const shownSlug = slugTouched ? slug : slugFor(title);
+  const { busy, error, submit } = useSubmit(() => onCreate(shownSlug, title), onClose);
+  return (
+    <Modal title="New graph" onClose={onClose}>
+      <form onSubmit={submit}>
+        <label className="field">
+          <span className="field-label">Title</span>
+          <input className="input" autoFocus required maxLength={120} value={title} onChange={(e) => setTitle(e.target.value)} />
+        </label>
+        <label className="field">
+          <span className="field-label">
+            Address <span className="field-hint">· /graph/?g=…, and the file name in the Obsidian export; fixed once made</span>
+          </span>
+          <input
+            className="input mono"
+            required
+            pattern="[a-z0-9][a-z0-9\-]{0,62}"
+            title="Lowercase letters, digits and -"
+            value={shownSlug}
+            onChange={(e) => {
+              setSlugTouched(true);
+              setSlug(e.target.value.toLowerCase());
+            }}
+          />
+        </label>
+        {error && <p className="form-error">{error}</p>}
+        <div className="modal-actions">
+          <button type="button" className="button" onClick={onClose}>Cancel</button>
+          <button className="button primary" disabled={busy || !title.trim()}>{busy ? 'Creating…' : 'Create'}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+export function RenameDialog({ current, onRename, onClose }: { current: string; onRename: (title: string) => Promise<string | null>; onClose: () => void }) {
+  const [title, setTitle] = useState(current);
+  const { busy, error, submit } = useSubmit(() => onRename(title), onClose);
+  return (
+    <Modal title="Rename graph" onClose={onClose}>
+      <form onSubmit={submit}>
+        <label className="field">
+          <span className="field-label">Title</span>
+          <input className="input" autoFocus required maxLength={120} value={title} onChange={(e) => setTitle(e.target.value)} />
+        </label>
+        {error && <p className="form-error">{error}</p>}
+        <div className="modal-actions">
+          <button type="button" className="button" onClick={onClose}>Cancel</button>
+          <button className="button primary" disabled={busy || !title.trim() || title.trim() === current}>Rename</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+export function TrashDialog({ title, onTrash, onClose }: { title: string; onTrash: () => Promise<string | null>; onClose: () => void }) {
+  const { busy, error, submit } = useSubmit(onTrash, onClose);
+  return (
+    <Modal title="Move to trash" onClose={onClose}>
+      <form onSubmit={submit}>
+        <p>
+          Move <strong>{title}</strong> to the trash? It leaves the graph list and the Obsidian export. Its history is kept,
+          and ⋯ → Trash brings it back.
+        </p>
+        {error && <p className="form-error">{error}</p>}
+        <div className="modal-actions">
+          <button type="button" className="button" onClick={onClose}>Cancel</button>
+          <button className="button danger" autoFocus disabled={busy}>Move to trash</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+/** Making a graph public or private again: what changes for whom, said before it happens. */
+export function VisibilityDialog({
+  title,
+  making,
+  onConfirm,
+  onClose,
+}: {
+  title: string;
+  making: 'public' | 'private';
+  onConfirm: () => Promise<string | null>;
+  onClose: () => void;
+}) {
+  const { busy, error, submit } = useSubmit(onConfirm, onClose);
+  return (
+    <Modal title={making === 'public' ? 'Make this graph public' : 'Make this graph private'} onClose={onClose}>
+      <form onSubmit={submit}>
+        {making === 'public' ? (
+          <p>
+            Anyone will be able to view the current version of <strong>{title}</strong>, signed in or not, read-only, at its
+            public page. Its history, its trash and your email stay private, and only you can edit it.
+          </p>
+        ) : (
+          <p>
+            <strong>{title}</strong> will be visible to you alone again. Its public page and its place in other people&rsquo;s
+            lists go away at once.
+          </p>
+        )}
+        <p className="muted small-print">Either way the change is kept in the graph&rsquo;s history.</p>
+        {error && <p className="form-error">{error}</p>}
+        <div className="modal-actions">
+          <button type="button" className="button" onClick={onClose}>Cancel</button>
+          <button className="button primary" autoFocus disabled={busy}>{making === 'public' ? 'Make public' : 'Make private'}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}

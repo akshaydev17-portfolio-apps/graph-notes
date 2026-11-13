@@ -2,57 +2,143 @@
 
 A personal knowledge graph at **akshayprabhakant.com/graph**.
 
-- **Edit** on the Mac in Obsidian Canvas + Advanced Canvas: the files in
-  [`canvas/`](canvas/) are the source of truth. Claude can edit them directly
-  (they are [JSON Canvas](https://jsoncanvas.org/spec/1.0/)).
-- **Push to `main`**: CI validates the canvases, rebuilds the D1 mirror from them,
-  and redeploys only `/graph` (the API at `/graph/api/*` and the viewer).
-- **Read** anywhere, including offline, from the installed PWA on iOS or Android.
+- **Edit** in the web app: open `/graph`, choose **Edit**. The graphs live in D1, which is the
+  master copy: every save is a version you can go back to (⋯ → History), and a deleted graph waits
+  in ⋯ → Trash.
+- **Your graphs are yours**: each graph has an owner, and only the owner sees a private graph or
+  changes any graph. **Make one public** and anyone, signed in or not, can view its current version
+  at `/graph/public` (once the public Access Bypass is added, [docs/deploy.md §A.7](docs/deploy.md)).
+- **Read** anywhere, including offline, from the installed PWA on iOS or Android (read-only offline).
+  Online, the app shows a saved copy only once the server confirms the same person is signed in;
+  offline (or while the server cannot check sign-ins) it shows whatever this device last saved,
+  whoever saved it, so the device's holder can read it.
+- **Obsidian**: ⋯ → **Download for Obsidian** saves a zip of every graph as `.canvas` files (Advanced
+  Canvas attributes kept). Unzip it and open the folder as a vault to read it offline on the laptop;
+  edits made there are not sent back.
+- **Push to `main`** deploys code only: CI tests, then redeploys `/graph` (the API at `/graph/api/*`
+  and the viewer). Graph content no longer goes through the repo.
 
-## Writing a graph
+> **v1.5 decision (2026-11-13).** This replaces the v1 rule that the `canvas/*.canvas` files in the
+> repo were the source of truth and D1 a mirror CI rebuilt on every push, never written by hand or
+> through any endpoint. Now D1 is the master copy and the web app writes to it through write routes
+> behind the Cloudflare Access login, each verifying the Access assertion itself. The two canvas
+> files in [`canvas/`](canvas/) are imported into D1 once by CI (never over a graph already in D1)
+> and are retired in a follow-up. The design is summarized here and in [docs/deploy.md](docs/deploy.md);
+> the full spec is kept locally, outside the repo.
 
-| You want | Write in the canvas |
+## Editing a graph
+
+| You want | In Edit mode |
 |---|---|
-| A note | A text card; Markdown body |
-| Clusters (overlapping allowed) | `#tags` alone on the card's **last line**, e.g. `#backend #auth` |
-| A cluster drawn as a box | A labelled group; every card wholly inside it joins the cluster named by the label |
-| A collapsible region | A group; Advanced Canvas's collapse is respected, and the viewer can toggle it |
-| A relationship | An edge: label, color, `path` (solid/dashed/dotted), arrows |
+| A note | **＋ Note**, or double-click the canvas; type Markdown in the panel on the right |
+| A group box (also a cluster) | **＋ Group**; the cards wholly inside it join the cluster named by its label, and move with it |
+| A link card | **＋ Link**, then its URL |
+| Clusters (overlapping allowed) | the **Clusters** field of a note (stored as `#tags` on its last line, as in Obsidian) |
+| A relationship | drag from a dot on a card's side to another card; label, colour, line, arrows and path in the panel |
+| A style | colour, border, shape and text alignment of the selected card |
+| To move, resize or delete | drag a card, drag a corner of the selected card, or press Delete |
+| Undo | ⌘Z / ⇧⌘Z (or the arrows in the toolbar) |
+| Who can see it | **Private** / **Public** at the end of the toolbar, its icon only on phones (also ⋯ → Make public / Make private) |
 
-Each `canvas/<slug>.canvas` is one graph, picked with the selector (or
-`/graph/?g=<slug>`). Slugs are lowercase letters, digits and `-`.
+Edits save themselves a moment after you stop. ⋯ makes a **new graph**, **renames** one (its
+address `?g=<slug>` never changes), moves it **to the trash**, shows its **history** (view any
+version, then **Restore this version**) and the **trash** (restore a graph). If another tab or
+device saved first, the app says so and asks whether to keep yours or load theirs; both stay in
+the history. Changes not saved yet live only in the open tab, which asks before it is closed.
 
-## Publishing a new or edited graph
+## Owners and public graphs
 
-Open this repo as the Obsidian vault and pull first (`git pull`) so the push is not rejected.
+Every graph has an owner: the Access email of whoever made it, and for the two graphs imported from
+`canvas/`, the site owner (the one email the `/graph` Access policy allows; the deploy reads it from
+Cloudflare, it is never written into the repo). The picker lists your graphs first, then, apart,
+other people's public graphs.
 
-1. **Edit in Obsidian**: change a file in `canvas/`, or add `canvas/<slug>.canvas` for a new graph.
-2. **Check** (optional): `cd backend && python3 ingest.py --check ../canvas`.
-3. **Commit and push to `main`**:
-   ```sh
-   git add canvas && git commit -m "Update graphs" && git push
-   ```
-4. **Wait for CI** (a few minutes, in the Actions tab). When it is green the graph is live at
-   `akshayprabhakant.com/graph` (or `/graph/?g=<slug>`); the installed app picks it up the next
-   time it opens online. A canvas that fails validation fails the run and the site keeps the last
-   good version.
+- **Private** (the default for new and imported graphs): only you see it, anywhere — list, graph,
+  history, trash, the Obsidian download. To anyone else it does not exist (the API answers 404).
+- **Public**: anyone can also view its current version, read-only, signed in or not, at
+  `/graph/public` (the list) and `/graph/public?g=<slug>`. They never see its history, its trash,
+  older versions, the Obsidian download or anyone's email. Only you can edit it, and only you can
+  make it private again. Each change of visibility is a version in its history ("Made public").
+- Signed in, other people's public graphs open read-only in the app too (labelled **Public · view
+  only**, no Edit). The Obsidian download holds only your own graphs.
+
+Until the owner adds the public Access Bypass ([ADR 0001](docs/adr/0001-signed-out-view-via-access-bypass.md),
+[docs/deploy.md §A.7](docs/deploy.md)), `/graph/public` is behind the sign-in like the rest of
+`/graph`, and works the same there.
+
+Not editable in the app: new *file* cards (graph-notes stores paths, not files) and the stacking
+order of cards. Keys the editor does not know are carried through untouched, so a graph keeps
+every Advanced Canvas attribute it had.
+
+## Version history and recovery
+
+Every save is a version, and versions are never overwritten or deleted. ⋯ → History lists them
+(who, when, what kind of change); view one to see it, then **Restore this version** to make it the
+newest version again (itself undoable the same way). A graph moved to the trash keeps its history
+and comes back with ⋯ → Trash → Restore; nothing is purged. For the whole database there is D1
+Time Travel ([docs/deploy.md §F](docs/deploy.md#f-version-history-and-recovery)).
+
+## Reading in Obsidian
+
+⋯ → **Download for Obsidian** builds `graph-notes-<date>.zip` on the spot and asks where to save it
+(where the browser allows; otherwise it is an ordinary download). Inside is one folder:
+
+```
+graph-notes/
+  README.md           what this is, how to open it, that editing happens online
+  <slug>.canvas       one per graph, exactly as stored, in Obsidian's own layout
+  <path>.md           a stub for each Markdown file a file card points at
+```
+
+Unzip it and choose **Open folder as vault** in Obsidian. The core Canvas view draws every graph;
+with the Advanced Canvas plugin in that vault (or the folder copied into a vault that has it),
+shapes, line styles and collapsed groups show too.
+
+- **Text and group cards** export as they are.
+- **Link cards** export as they are (their `url`); Obsidian shows the page when online.
+- **File cards** keep their path. graph-notes stores the path, not the file, so a `.md` target gets
+  a small stub note at that path (the card opens it instead of "file not found"), and any other
+  target (an image, a PDF) is listed as missing in the zip's README. Absolute paths and paths with
+  `..` are never written.
+
+Edits made in Obsidian are not sent back: edit in the web app, then download again.
 
 ## Layout
 
 ```
-canvas/      the .canvas files (source of truth)
-backend/     Python Worker: read-only /graph/api/*, migrations, ingest.py (canvas -> D1 SQL)
-frontend/    Next.js static export (basePath /graph), React Flow viewer, PWA service worker
-akshay-docs/superpowers/   spec and phased plan
-docs/deploy.md             one-time Cloudflare setup
+backend/     Python Worker: /graph/api/* over D1 (reads, Access-verified writes, history, export),
+             migrations, ingest.py (the one-time canvas import and its check)
+frontend/    Next.js static export (basePath /graph), React Flow viewer and editor, PWA service worker
+canvas/      the v1 canvas files, imported into D1 once; retired once that import is verified in production
+akshay-docs/superpowers/   spec and phased plan (local only; not tracked)
+docs/deploy.md             one-time Cloudflare setup, deploy order, recovery
+docs/adr/                  decisions (0001: owners, public graphs and the Access Bypass)
+.github/scripts/           the deploy's Access check and its fixture tests
 ```
 
 ## Local development
 
 ```sh
-cd backend && python3 local_server.py          # API from ../canvas on :8787
+cd backend && DB=/tmp/graph-notes.db python3 local_server.py   # API on :8787, seeded from ../canvas
 cd frontend && npm ci && NEXT_PUBLIC_API_BASE=http://127.0.0.1:8787 npm run dev
 ```
+
+The local server runs the real API over SQLite (`DB` keeps edits across restarts; without it they
+live in memory) and stands in for Cloudflare Access: it signs each request's assertion with a key
+made at start-up, naming `LOCAL_EMAIL` (default `you@localhost`, who also owns the imported graphs),
+so the Worker's verification runs locally too. Restart it with another `LOCAL_EMAIL` on the same
+`DB` to be a second user, or with `LOCAL_ACCESS=off` to be a signed-out visitor: then only
+`/graph/api/public/*` answers, as on the public page once the Bypass is in place.
+
+`backend/pylock.toml` pins `workers-runtime-sdk`, the runtime SDK pywrangler ships with the Worker.
+That SDK is what hands D1 to the Python code (`None` bound as NULL, a list of statements to
+`batch`, rows back as dicts). The pinned version is the one the Worker was last run against in the
+Workers runtime (`uv run pywrangler dev` with a local D1:
+`wrangler d1 migrations apply graph-notes --local` first). There, the public routes answer as they
+are; the other routes need an assertion signed by the Access team, so a local write check needs a
+temporary, uncommitted change that makes the Worker trust a key from `dev_access.py`. To upgrade the
+SDK deliberately: `uv run pywrangler sync --upgrade`, repeat that check (create, save, trash and
+restore against the local D1), then commit the new lock.
 
 Tests: `cd backend && uv run pytest`, `cd frontend && npm run test:lib && npm run test:worker && npm run test:sw`;
 after `npm run build`, `npm run test:export` checks the export is installable, carries no
@@ -61,6 +147,15 @@ Classic Light fallback) and precaches its CSS and fonts, and
 `SITE_THEMES_DIR=<checkout of akshayDev17/site-themes> npm run test:shell` runs the
 Worker against the real site-shell in `wrangler dev`, including a headless Chrome pass
 (the installed Google Chrome) that fails on any hydration or console error.
+`npm run test:edit` (after `NEXT_PUBLIC_API_BASE='' npm run build`) drives the editor in that
+Chrome against `backend/local_server.py`: it draws a relationship from a card that is still
+selected, trashes, restores and switches graphs, and makes the list refresh, Undo and
+Load theirs fail to see that the page says so and stays usable. It also watches every
+animation frame while a relationship is labelled, cards and relationships are selected, a
+card is resized and a group collapses, and fails on any frame that drops a relationship
+whose two cards are on screen (`frontend/lib/flow.ts` keeps React Flow's measured sizes so
+that never happens), and checks that on a phone a tapped relationship is moved into view
+above the inspector sheet.
 
 The shared site theme comes only from site-shell (`akshayDev17/site-themes`, `shell/`):
 in production `frontend/worker.js` passes every HTML page through its `compose()` over
@@ -80,4 +175,4 @@ work, run the export behind both Workers:
 The service worker opens the page network-first, so a site-shell release reaches the
 installed app on its next online launch; offline it serves the cached page as before,
 site path included (its links to the other apps need the network).
-Validate canvases: `cd backend && python3 ingest.py --check ../canvas`.
+Validate the canvas files still waiting to be imported: `cd backend && python3 ingest.py --check ../canvas`.
