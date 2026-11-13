@@ -238,12 +238,6 @@ def too_large() -> Reply:
     return error(413, f"the request is over {MAX_BODY_BYTES // 1_000_000} MB")
 
 
-def declares_too_large(headers: dict[str, str]) -> bool:
-    """Whether ``content-length`` already says the body is over the limit, so it can be refused unread."""
-    length = headers.get("content-length", "")
-    return length.isascii() and length.isdigit() and int(length) > MAX_BODY_BYTES
-
-
 def body_object(req: ApiRequest) -> dict | Reply:
     if len(req.body.encode()) > MAX_BODY_BYTES:
         return too_large()

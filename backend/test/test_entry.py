@@ -1,5 +1,5 @@
 """The Worker entry point (graph_notes/entry.py) with a stand-in for the ``workers`` SDK:
-when it reads the request body, and what it answers without reading it.
+when it reads the request body, and what it answers after reading it.
 
 Run:  python3 test/test_entry.py
 """
@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 import types
 import unittest
 
-from support import AUD, ORIGIN, TEAM, fresh_db, run, write_headers
+from support import AUD, ORIGIN, TEAM, fresh_db, imported_db, key_cache, run, token, write_headers
 
 from graph_notes import api  # noqa: E402
 
@@ -46,10 +47,16 @@ class Request:
         return self.body
 
 
-def send(request: Request) -> Response:
+def send(request: Request, db=None) -> Response:
     worker = entry.Default()
-    worker.env = types.SimpleNamespace(DB=fresh_db(), ACCESS_TEAM_DOMAIN=TEAM, ACCESS_AUD=AUD)
+    worker.env = types.SimpleNamespace(DB=db or fresh_db(), ACCESS_TEAM_DOMAIN=TEAM, ACCESS_AUD=AUD)
     return run(worker.fetch(request))
+
+
+def signed_in(**extra) -> dict[str, str]:
+    """Write headers carrying the stand-in Access's assertion for the site owner, signed now."""
+    entry._keys[TEAM] = key_cache()
+    return write_headers(**{"cf-access-jwt-assertion": token(time.time()), **extra})
 
 
 class BodyTest(unittest.TestCase):
@@ -60,12 +67,15 @@ class BodyTest(unittest.TestCase):
             self.assertEqual((reply.status, request.reads), (405, 0), method)
             self.assertEqual(json.loads(reply.body)["error"], "the public API is read-only")
 
-    def test_a_write_that_declares_more_than_the_limit_is_refused_without_reading_its_body(self):
-        over = str(api.MAX_BODY_BYTES + 1)
-        for method, path in (("POST", "/graph/api/graphs"), ("PUT", "/graph/api/graphs/ideas")):
-            request = Request(method, path, write_headers(**{"content-length": over}), "{}")
-            reply = send(request)
-            self.assertEqual((reply.status, request.reads), (413, 0), method)
+    def test_a_signed_in_write_over_the_limit_is_read_in_full_then_answered_413(self):
+        # Answering before the upload is done can reach the client as a reset connection, so the
+        # body is read first and the page gets "the request is over 5 MB".
+        over = "x" * (api.MAX_BODY_BYTES + 1)
+        for method, path in (("POST", "/graph/api/graphs"), ("PUT", "/graph/api/graphs/example")):
+            request = Request(method, path, signed_in(**{"content-length": str(len(over))}), over)
+            reply = send(request, imported_db())
+            self.assertEqual((reply.status, request.reads), (413, 1), method)
+            self.assertEqual(json.loads(reply.body)["error"], "the request is over 5 MB", method)
 
     def test_a_write_within_the_limit_has_its_body_read_once(self):
         # Signed out, so it stops at 401: after the body was read, before any graph is touched.

@@ -24,7 +24,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 from workers import Response, WorkerEntrypoint, fetch
 
-from .api import WRITES, ApiRequest, Reply, declares_too_large, is_public_path, serve, too_large
+from .api import WRITES, ApiRequest, Reply, is_public_path, serve
 from .auth import CERTS_PATH, AccessConfig, KeyCache
 
 
@@ -67,12 +67,12 @@ class Default(WorkerEntrypoint):
         url = urlsplit(str(request.url))
         method = str(request.method).upper()
         headers = {str(k).lower(): str(v) for k, v in request.headers.items()}
-        # A body is read only where it is used: a write to a public route is refused whatever it
-        # carries (anyone can send one), and one that declares more than the limit is refused unread.
+        # A write to a public route is refused whatever it carries (anyone can send one), so its body
+        # is never read. Every other write's body is read in full before any answer, an over-limit
+        # one included: answering while the client is still uploading can reach it as a reset
+        # connection instead of the 413.
         body = ""
         if method in WRITES and not is_public_path(url.path):
-            if declares_too_large(headers):
-                return to_response(too_large())
             body = await request.text()
         req = ApiRequest(method, url.path, dict(parse_qsl(url.query)), headers, body)
         team = env_text(self.env, "ACCESS_TEAM_DOMAIN")
