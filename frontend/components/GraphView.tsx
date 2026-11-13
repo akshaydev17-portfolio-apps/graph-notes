@@ -303,8 +303,16 @@ export function GraphView(props: {
     [graph, collapsed, hidden, editing, selectedNodes, onToggleGroup, onResized],
   );
   // React Flow's own copy, so a drag or a resize can move cards before the document changes.
+  // It takes a new `built` while rendering, not in an effect: an effect would hand React Flow
+  // the new cards one render after the new edges, and a selection moving from a card to an
+  // edge (a relationship just drawn from a selected card) would be reported half-applied,
+  // which the page and React Flow then pass back and forth without end.
   const [nodes, setNodes] = useState<Node[]>(built);
-  useEffect(() => setNodes(built), [built]);
+  const [shown, setShown] = useState(built);
+  if (shown !== built) {
+    setShown(built);
+    setNodes(built);
+  }
   const edges = useMemo(() => flowEdges(graph, editing ? selectedEdges : new Set()), [graph, editing, selectedEdges]);
 
   const carry = useRef<Carry | null>(null);

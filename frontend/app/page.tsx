@@ -352,6 +352,7 @@ export default function Page() {
     showInUrl(next);
     setPreview(null);
     setPanel((p) => (p === 'clusters' || p === 'trash' ? p : null));
+    setNotice(null); // a notice is about the graph that was open; callers set their own after this
     setSlug(next);
   };
 
@@ -397,10 +398,10 @@ export default function Page() {
     if (!mayDiscard('opening the restored graph discards them. Restore it anyway?')) return null;
     const res = await undeleteGraph(gone);
     if (res.kind !== 'ok') return res.kind === 'error' || res.kind === 'conflict' ? res.message : 'Could not reach the server.';
-    setNotice({ text: `“${res.data.title}” is back.` });
     setListToken((t) => t + 1);
     setList((prev) => [...prev.filter((g) => g.slug !== gone), res.data].sort((a, b) => a.title.localeCompare(b.title)));
     openGraph(gone);
+    setNotice({ text: `“${res.data.title}” is back.` });
     return null;
   };
 

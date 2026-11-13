@@ -147,6 +147,13 @@ jobs:
           SITE_THEMES_DIR: ${{ github.workspace }}/site-themes
         run: npm run build && npm run test:shell
 
+      # The editor in headless Chrome against the real API (backend/local_server.py
+      # over in-memory SQLite), on the export the step above built: drawing a
+      # relationship from a card that is still selected, and notices on a graph switch.
+      - name: Frontend — editor in a browser
+        working-directory: frontend
+        run: npm run test:edit
+
   deploy-api:
     name: Deploy API
     runs-on: ubuntu-latest

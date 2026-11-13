@@ -144,6 +144,9 @@ Classic Light fallback) and precaches its CSS and fonts, and
 `SITE_THEMES_DIR=<checkout of akshayDev17/site-themes> npm run test:shell` runs the
 Worker against the real site-shell in `wrangler dev`, including a headless Chrome pass
 (the installed Google Chrome) that fails on any hydration or console error.
+`npm run test:edit` (after `NEXT_PUBLIC_API_BASE='' npm run build`) drives the editor in that
+Chrome against `backend/local_server.py`: it draws a relationship from a card that is still
+selected, and trashes, restores and switches graphs.
 
 The shared site theme comes only from site-shell (`akshayDev17/site-themes`, `shell/`):
 in production `frontend/worker.js` passes every HTML page through its `compose()` over

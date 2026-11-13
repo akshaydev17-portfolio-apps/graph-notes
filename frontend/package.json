@@ -10,6 +10,7 @@
     "test:worker": "node --test worker.test.mjs",
     "test:export": "node --test export.test.mjs",
     "test:sw": "node --test sw.test.mjs",
+    "test:edit": "node --test edit.test.mjs",
     "test:shell": "node --test shell-contract/contract.test.mjs"
   },
   "dependencies": {
