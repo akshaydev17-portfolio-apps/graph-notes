@@ -213,6 +213,9 @@ before the Worker step. A database the v1 app never filled passes.
 - Let the Access session expire (or clear its cookie): online, the app shows nothing
   saved and asks to sign in ("Sign in to load your graphs"); the link goes through the
   login and back, and the graphs return. Offline it still opens from the saved copy.
+- **Sign out** (top bar): lands on `/graph/public` (behind the sign-in until §A.7)
+  with **Sign in** in its bar; `/graph` then asks for the login again. Offline, the
+  app now opens with "No saved copy yet": the saved graphs went with the sign-out.
 
 ## F. Version history and recovery
 
