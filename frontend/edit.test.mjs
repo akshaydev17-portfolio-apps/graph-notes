@@ -537,20 +537,22 @@ test('on a phone, a relationship tapped in edit mode is moved into view above th
   assert.deepEqual(errors, []);
 });
 
-test('on phones from 360px to 640px wide, the edit toolbar fits the canvas without scrolling sideways', async (t) => {
-  const { page, errors } = await openApp(t, { phone: 360 });
+test('on phones from 320px to 640px wide, the edit toolbar fits the canvas, and the page never scrolls sideways', async (t) => {
+  const { page, errors } = await openApp(t, { phone: 320 });
   await page.getByRole('button', { name: 'Edit' }).click();
-  for (const width of [360, 375, 390, 412, 640]) {
+  for (const width of [320, 340, 360, 375, 390, 412, 640]) {
     await page.setViewportSize({ width, height: 844 });
     const fit = await page.evaluate(() => {
       const bar = document.querySelector('.edit-toolbar').getBoundingClientRect();
       const pane = document.querySelector('.react-flow').getBoundingClientRect();
       const toolbar = document.querySelector('.edit-toolbar');
       const last = toolbar.lastElementChild.getBoundingClientRect();
-      return { scroll: toolbar.scrollWidth, client: toolbar.clientWidth, barRight: bar.right, paneRight: pane.right, lastRight: last.right };
+      return { scroll: toolbar.scrollWidth, client: toolbar.clientWidth, barRight: bar.right, paneRight: pane.right, lastRight: last.right,
+        page: document.documentElement.scrollWidth, viewport: innerWidth };
     });
     assert.ok(fit.scroll <= fit.client, `at ${width}px the toolbar's tools (${fit.scroll}px) fit inside it (${fit.client}px)`);
     assert.ok(fit.barRight <= fit.paneRight && fit.lastRight <= fit.barRight, `at ${width}px the toolbar and its last tool end inside the canvas (${JSON.stringify(fit)})`);
+    assert.ok(fit.page <= fit.viewport, `at ${width}px the page (${fit.page}px) does not scroll sideways`);
   }
   assert.deepEqual(errors, []);
 });
