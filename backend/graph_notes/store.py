@@ -7,7 +7,8 @@ retires; the async ones are the only SQL that touches the canvas_* tables.
 
 What a save writes stays small whatever the graph's size: only changed rows, as
 JSON arrays bound to ``json_each``, at most ``CHUNK_BYTES`` per statement (D1
-refuses statements over 100 KB), all in one ``db.batch`` (one transaction).
+refuses statements over 100 KB), all in one ``db.batch`` (one transaction), and at
+most ``MAX_ITEM_STATEMENTS`` of them (D1 counts each as a query against its cap).
 """
 
 from __future__ import annotations
@@ -18,6 +19,10 @@ from typing import NamedTuple
 # Largest bound JSON array per statement. D1's cap is 100 KB per statement; the
 # SQL around the array is a few hundred bytes.
 CHUNK_BYTES = 90_000
+# Most item statements one write may batch. D1's Free plan allows 50 queries per
+# request; a write also reads the graph and its rows (up to 5 queries for a restore)
+# and writes its version and head rows.
+MAX_ITEM_STATEMENTS = 40
 
 KINDS = ("doc", "node", "edge")
 _ARRAYS = {"node": "nodes", "edge": "edges"}
@@ -31,7 +36,7 @@ class Item(NamedTuple):
 
 
 class TooLarge(ValueError):
-    """One card or edge is too big to write in a single statement."""
+    """A card, an edge or a whole change too big for D1 to write."""
 
 
 def dumps(value: object) -> str:
@@ -193,21 +198,25 @@ async def read_version(db, slug: str, n: int) -> dict | None:
 
 
 def _write_items(db, slug: str, n: int, retire: list[Item], add: list[Item]) -> list:
-    """Statements that retire then add rows at version ``n`` (retire first: added rows are current too)."""
-    statements = []
-    for kind in KINDS:
-        ids = [dumps(it.id) for it in retire if it.kind == kind]
-        for chunk in chunks(ids):
-            statements.append(db.prepare(
-                "UPDATE canvas_items SET until = ?1 WHERE graph_slug = ?2 AND kind = ?3 AND until IS NULL "
-                "AND item_id IN (SELECT value FROM json_each(?4))"
-            ).bind(n, slug, kind, chunk))
-    for chunk in chunks([row_json(it) for it in add]):
-        statements.append(db.prepare(
-            "INSERT INTO canvas_items (graph_slug, kind, item_id, since, until, ord, json) "
-            "SELECT ?1, json_extract(value, '$[0]'), json_extract(value, '$[1]'), ?2, NULL, "
-            "json_extract(value, '$[2]'), json_extract(value, '$[3]') FROM json_each(?3)"
-        ).bind(slug, n, chunk))
+    """Statements that retire then add rows at version ``n`` (retire first: added rows are current too).
+
+    Raises ``TooLarge`` when they are more than one request may run.
+    """
+    retiring = [(kind, chunk) for kind in KINDS for chunk in chunks([dumps(it.id) for it in retire if it.kind == kind])]
+    adding = chunks([row_json(it) for it in add])
+    count = len(retiring) + len(adding)
+    if count > MAX_ITEM_STATEMENTS:
+        raise TooLarge(f"the change is too large to write at once: it needs {count} statements of changed cards "
+                       f"and relationships, and one request can run at most {MAX_ITEM_STATEMENTS}")
+    statements = [db.prepare(
+        "UPDATE canvas_items SET until = ?1 WHERE graph_slug = ?2 AND kind = ?3 AND until IS NULL "
+        "AND item_id IN (SELECT value FROM json_each(?4))"
+    ).bind(n, slug, kind, chunk) for kind, chunk in retiring]
+    statements += [db.prepare(
+        "INSERT INTO canvas_items (graph_slug, kind, item_id, since, until, ord, json) "
+        "SELECT ?1, json_extract(value, '$[0]'), json_extract(value, '$[1]'), ?2, NULL, "
+        "json_extract(value, '$[2]'), json_extract(value, '$[3]') FROM json_each(?3)"
+    ).bind(slug, n, chunk) for chunk in adding]
     return statements
 
 

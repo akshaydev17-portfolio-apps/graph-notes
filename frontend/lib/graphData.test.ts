@@ -6,7 +6,18 @@ import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 
 import { hiddenNodeIds, type Graph, type GraphNode } from './graph.ts';
-import { fetchFresh, graphUrl, graphsUrl, readCached, saveGraphsForOffline, toGraph, type GraphResponse } from './graphData.ts';
+import {
+  fetchFresh,
+  graphUrl,
+  graphsUrl,
+  isAnotherReader,
+  keepOnlyGraphs,
+  readCached,
+  saveGraphsForOffline,
+  toGraph,
+  type GraphList,
+  type GraphResponse,
+} from './graphData.ts';
 
 const node = (id: string, x: number, y: number, extra: Partial<GraphNode> = {}): GraphNode => ({
   id, type: 'text', text: `note ${id}`, file: null, url: null, label: null,
@@ -41,6 +52,8 @@ beforeEach(() => {
     open: async () => ({
       match: async (url: string) => (store.has(url) ? new Response(store.get(url)) : undefined),
       put: async (url: string, res: Response) => void store.set(url, await res.text()),
+      delete: async (key: string | Request) => store.delete(typeof key === 'string' ? key : new URL(key.url).pathname),
+      keys: async () => [...store.keys()].map((url) => new Request(new URL(url, 'https://example.test/'))),
     }),
   } as unknown as CacheStorage;
   globalThis.fetch = (async (url: string) => {
@@ -115,4 +128,43 @@ test('a copy the v1 app cached (no canvas) still draws, from its derived fields;
   const drawnV15 = toGraph(v15);
   assert.equal(drawnV15.nodes[0].text, 'body');
   assert.deepEqual(drawnV15.clusters.map((c) => c.name), ['x']);
+});
+
+test('a graph that answers 404 loses its offline copy and reads as gone, not as the saved copy', async () => {
+  await visitOnline('example');
+  routes.delete(graphUrl('reading-list'));
+  assert.deepEqual(await fetchFresh(graphUrl('reading-list')), { kind: 'gone' });
+  assert.equal(await readCached(graphUrl('reading-list')), null);
+  assert.ok(await readCached(graphUrl('example')), 'the other copies stay');
+});
+
+test('a graph another owner made private again leaves the copy when the fresh list no longer offers it', async () => {
+  await visitOnline('example');
+  await keepOnlyGraphs(['example', 'third']);
+  assert.equal(await readCached(graphUrl('reading-list')), null);
+  assert.ok(await readCached(graphUrl('example')));
+  assert.ok(await readCached(graphUrl('third')));
+  assert.ok(await readCached(graphsUrl()), 'the list itself stays');
+});
+
+test('a copy filled by someone else is dropped whole; the same reader keeps theirs', async () => {
+  const theirs: GraphList = { graphs: [{ slug: 'example', title: 'Example', version: null }], me: 'a@example.com' };
+  const mine: GraphList = { graphs: theirs.graphs, me: 'b@example.com' };
+  assert.equal(isAnotherReader(theirs, mine), true);
+  assert.equal(isAnotherReader({ graphs: theirs.graphs }, mine), true, 'a list cached before lists named their reader');
+  assert.equal(isAnotherReader(mine, mine), false);
+  assert.equal(isAnotherReader(null, mine), false, 'nothing cached yet');
+
+  await visitOnline('example');
+  await keepOnlyGraphs([]);
+  for (const slug of ['example', 'reading-list', 'third']) assert.equal(await readCached(graphUrl(slug)), null);
+});
+
+test('offline, nothing is dropped: the list and every graph still read from the copy', async () => {
+  await visitOnline('example');
+  online = false;
+  assert.deepEqual(await fetchFresh(graphsUrl()), { kind: 'offline' });
+  assert.deepEqual(await fetchFresh(graphUrl('example')), { kind: 'offline' });
+  assert.ok(await readCached(graphsUrl()));
+  for (const slug of ['example', 'reading-list', 'third']) assert.ok(await readCached(graphUrl(slug)));
 });

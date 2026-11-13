@@ -39,10 +39,13 @@ import {
   fetchFresh,
   graphUrl,
   graphsUrl,
+  isAnotherReader,
+  keepOnlyGraphs,
   readCached,
   saveGraphsForOffline,
   toGraph,
   type Fresh,
+  type GraphList,
   type GraphResponse,
 } from '@/lib/graphData';
 import { chooseGraph, withGraphParam } from '@/lib/graphSelection';
@@ -80,6 +83,14 @@ function remember(slug: string) {
     localStorage.setItem(LAST_GRAPH_KEY, slug);
   } catch {
     /* storage blocked: the next visit falls back to the first graph */
+  }
+}
+
+function forget(slug?: string) {
+  try {
+    if (slug === undefined || localStorage.getItem(LAST_GRAPH_KEY) === slug) localStorage.removeItem(LAST_GRAPH_KEY);
+  } catch {
+    /* storage blocked: nothing was remembered */
   }
 }
 
@@ -163,16 +174,21 @@ export default function Page() {
   // The graph list: cached first, then fresh.
   useEffect(() => {
     (async () => {
-      const cached = await readCached<{ graphs: GraphSummary[] }>(graphsUrl());
+      const cached = await readCached<GraphList>(graphsUrl());
       if (cached && listToken === 0) {
         const choice = chooseOnLoad(cached.graphs);
         if (choice?.remember) remember(choice.slug);
         setList(cached.graphs);
         setSlug((s) => s ?? choice?.slug ?? null);
       }
-      const fresh = await fetchFresh<{ graphs: GraphSummary[] }>(graphsUrl());
+      const fresh = await fetchFresh<GraphList>(graphsUrl());
       if (fresh.kind === 'ok') {
         const graphs = fresh.data.graphs;
+        // The offline copy keeps only what this reader may read; someone else's copy goes entirely.
+        const anotherReader = isAnotherReader(cached, fresh.data);
+        if (anotherReader) forget();
+        await keepOnlyGraphs(anotherReader ? [] : graphs.map((g) => g.slug));
+        if (anotherReader) setGraphToken((t) => t + 1); // the graph on screen, saved again for this reader
         setList(graphs);
         if (graphs.length === 0) setSync('fresh');
         // The graph on screen stays if the fresh list still has it; otherwise the list chooses.
@@ -218,6 +234,8 @@ export default function Page() {
       if (fresh.kind === 'ok') {
         show(fresh.data);
         setSync('fresh');
+      } else if (fresh.kind === 'gone') {
+        showGone(slug);
       } else {
         setSync(fresh.kind);
       }
@@ -226,6 +244,14 @@ export default function Page() {
       live = false;
     };
   }, [slug, graphToken]);
+
+  /** A graph the server no longer has for this reader: its saved copy is not shown, nor opened next time. */
+  function showGone(gone: string) {
+    forget(gone);
+    shownSlug.current = null;
+    setData((d) => (d && d.slug === gone ? null : d));
+    setSync('gone');
+  }
 
   // Another owner's public graph is listed and drawn, but only its owner edits it. A copy cached
   // by the v1 app has no `mine` and is the reader's own.
@@ -455,6 +481,8 @@ export default function Page() {
       ed.reset(fresh.data);
       // An earlier "could not load their copy" is no longer true; an Undo offer for a trashed graph still stands.
       setNotice((n) => (n?.trashed ? n : null));
+    } else if (fresh.kind === 'gone') {
+      showGone(slug);
     } else
       setNotice({
         text:
@@ -690,15 +718,17 @@ export default function Page() {
             <p className="empty">
               {sync === 'loading'
                 ? 'Loading…'
-                : sync === 'signin'
-                  ? (
-                      <>
-                        <a href="/graph/signin">Sign in</a> to load your graphs, or <a href="/graph/public">see the public graphs</a>.
-                      </>
-                    )
-                  : list.length === 0 && sync === 'fresh'
-                    ? 'No graphs yet. ⋯ → New graph to make one.'
-                    : 'No saved copy yet. Open once while online.'}
+                : sync === 'gone'
+                  ? 'This graph is not available: it was moved to the trash, made private, or never existed.'
+                  : sync === 'signin'
+                    ? (
+                        <>
+                          <a href="/graph/signin">Sign in</a> to load your graphs, or <a href="/graph/public">see the public graphs</a>.
+                        </>
+                      )
+                    : list.length === 0 && sync === 'fresh'
+                      ? 'No graphs yet. ⋯ → New graph to make one.'
+                      : 'No saved copy yet. Open once while online.'}
             </p>
           )}
           {panel === 'clusters' && graph && (

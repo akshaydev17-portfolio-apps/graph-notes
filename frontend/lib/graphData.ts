@@ -6,9 +6,13 @@
  * download never costs the copy already on the phone. Behind Cloudflare Access an
  * expired session shows up as a redirect (fetched with `redirect: 'manual'`, so it
  * is an `opaqueredirect`) or a 401/403; that keeps the cache and asks to sign in.
+ *
+ * The copy only ever holds graphs the signed-in reader may read: a 404 drops the
+ * copy it was asked about, and each fresh list drops every graph it no longer offers
+ * (all of them when someone else filled the copy).
  */
 import { drawn, type CanvasDoc } from './canvas.ts';
-import type { Cluster, Graph, GraphEdge, GraphNode, Version, Visibility } from './graph.ts';
+import type { Cluster, Graph, GraphEdge, GraphNode, GraphSummary, Version, Visibility } from './graph.ts';
 
 export const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? '';
 const DATA_CACHE = 'graph-data-v1';
@@ -32,6 +36,9 @@ export type GraphResponse = {
   clusters?: Cluster[];
 };
 
+/** `GET /graph/api/graphs`: the reader's own graphs, then others' public ones; `me` is the reader. */
+export type GraphList = { graphs: GraphSummary[]; me?: string };
+
 export function toGraph(res: GraphResponse): Graph {
   const parts = res.canvas ? drawn(res.canvas) : { nodes: res.nodes ?? [], edges: res.edges ?? [], clusters: res.clusters ?? [] };
   return { slug: res.slug, title: res.title, version: res.version, ...parts };
@@ -41,6 +48,7 @@ export type Fresh<T> =
   | { kind: 'ok'; data: T }
   | { kind: 'signin' }
   | { kind: 'offline' }
+  | { kind: 'gone' }
   | { kind: 'error'; message: string };
 
 export const graphsUrl = () => `${API_BASE}/graph/api/graphs`;
@@ -83,6 +91,12 @@ export async function fetchFresh<T>(url: string): Promise<Fresh<T>> {
   }
   const verdict = classifyResponse(res);
   if (verdict === 'signin') return { kind: 'signin' };
+  if (res.status === 404) {
+    // Missing, or not this reader's to see: the copy goes too.
+    const cache = await openCache();
+    await cache?.delete(url).catch(() => false);
+    return { kind: 'gone' };
+  }
   if (verdict === 'error') return { kind: 'error', message: `HTTP ${res.status}` };
   let text: string;
   let data: T;
@@ -117,3 +131,28 @@ export async function saveGraphsForOffline(slugs: string[]): Promise<void> {
   await Promise.all(slugs.map((slug) => fetchFresh(graphUrl(slug)).catch(() => undefined)));
 }
 
+
+/**
+ * True when the copy was filled by someone other than the reader of `fresh` (a list
+ * cached before lists named their reader counts as someone else).
+ */
+export function isAnotherReader(cached: GraphList | null, fresh: GraphList): boolean {
+  return cached !== null && cached.me !== fresh.me;
+}
+
+/** Drops every cached graph whose slug is not in `slugs`. */
+export async function keepOnlyGraphs(slugs: string[]): Promise<void> {
+  const cache = await openCache();
+  if (!cache) return;
+  try {
+    const keys = await cache.keys();
+    const stale = keys.filter((req) => {
+      const base = new URL(graphUrl(''), req.url).href;
+      const rest = req.url.startsWith(base) ? req.url.slice(base.length) : null;
+      return rest !== null && rest !== '' && !rest.includes('/') && !slugs.some((s) => new URL(graphUrl(s), req.url).href === req.url);
+    });
+    await Promise.all(stale.map((req) => cache.delete(req)));
+  } catch {
+    /* storage blocked mid-way: the next fresh list tries again */
+  }
+}

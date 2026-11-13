@@ -132,6 +132,30 @@ class LargeGraphTest(unittest.TestCase):
         self.assertEqual(call(db, "GET", "/graph/api/graphs/big").body["canvas"]["nodes"], [])
         self.assertEqual(call(db, "GET", "/graph/api/graphs/big/versions/2").body["canvas"], canvas)
 
+    def test_a_change_needing_more_statements_than_one_request_may_run_is_413_and_writes_nothing(self):
+        canvas = big_canvas(7000)
+        size = len(json.dumps({"base": 1, "canvas": canvas}).encode())
+        self.assertLess(size, 5_000_000, "under the body limit, so only the statement count refuses it")
+        db = fresh_db()
+        call(db, "POST", "/graph/api/graphs", {"slug": "big", "title": "Big"})
+
+        reply = call(db, "PUT", "/graph/api/graphs/big", {"base": 1, "canvas": canvas})
+        self.assertEqual(reply.status, 413, reply.body)
+        self.assertIn("too large to write at once", reply.body["error"])
+        self.assertEqual(call(db, "GET", "/graph/api/graphs/big").body["version"]["n"], 1, "no version was written")
+
+        # The same graph saved in two steps fits; restoring it all at once does not.
+        half = {**canvas, "nodes": canvas["nodes"][:3500], "edges": canvas["edges"][:3499]}
+        for base, doc in ((1, half), (2, canvas)):
+            db.log.clear()
+            reply = call(db, "PUT", "/graph/api/graphs/big", {"base": base, "canvas": doc})
+            self.assertEqual(reply.status, 200, reply.body)
+            self.assert_within_d1_limits(db)
+        self.assertEqual(call(db, "PUT", "/graph/api/graphs/big", {"base": 3, "canvas": {**canvas, "nodes": [], "edges": []}}).status, 200)
+        reply = call(db, "POST", "/graph/api/graphs/big/restore", {"base": 4, "version": 3})
+        self.assertEqual(reply.status, 413, reply.body)
+        self.assertEqual(call(db, "GET", "/graph/api/graphs/big").body["canvas"]["nodes"], [], "the restore wrote nothing")
+
     def assert_within_d1_limits(self, db):
         for sql, params in db.log:
             size = len(sql.encode()) + sum(len(str(p).encode()) for p in params)

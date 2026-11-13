@@ -47,6 +47,11 @@ class TwoUsersTest(unittest.TestCase):
                          {(slug, True, "private") for slug in repo_canvases()})
         self.assertEqual(self.as_other("GET", "/graph/api/graphs").body["graphs"], [])
 
+    def test_the_signed_in_list_names_its_caller_and_the_public_list_names_no_one(self):
+        self.assertEqual(call(self.db, "GET", "/graph/api/graphs").body["me"], "owner@example.com")
+        self.assertEqual(self.as_other("GET", "/graph/api/graphs").body["me"], OTHER)
+        self.assertFalse(emails_in(call(self.db, "GET", "/graph/api/public/graphs", signed=False).body))
+
     def test_another_user_cannot_see_or_change_a_private_graph_through_any_route(self):
         for method, path, body in OWNER_ROUTES:
             with self.subTest(f"{method} {path}"):

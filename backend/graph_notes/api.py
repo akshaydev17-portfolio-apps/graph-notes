@@ -13,7 +13,7 @@ graph's existence is never revealed to anyone but its owner.
 
     GET    /graph/api/public/graphs                 {graphs: [public summary]}       anyone
     GET    /graph/api/public/graphs/<slug>          public summary + canvas          anyone; public graphs only
-    GET    /graph/api/graphs                        {graphs: [summary]}  mine, then others' public ones
+    GET    /graph/api/graphs                        {graphs: [summary], me}  mine, then others' public ones; me: the caller
     GET    /graph/api/graphs/<slug>                 summary + canvas (+ the v1 viewer's fields, mine only)
     GET    /graph/api/graphs/<slug>/versions        {versions: [...]} newest first; ?before=&limit=   mine only
     GET    /graph/api/graphs/<slug>/versions/<n>    {slug, title, version, canvas}                     mine only
@@ -162,7 +162,7 @@ async def own_graph(db, slug: str, who: str, live: bool = True) -> dict | Reply:
 async def list_graphs(db, who: str) -> Reply:
     mine = await store.read_graphs(db, who, trashed=False)
     others = await store.read_public_graphs(db, except_owner=who)
-    return Reply(200, {"graphs": [summary(r, who) for r in mine] + [public_summary(r) for r in others]})
+    return Reply(200, {"graphs": [summary(r, who) for r in mine] + [public_summary(r) for r in others], "me": who})
 
 
 async def list_trash(db, who: str) -> Reply:
@@ -335,6 +335,8 @@ async def write(db, row: dict, slug: str, **changes) -> Reply:
     changes.setdefault("visibility", row["visibility"])
     try:
         await store.advance(db, slug, row["head"], when=iso(now), **changes)
+    except store.TooLarge as exc:
+        return error(413, str(exc))
     except Exception as exc:
         if store.is_constraint_error(exc):
             return conflict(await store.read_graph(db, slug), changes["who"])
