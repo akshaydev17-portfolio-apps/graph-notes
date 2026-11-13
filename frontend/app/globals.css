@@ -139,6 +139,7 @@ a.badge.public:hover { background: color-mix(in srgb, var(--accent) 8%, var(--ca
 .tool.icon svg { display: block; }
 .tool span { color: var(--accent); font-weight: 700; }
 .tool-sep { width: 1px; align-self: stretch; margin: 4px 2px; background: var(--border); }
+.tool .tool-word { color: inherit; font-weight: inherit; }
 .tool.visibility { color: var(--muted); font-weight: 600; }
 .tool.visibility.public { color: var(--accent); }
 .tool.visibility svg { flex: none; }
@@ -256,6 +257,11 @@ textarea.input { resize: vertical; min-height: 120px; font-family: var(--font-mo
   }
   .bar { gap: 6px; padding-left: 12px; padding-right: 12px; }
   .chip { padding: 6px 10px; }
+  /* The edit toolbar stays within the canvas: Private/Public shows its icon only (the status
+     line names a public graph), and anything still too wide scrolls sideways, never off screen. */
+  .edit-toolbar { max-width: calc(100% - 24px); overflow-x: auto; scrollbar-width: none; }
+  .tool { padding: 6px 8px; }
+  .tool .tool-word { display: none; }
 }
 /* Narrow phones: the graph picker gets the first row to itself, so its title stays readable
    beside Edit, the menu, Clusters and site-shell's theme picker on the row below. */

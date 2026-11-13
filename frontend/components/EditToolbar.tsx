@@ -48,7 +48,8 @@ export function EditToolbar(props: {
         title={props.visibilityReady ? (props.visibility === 'public' ? 'Public: anyone can view it. Make it private…' : 'Private: only you can see it. Make it public…') : 'Saving your changes first'}
         aria-label={props.visibility === 'public' ? 'Public. Make private' : 'Private. Make public'}
       >
-        <VisibilityIcon visibility={props.visibility} /> {props.visibility === 'public' ? 'Public' : 'Private'}
+        <VisibilityIcon visibility={props.visibility} />
+        <span className="tool-word">{props.visibility === 'public' ? 'Public' : 'Private'}</span>
       </button>
     </div>
   );
