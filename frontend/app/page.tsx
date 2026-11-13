@@ -136,12 +136,20 @@ export default function Page() {
   const [graphToken, setGraphToken] = useState(0);
   const online = useOnline();
   const shownSlug = useRef<string | null>(null);
+  // The graph on screen, for work that finishes after the render it started in (the list load).
+  const slugNow = useRef(slug);
+  slugNow.current = slug;
 
+  /** The picker's entry for a graph takes the title and version the server just answered with. */
+  const showInList = useCallback(
+    (res: GraphSummary) => setList((prev) => prev.map((g) => (g.slug === res.slug ? { ...g, title: res.title, version: res.version } : g))),
+    [],
+  );
   const onSaved = useCallback((res: GraphResponse) => {
     setData((prev) => (prev && prev.slug === res.slug ? { ...prev, ...res } : prev));
-    setList((prev) => prev.map((g) => (g.slug === res.slug ? { ...g, title: res.title, version: res.version } : g)));
+    showInList(res);
     void cacheGraph(res);
-  }, []);
+  }, [showInList]);
   const ed = useEditor(data, onSaved);
   const editor = ed.editor && ed.editor.slug === slug ? ed.editor : null;
 
@@ -167,19 +175,25 @@ export default function Page() {
         const graphs = fresh.data.graphs;
         setList(graphs);
         if (graphs.length === 0) setSync('fresh');
-        setSlug((s) => {
-          if (s && graphs.some((g) => g.slug === s)) return s;
+        // The graph on screen stays if the fresh list still has it; otherwise the list chooses.
+        const shown = slugNow.current;
+        let chosen = shown;
+        if (!shown || !graphs.some((g) => g.slug === shown)) {
           const choice = chooseOnLoad(graphs);
           if (choice?.remember) remember(choice.slug);
-          if (choice?.rewriteUrl || (s && choice)) showInUrl(choice!.slug);
-          return choice?.slug ?? null;
-        });
-        if (listToken === 0) void saveGraphsForOffline(graphs.map((g) => g.slug).filter((s) => s !== slug));
+          if (choice?.rewriteUrl || (shown && choice)) showInUrl(choice!.slug);
+          chosen = choice?.slug ?? null;
+          setSlug(chosen);
+        }
+        // The chosen graph is fetched by its own load below; a second copy arriving late could
+        // replace a newer saved one in the offline cache.
+        if (listToken === 0) void saveGraphsForOffline(graphs.map((g) => g.slug).filter((s) => s !== chosen));
       } else {
-        setSync(fresh.kind);
+        // The list failing says nothing about a graph that loaded: it stays fresh and editable.
+        setSync((s) => (s === 'fresh' ? s : fresh.kind));
       }
     })();
-    // slug is read through the updater; the list reloads only when asked to.
+    // slug is read through slugNow; the list reloads only when asked to.
   }, [listToken]);
 
   // The chosen graph: cached first, then fresh. Until the fresh copy arrives it is not editable.
@@ -423,6 +437,7 @@ export default function Page() {
     const res = await restoreVersion(preview.slug, editor.base, preview.version.n);
     if (res.kind === 'ok') {
       setNotice({ text: `Restored version ${preview.version.n} as version ${versionNumber(res.data.version)}.` });
+      showInList(res.data);
       setPreview(null);
       setGraphToken((t) => t + 1);
     } else if (res.kind === 'conflict') {
@@ -436,8 +451,21 @@ export default function Page() {
     const fresh = await fetchFresh<GraphResponse>(graphUrl(slug));
     if (fresh.kind === 'ok') {
       setData(fresh.data);
+      showInList(fresh.data);
       ed.reset(fresh.data);
-    }
+    } else
+      setNotice({
+        text:
+          fresh.kind === 'offline' ? 'Offline: loading their copy needs a connection.'
+          : fresh.kind === 'signin' ? 'Sign in again to load their copy.'
+          : `Could not load their copy: ${fresh.message}`,
+      });
+  };
+
+  /** The trash notice's Undo. A cancelled or failed restore keeps the offer; a failed one says why. */
+  const undoTrash = async (gone: string) => {
+    const failed = await restoreFromTrash(gone);
+    if (failed) setNotice({ text: `Not restored. ${failed}`, trashed: gone });
   };
 
   const visibility = data?.slug === slug && data?.visibility === 'public' ? 'public' : 'private';
@@ -581,7 +609,7 @@ export default function Page() {
               {trashed && (
                 <>
                   {' '}
-                  <button className="link" onClick={() => { void restoreFromTrash(trashed); setNotice(null); }}>Undo</button>
+                  <button className="link" onClick={() => void undoTrash(trashed)}>Undo</button>
                 </>
               )}
               <button className="badge-close" aria-label="Dismiss" onClick={() => setNotice(null)}>×</button>

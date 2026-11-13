@@ -72,7 +72,7 @@ class EditTest(unittest.TestCase):
         self.assertEqual(body["version"]["action"], "create")
 
     def test_create_refuses_bad_and_taken_slugs_and_bad_titles(self):
-        for slug in ("", "Up", "-x", "a_b", "a/b", "x" * 64):
+        for slug in ("", "Up", "-x", "a_b", "a/b", "x" * 64, "abc\n"):
             self.assertEqual(call(self.db, "POST", "/graph/api/graphs", {"slug": slug, "title": "T"}).status, 422, slug)
         self.assertEqual(call(self.db, "POST", "/graph/api/graphs", {"slug": "ok", "title": " "}).status, 422)
         self.assertEqual(call(self.db, "POST", "/graph/api/graphs", {"slug": "ok", "title": "x" * 121}).status, 422)

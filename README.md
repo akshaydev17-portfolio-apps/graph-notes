@@ -146,7 +146,8 @@ Worker against the real site-shell in `wrangler dev`, including a headless Chrom
 (the installed Google Chrome) that fails on any hydration or console error.
 `npm run test:edit` (after `NEXT_PUBLIC_API_BASE='' npm run build`) drives the editor in that
 Chrome against `backend/local_server.py`: it draws a relationship from a card that is still
-selected, and trashes, restores and switches graphs.
+selected, trashes, restores and switches graphs, and makes the list refresh, Undo and
+Load theirs fail to see that the page says so and stays usable.
 
 The shared site theme comes only from site-shell (`akshayDev17/site-themes`, `shell/`):
 in production `frontend/worker.js` passes every HTML page through its `compose()` over

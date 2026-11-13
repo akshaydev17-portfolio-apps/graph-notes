@@ -74,9 +74,17 @@ async function openApp(t) {
   const browser = await chromium.launch({ channel: 'chrome' });
   t.after(() => browser.close());
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-  await context.route(/\/graph\/api\//, (route) => {
+  // `requests` is every API call the page made; a test sets `net.instead` to answer some itself.
+  const requests = [];
+  const net = { instead: null };
+  await context.route(/\/graph\/api\//, async (route) => {
     const url = new URL(route.request().url());
-    return route.fetch({ url: api + url.pathname + url.search }).then((response) => route.fulfill({ response }));
+    const call = `${route.request().method()} ${url.pathname}`;
+    requests.push(call);
+    if (await net.instead?.(route, call)) return;
+    // A call the API never answered (one still on its way when the test ends and the API
+    // stops) is a network failure to the page, not an error of the test.
+    return route.fetch({ url: api + url.pathname + url.search }).then((response) => route.fulfill({ response }), () => route.abort().catch(() => {}));
   });
   const page = await context.newPage();
   const errors = [];
@@ -84,7 +92,28 @@ async function openApp(t) {
   await page.goto(`${base}/graph/?g=example`);
   await page.waitForSelector('.react-flow__node');
   const stored = async (slug) => (await fetch(`${api}/graph/api/graphs/${slug}`)).json();
-  return { page, errors, stored };
+  /** A save from another device: straight to the API, as the same owner. */
+  const saveElsewhere = (slug, change) =>
+    fetch(`${api}/graph/api/graphs/${slug}`, {
+      method: 'PUT',
+      headers: { origin: base, 'x-graph-notes': '1', 'content-type': 'application/json' },
+      body: JSON.stringify(change),
+    });
+  return { page, errors, stored, requests, net, saveElsewhere };
+}
+
+const GRAPH_MENU = { name: 'Graph menu' };
+/** The notice in the status line (the badge with a Dismiss button). */
+const noticeOf = (page) => page.locator('.status .badge', { has: page.locator('.badge-close') });
+const pickerOf = (page) => page.getByRole('combobox', { name: 'Graph' });
+/** What the picker calls a graph. */
+const listedAs = (page, slug) => pickerOf(page).locator(`option[value="${slug}"]`).textContent();
+
+async function renameTo(page, title) {
+  await page.getByRole('button', GRAPH_MENU).click();
+  await page.getByRole('menuitem', { name: 'Rename…' }).click();
+  await page.getByRole('dialog').getByRole('textbox').fill(title);
+  await page.getByRole('button', { name: 'Rename', exact: true }).click();
 }
 
 /** Polls `read` until `done` accepts what it returns; returns the last value either way. */
@@ -169,4 +198,103 @@ test('a notice about one graph is gone once another graph is opened', async (t) 
   await page.waitForFunction((slug) => new URLSearchParams(location.search).get('g') === slug, other);
   assert.equal(await notice.count(), 0, 'the notice about Example does not follow the reader to another graph');
   assert.deepEqual(errors, [], 'the page raised no error');
+});
+
+test('the graph on screen is fetched once on open; the others are fetched for offline reading', async (t) => {
+  const { requests } = await openApp(t);
+  const fetched = (slug) => requests.filter((call) => call === `GET /graph/api/graphs/${slug}`).length;
+  // The offline copies are requested together, so once another graph's has gone out, a second
+  // request for the one on screen would have gone out with it.
+  assert.equal(await eventually(() => fetched('kmeans-in-production'), (n) => n === 1), 1);
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(fetched('example'), 1);
+});
+
+test('a list refresh that fails leaves the graph that loaded editable', async (t) => {
+  const { page, net, errors } = await openApp(t);
+  // Creating a graph reloads the list and opens the new graph; the list's answer comes last, and fails.
+  let failed = false;
+  net.instead = async (route, call) => {
+    if (call !== 'GET /graph/api/graphs') return false;
+    await new Promise((r) => setTimeout(r, 1500));
+    await route.fulfill({ status: 503, body: '' });
+    failed = true;
+    return true;
+  };
+  await page.getByRole('button', GRAPH_MENU).click();
+  await page.getByRole('menuitem', { name: 'New graph…' }).click();
+  await page.getByRole('dialog').getByRole('textbox').first().fill('Reading list');
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  // A new graph opens in edit mode once its own copy has loaded.
+  const done = page.getByRole('button', { name: 'Done', exact: true });
+  await done.waitFor();
+  assert.equal(await eventually(() => failed, Boolean), true, 'the list refresh was refused');
+  await page.waitForTimeout(500);
+  assert.equal(await done.count(), 1, 'still in edit mode');
+  assert.equal(await page.locator('.status .badge.warn').count(), 0, 'no “showing the saved copy” warning');
+  await page.getByRole('button', GRAPH_MENU).click();
+  assert.equal(await page.getByRole('menuitem', { name: 'Rename…' }).isEnabled(), true, 'the menu still writes');
+  assert.deepEqual(errors, []);
+});
+
+test('an Undo that fails says so and keeps its offer', async (t) => {
+  const { page, net, errors } = await openApp(t);
+  const notice = noticeOf(page);
+  await page.getByRole('button', GRAPH_MENU).click();
+  await page.getByRole('menuitem', { name: 'Move to trash…' }).click();
+  await page.getByRole('button', { name: 'Move to trash', exact: true }).click();
+  await notice.getByText('Moved “Example” to the trash.').waitFor();
+
+  net.instead = (route, call) => call === 'POST /graph/api/graphs/example/undelete' && route.abort().then(() => true);
+  await notice.getByRole('button', { name: 'Undo' }).click();
+  await notice.getByText('Not restored. Could not reach the server.').waitFor();
+  assert.notEqual(await pickerOf(page).inputValue(), 'example', 'the graph is still in the trash');
+
+  net.instead = null;
+  await notice.getByRole('button', { name: 'Undo' }).click();
+  await notice.getByText('“Example” is back.').waitFor();
+  assert.equal(await pickerOf(page).inputValue(), 'example');
+  assert.deepEqual(errors, []);
+});
+
+test('the picker shows the title a restored version brought back', async (t) => {
+  const { page, stored, errors } = await openApp(t);
+  const other = await pickerOf(page).locator('option:not(:checked)').first().getAttribute('value');
+  await renameTo(page, 'Plan B');
+  assert.equal((await eventually(() => stored('example'), (g) => g.title === 'Plan B')).title, 'Plan B');
+
+  await page.getByRole('button', GRAPH_MENU).click();
+  await page.getByRole('menuitem', { name: 'History' }).click();
+  await page.locator('.versions .version', { hasText: 'v1' }).click();
+  await page.getByRole('button', { name: 'Restore this version' }).click();
+  await noticeOf(page).getByText('Restored version 1 as version 3.').waitFor();
+
+  // Seen from another graph, where the picker has only the list to go by.
+  await pickerOf(page).selectOption(other);
+  await page.waitForFunction((slug) => new URLSearchParams(location.search).get('g') === slug, other);
+  assert.equal(await listedAs(page, 'example'), 'Example');
+  assert.deepEqual(errors, []);
+});
+
+test('Load theirs says why when it cannot, and the picker takes their title when it can', async (t) => {
+  const { page, net, saveElsewhere, errors } = await openApp(t);
+  const other = await pickerOf(page).locator('option:not(:checked)').first().getAttribute('value');
+  // Another device renames the graph first, so this tab's own rename is refused as a conflict.
+  assert.equal((await saveElsewhere('example', { base: 1, title: 'Theirs' })).status, 200);
+  await renameTo(page, 'Mine');
+  const loadTheirs = page.getByRole('alert').getByRole('button', { name: 'Load theirs' });
+  await loadTheirs.waitFor();
+
+  net.instead = (route, call) => call === 'GET /graph/api/graphs/example' && route.abort().then(() => true);
+  await loadTheirs.click();
+  await noticeOf(page).getByText('Offline: loading their copy needs a connection.').waitFor();
+  assert.equal(await loadTheirs.count(), 1, 'the choice is still offered');
+
+  net.instead = null;
+  await loadTheirs.click();
+  await loadTheirs.waitFor({ state: 'detached' });
+  await pickerOf(page).selectOption(other);
+  await page.waitForFunction((slug) => new URLSearchParams(location.search).get('g') === slug, other);
+  assert.equal(await listedAs(page, 'example'), 'Theirs');
+  assert.deepEqual(errors, []);
 });

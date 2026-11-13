@@ -234,9 +234,19 @@ async def get_public(db, slug: str) -> Reply:
 
 # ── writes ─────────────────────────────────────────────────────────────────
 
+def too_large() -> Reply:
+    return error(413, f"the request is over {MAX_BODY_BYTES // 1_000_000} MB")
+
+
+def declares_too_large(headers: dict[str, str]) -> bool:
+    """Whether ``content-length`` already says the body is over the limit, so it can be refused unread."""
+    length = headers.get("content-length", "")
+    return length.isascii() and length.isdigit() and int(length) > MAX_BODY_BYTES
+
+
 def body_object(req: ApiRequest) -> dict | Reply:
     if len(req.body.encode()) > MAX_BODY_BYTES:
-        return error(413, f"the request is over {MAX_BODY_BYTES // 1_000_000} MB")
+        return too_large()
     try:
         value = json.loads(req.body or "{}")
     except ValueError:
@@ -276,7 +286,7 @@ async def create_graph(db, req: ApiRequest, who: str, now: float) -> Reply:
     if isinstance(body, Reply):
         return body
     slug = body.get("slug")
-    if not isinstance(slug, str) or not SLUG.match(slug):
+    if not isinstance(slug, str) or not SLUG.fullmatch(slug):
         return error(422, "the slug must be lowercase letters, digits and '-' (at most 63), starting with a letter or digit")
     title = clean_title(body.get("title"))
     if isinstance(title, Reply):

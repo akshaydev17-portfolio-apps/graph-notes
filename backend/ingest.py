@@ -41,7 +41,7 @@ def load_canvases(folder: Path) -> tuple[dict[str, dict], list[str]]:
     errors: list[str] = []
     for path in sorted(folder.glob("*.canvas")):
         slug = path.stem
-        if not _SLUG.match(slug):
+        if not _SLUG.fullmatch(slug):
             errors.append(f"{path.name}: file name must be lowercase letters, digits and '-'")
             continue
         try:
