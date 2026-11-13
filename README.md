@@ -9,6 +9,9 @@ A personal knowledge graph at **akshayprabhakant.com/graph**.
   changes any graph. **Make one public** and anyone, signed in or not, can view its current version
   at `/graph/public` (once the public Access Bypass is added, [docs/deploy.md §A.7](docs/deploy.md)).
 - **Read** anywhere, including offline, from the installed PWA on iOS or Android (read-only offline).
+  Online, the app shows a saved copy only once the server confirms the same person is signed in;
+  offline (or while the server cannot check sign-ins) it shows whatever this device last saved,
+  whoever saved it, so the device's holder can read it.
 - **Obsidian**: ⋯ → **Download for Obsidian** saves a zip of every graph as `.canvas` files (Advanced
   Canvas attributes kept). Unzip it and open the folder as a vault to read it offline on the laptop;
   edits made there are not sent back.

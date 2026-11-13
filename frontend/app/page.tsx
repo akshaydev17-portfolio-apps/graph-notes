@@ -2,8 +2,9 @@
 
 /**
  * /graph/ — the one page. Picks a graph (`?g=<slug>`, else the last one picked,
- * else the first), keeps `?g=` in step with the picker, shows the cached copy at
- * once, then refreshes from the network.
+ * else the first), keeps `?g=` in step with the picker. Offline it shows the saved
+ * copy; online, the saved copy of a graph once the fresh list has confirmed who is
+ * reading, then the fresh one.
  *
  * Online, the graph can be edited (Edit), and the ⋯ menu makes, renames and
  * deletes graphs, shows a graph's history and the trash, and downloads every
@@ -38,14 +39,11 @@ import {
   cacheGraph,
   fetchFresh,
   graphUrl,
-  graphsUrl,
-  isAnotherReader,
-  keepOnlyGraphs,
+  loadGraphList,
   readCached,
   saveGraphsForOffline,
   toGraph,
   type Fresh,
-  type GraphList,
   type GraphResponse,
 } from '@/lib/graphData';
 import { chooseGraph, withGraphParam } from '@/lib/graphSelection';
@@ -171,24 +169,14 @@ export default function Page() {
     }
   }, []);
 
-  // The graph list: cached first, then fresh.
+  // The graph list: online the fresh one, offline the saved one. No graph is chosen (so none is
+  // drawn from the saved copy) until then.
   useEffect(() => {
     (async () => {
-      const cached = await readCached<GraphList>(graphsUrl());
-      if (cached && listToken === 0) {
-        const choice = chooseOnLoad(cached.graphs);
-        if (choice?.remember) remember(choice.slug);
-        setList(cached.graphs);
-        setSlug((s) => s ?? choice?.slug ?? null);
-      }
-      const fresh = await fetchFresh<GraphList>(graphsUrl());
+      const { fresh, saved, anotherReader } = await loadGraphList();
+      if (anotherReader) forget();
       if (fresh.kind === 'ok') {
         const graphs = fresh.data.graphs;
-        // The offline copy keeps only what this reader may read; someone else's copy goes entirely.
-        const anotherReader = isAnotherReader(cached, fresh.data);
-        if (anotherReader) forget();
-        await keepOnlyGraphs(anotherReader ? [] : graphs.map((g) => g.slug));
-        if (anotherReader) setGraphToken((t) => t + 1); // the graph on screen, saved again for this reader
         setList(graphs);
         if (graphs.length === 0) setSync('fresh');
         // The graph on screen stays if the fresh list still has it; otherwise the list chooses.
@@ -205,6 +193,12 @@ export default function Page() {
         // replace a newer saved one in the offline cache.
         if (listToken === 0) void saveGraphsForOffline(graphs.map((g) => g.slug).filter((s) => s !== chosen));
       } else {
+        if (saved && listToken === 0) {
+          const choice = chooseOnLoad(saved.graphs);
+          if (choice?.remember) remember(choice.slug);
+          setList(saved.graphs);
+          setSlug((s) => s ?? choice?.slug ?? null);
+        }
         // The list failing says nothing about a graph that loaded: it stays fresh and editable.
         setSync((s) => (s === 'fresh' ? s : fresh.kind));
       }
@@ -728,7 +722,9 @@ export default function Page() {
                       )
                     : list.length === 0 && sync === 'fresh'
                       ? 'No graphs yet. ⋯ → New graph to make one.'
-                      : 'No saved copy yet. Open once while online.'}
+                      : sync === 'error'
+                        ? 'Could not load the graphs; try again later.'
+                        : 'No saved copy yet. Open once while online.'}
             </p>
           )}
           {panel === 'clusters' && graph && (

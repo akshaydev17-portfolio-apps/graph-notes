@@ -10,12 +10,10 @@ import {
   fetchFresh,
   graphUrl,
   graphsUrl,
-  isAnotherReader,
-  keepOnlyGraphs,
+  loadGraphList,
   readCached,
   saveGraphsForOffline,
   toGraph,
-  type GraphList,
   type GraphResponse,
 } from './graphData.ts';
 
@@ -33,6 +31,9 @@ const graphOf = (slug: string, sha = 'a1'): Graph => ({
   clusters: [],
 } as unknown as Graph);
 
+const READER = 'a@example.com';
+const listOf = (me: string | undefined, ...slugs: string[]) => ({ graphs: slugs.map((slug) => ({ slug, title: `${slug} title`, version: null })), me });
+
 let store: Map<string, string>;
 let routes: Map<string, () => Response>;
 let online: boolean;
@@ -43,7 +44,7 @@ beforeEach(() => {
   store = new Map();
   online = true;
   routes = new Map([
-    [graphsUrl(), json({ graphs: [{ slug: 'example' }, { slug: 'reading-list' }, { slug: 'third' }] })],
+    [graphsUrl(), json(listOf(READER, 'example', 'reading-list', 'third'))],
     [graphUrl('example'), json(graphOf('example'))],
     [graphUrl('reading-list'), json(graphOf('reading-list'))],
     [graphUrl('third'), json(graphOf('third'))],
@@ -138,33 +139,69 @@ test('a graph that answers 404 loses its offline copy and reads as gone, not as 
   assert.ok(await readCached(graphUrl('example')), 'the other copies stay');
 });
 
-test('a graph another owner made private again leaves the copy when the fresh list no longer offers it', async () => {
+test('the same reader online keeps every graph the fresh list offers and loses the ones it no longer does', async () => {
   await visitOnline('example');
-  await keepOnlyGraphs(['example', 'third']);
-  assert.equal(await readCached(graphUrl('reading-list')), null);
+  routes.set(graphsUrl(), json(listOf(READER, 'example', 'third')));
+  const { fresh, saved, anotherReader } = await loadGraphList();
+  assert.equal(fresh.kind, 'ok');
+  assert.equal(saved, null, 'online, the saved list is never what is drawn');
+  assert.equal(anotherReader, false);
+  assert.equal(await readCached(graphUrl('reading-list')), null, 'made private by its owner, or trashed');
   assert.ok(await readCached(graphUrl('example')));
   assert.ok(await readCached(graphUrl('third')));
-  assert.ok(await readCached(graphsUrl()), 'the list itself stays');
 });
 
-test('a copy filled by someone else is dropped whole; the same reader keeps theirs', async () => {
-  const theirs: GraphList = { graphs: [{ slug: 'example', title: 'Example', version: null }], me: 'a@example.com' };
-  const mine: GraphList = { graphs: theirs.graphs, me: 'b@example.com' };
-  assert.equal(isAnotherReader(theirs, mine), true);
-  assert.equal(isAnotherReader({ graphs: theirs.graphs }, mine), true, 'a list cached before lists named their reader');
-  assert.equal(isAnotherReader(mine, mine), false);
-  assert.equal(isAnotherReader(null, mine), false, 'nothing cached yet');
-
+test('a different reader online never gets the previous reader\'s list titles or graphs', async () => {
   await visitOnline('example');
-  await keepOnlyGraphs([]);
-  for (const slug of ['example', 'reading-list', 'third']) assert.equal(await readCached(graphUrl(slug)), null);
+  routes.set(graphsUrl(), json(listOf('b@example.com', 'third')));
+  const { fresh, saved, anotherReader } = await loadGraphList();
+  assert.equal(anotherReader, true);
+  assert.equal(saved, null);
+  assert.deepEqual(fresh.kind === 'ok' && fresh.data.graphs.map((g) => g.title), ['third title']);
+  assert.deepEqual((await readCached<{ graphs: { title: string }[] }>(graphsUrl()))?.graphs.map((g) => g.title), ['third title']);
+  for (const slug of ['example', 'reading-list', 'third']) assert.equal(await readCached(graphUrl(slug)), null, `${slug} is still saved`);
 });
 
-test('offline, nothing is dropped: the list and every graph still read from the copy', async () => {
+test('a list saved before lists named their reader counts as someone else\'s', async () => {
+  routes.set(graphsUrl(), json(listOf(undefined, 'example', 'reading-list', 'third')));
   await visitOnline('example');
-  online = false;
-  assert.deepEqual(await fetchFresh(graphsUrl()), { kind: 'offline' });
+  routes.set(graphsUrl(), json(listOf(READER, 'example', 'reading-list', 'third')));
+  assert.equal((await loadGraphList()).anotherReader, true);
+  assert.equal(await readCached(graphUrl('example')), null);
+});
+
+for (const [why, cut] of [
+  ['offline', () => void (online = false)],
+  ['on a 503 (the server cannot check sign-ins)', () => routes.set(graphsUrl(), () => new Response('keys', { status: 503 }))],
+] as const) {
+  test(`${why}, the saved list is drawn and every saved graph still reads`, async () => {
+    await visitOnline('example');
+    cut();
+    const { fresh, saved, anotherReader } = await loadGraphList();
+    assert.equal(fresh.kind, 'offline');
+    assert.equal(anotherReader, false);
+    assert.deepEqual(saved?.graphs.map((g) => g.slug), ['example', 'reading-list', 'third']);
+    for (const slug of ['example', 'reading-list', 'third']) assert.ok(await readCached(graphUrl(slug)), `${slug} lost`);
+  });
+}
+
+test('a graph answering 503 reads as offline and keeps its saved copy', async () => {
+  await visitOnline('example');
+  routes.set(graphUrl('example'), () => new Response('keys', { status: 503 }));
   assert.deepEqual(await fetchFresh(graphUrl('example')), { kind: 'offline' });
-  assert.ok(await readCached(graphsUrl()));
-  for (const slug of ['example', 'reading-list', 'third']) assert.ok(await readCached(graphUrl(slug)));
+  assert.ok(await readCached(graphUrl('example')));
 });
+
+for (const [why, answer] of [
+  ['signed out', () => new Response('', { status: 401 })],
+  ['a server error', () => new Response('boom', { status: 500 })],
+] as const) {
+  test(`online but ${why}: nothing saved is drawn, and nothing is dropped`, async () => {
+    await visitOnline('example');
+    routes.set(graphsUrl(), answer);
+    const { saved, anotherReader } = await loadGraphList();
+    assert.equal(saved, null);
+    assert.equal(anotherReader, false);
+    assert.ok(await readCached(graphUrl('reading-list')));
+  });
+}

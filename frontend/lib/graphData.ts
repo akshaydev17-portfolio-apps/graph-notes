@@ -7,9 +7,12 @@
  * expired session shows up as a redirect (fetched with `redirect: 'manual'`, so it
  * is an `opaqueredirect`) or a 401/403; that keeps the cache and asks to sign in.
  *
+ * A 503 (the server cannot check sign-ins) counts as offline.
+ *
  * The copy only ever holds graphs the signed-in reader may read: a 404 drops the
  * copy it was asked about, and each fresh list drops every graph it no longer offers
- * (all of them when someone else filled the copy).
+ * (all of them when someone else filled the copy). Online, nothing saved is drawn
+ * before a fresh list has done that (loadGraphList).
  */
 import { drawn, type CanvasDoc } from './canvas.ts';
 import type { Cluster, Graph, GraphEdge, GraphNode, GraphSummary, Version, Visibility } from './graph.ts';
@@ -91,6 +94,7 @@ export async function fetchFresh<T>(url: string): Promise<Fresh<T>> {
   }
   const verdict = classifyResponse(res);
   if (verdict === 'signin') return { kind: 'signin' };
+  if (res.status === 503) return { kind: 'offline' };
   if (res.status === 404) {
     // Missing, or not this reader's to see: the copy goes too.
     const cache = await openCache();
@@ -133,15 +137,23 @@ export async function saveGraphsForOffline(slugs: string[]): Promise<void> {
 
 
 /**
- * True when the copy was filled by someone other than the reader of `fresh` (a list
- * cached before lists named their reader counts as someone else).
+ * The graph list on load. A fresh list first makes the copy this reader's: every
+ * graph it does not offer is dropped, and all of them when the copy was filled by
+ * someone else (`anotherReader`; a list saved before lists named their reader counts).
+ * `saved` is the saved list, given only offline, when nobody can say who is reading
+ * and the copy belongs to whoever holds the device; online it is never drawn.
  */
-export function isAnotherReader(cached: GraphList | null, fresh: GraphList): boolean {
-  return cached !== null && cached.me !== fresh.me;
+export async function loadGraphList(): Promise<{ fresh: Fresh<GraphList>; saved: GraphList | null; anotherReader: boolean }> {
+  const cached = await readCached<GraphList>(graphsUrl());
+  const fresh = await fetchFresh<GraphList>(graphsUrl());
+  if (fresh.kind !== 'ok') return { fresh, saved: fresh.kind === 'offline' ? cached : null, anotherReader: false };
+  const anotherReader = cached !== null && cached.me !== fresh.data.me;
+  await keepOnlyGraphs(anotherReader ? [] : fresh.data.graphs.map((g) => g.slug));
+  return { fresh, saved: null, anotherReader };
 }
 
 /** Drops every cached graph whose slug is not in `slugs`. */
-export async function keepOnlyGraphs(slugs: string[]): Promise<void> {
+async function keepOnlyGraphs(slugs: string[]): Promise<void> {
   const cache = await openCache();
   if (!cache) return;
   try {

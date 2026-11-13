@@ -51,8 +51,7 @@ Use a **new** application, not quiz-app's: one app has one policy.
 
    Both are needed: a wildcard does not cover its parent path.
 3. Session duration: **1 month** (the longest offered). The PWA keeps working
-   offline after expiry; a long session just means fewer "Sign in to refresh"
-   prompts.
+   offline after expiry; a long session just means fewer sign-in prompts.
 4. Login method: One-time PIN.
 5. Policy `Me`: Action **Allow**, Include → **Emails** → the same addresses as
    quiz-app's policy (open decision 3; defaulted, change if needed). Never
@@ -133,7 +132,10 @@ the `X-Graph-Notes` header and a JSON body (cross-site request forgery).
   and the deploy stops at "Check the Access audience tag is known".
 - If the Worker cannot fetch the team's signing keys, signed-in requests get a
   `503`. The installed app treats that like being offline: it keeps showing its
-  saved copy, as in v1. The public routes never need the keys.
+  saved copy, as in v1. The public routes never need the keys. Offline or on that
+  `503` nobody can confirm who is reading, so the saved copy is shown to whoever
+  holds the device; online, it is shown only once the signed-in list names the
+  same person who saved it, and someone else signing in on that browser clears it.
 
 Anyone the `/graph` Access policy lets in can sign in and make graphs of their own;
 nobody can see or change another person's private graph. No Access app or policy
@@ -224,8 +226,9 @@ steps is green and the graphs open at `/graph`, the canvas files can be retired.
   A site-shell release (akshayDev17/site-themes) needs no reload prompt: the next
   online launch shows it, and the offline copy follows.
 - **Android (Chrome):** the same, via the Install prompt / ⋮ → Install app.
-- Let the Access session expire (or clear its cookie): the app still opens from the
-  saved copy and shows "Sign in to refresh"; tapping it goes through the login and back.
+- Let the Access session expire (or clear its cookie): online, the app shows nothing
+  saved and asks to sign in ("Sign in to load your graphs"); the link goes through the
+  login and back, and the graphs return. Offline it still opens from the saved copy.
 
 ## F. Version history and recovery
 
