@@ -11,8 +11,9 @@ __pycache__/
 *.db
 .superpowers/
 
-# ingest output (generated in CI)
-backend/ingest.sql
+# canvas import and its check (generated in CI)
+backend/import.sql
+backend/d1.json
 .claude/
 
 # Obsidian vault settings (per machine)

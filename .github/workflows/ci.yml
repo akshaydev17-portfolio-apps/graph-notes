@@ -65,8 +65,8 @@ jobs:
         working-directory: backend
         run: uv run pytest -q
 
-      # A canvas Obsidian saved wrong (or one hand-edited by Claude) fails here,
-      # before anything reaches D1.
+      # The canvas files still waiting to be imported (see "Import canvas files"
+      # below): one that would not import fails here, before anything reaches D1.
       - name: Canvas — validate every .canvas file
         working-directory: backend
         run: python3 ingest.py --check ../canvas
@@ -176,6 +176,7 @@ jobs:
       # Auth policies are evaluated first", so a Bypass lets traffic through first
       # https://developers.cloudflare.com/cloudflare-one/access-controls/policies/
       - name: Check the path is behind Cloudflare Access
+        id: access
         env:
           ACCESS_HOST: akshayprabhakant.com
           ACCESS_PATH: /graph
@@ -268,6 +269,23 @@ jobs:
               if "allow" not in decisions:
                   refuse(f"The Cloudflare Access application {name}, the most specific one covering {target}, has no Allow policy.")
           print(f"{target} is covered by the Cloudflare Access application {names} with an Allow policy and no Bypass policy.")
+          # Not a check: the API Worker verifies every request's Access assertion against
+          # this application's audience tag (backend/graph_notes/auth.py), so the API
+          # deploy passes it on as ACCESS_AUD.
+          audiences = sorted({app["aud"] for app in judged if app.get("aud")})
+          with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as out:
+              out.write(f"aud={','.join(audiences)}\n")
+
+      # Fail closed, early: with no audience tag the Worker would refuse every request.
+      - name: Check the Access audience tag is known
+        env:
+          ACCESS_AUD: ${{ steps.access.outputs.aud }}
+        run: |
+          if [ -z "$ACCESS_AUD" ]; then
+            echo "::error::The Cloudflare API listed no aud for the Access application covering /graph, so the API Worker could verify no request. Refusing to deploy."
+            exit 1
+          fi
+          echo "The API Worker will verify assertions for audience $ACCESS_AUD."
 
       - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@v6
@@ -346,25 +364,40 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: ../frontend/node_modules/.bin/wrangler d1 migrations apply graph-notes --remote
 
-      # Rebuild the mirror from the canvas files at this commit. The script is
-      # generated, not hand-written: it replaces each graph's rows and records a
-      # graph_versions row keyed by the commit, so a re-run is idempotent.
-      - name: Ingest the canvas files into D1
+      # Since v1.5 D1 is the master copy and the web app edits it; the canvas files
+      # are only imported, once. Each canvas becomes a graph only when D1 has never
+      # had its slug, so a graph edited or trashed in the web app is never touched
+      # and every later run changes nothing (backend/graph_notes/ingest_sql.py).
+      - name: Import canvas files D1 does not have yet
         working-directory: backend
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          python3 ingest.py ../canvas --sha "$GITHUB_SHA" \
-            --date "$(git log -1 --format=%cI "$GITHUB_SHA")" > ingest.sql
-          ../frontend/node_modules/.bin/wrangler d1 execute graph-notes --remote --file ingest.sql --yes
+          python3 ingest.py --import ../canvas --sha "$GITHUB_SHA" \
+            --date "$(git log -1 --format=%cI "$GITHUB_SHA")" > import.sql
+          ../frontend/node_modules/.bin/wrangler d1 execute graph-notes --remote --file import.sql --yes
+
+      # Refuses to deploy unless D1's imported copy of every canvas file equals the
+      # file, which is what lets the files be retired. A file edited after its import
+      # fails here with the reason: canvas files no longer publish.
+      - name: Verify D1 holds every canvas file as imported
+        working-directory: backend
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          ../frontend/node_modules/.bin/wrangler d1 execute graph-notes --remote --json \
+            --command "$(python3 ingest.py --verify-query)" > d1.json
+          python3 ingest.py --verify ../canvas --d1 d1.json
 
       - name: Deploy the Worker
         working-directory: backend
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: uv run pywrangler deploy
+          ACCESS_AUD: ${{ steps.access.outputs.aud }}
+        run: uv run pywrangler deploy --var "ACCESS_AUD:$ACCESS_AUD"
 
   deploy-frontend:
     name: Deploy Frontend
@@ -495,6 +528,12 @@ jobs:
               if "allow" not in decisions:
                   refuse(f"The Cloudflare Access application {name}, the most specific one covering {target}, has no Allow policy.")
           print(f"{target} is covered by the Cloudflare Access application {names} with an Allow policy and no Bypass policy.")
+          # Not a check: the API Worker verifies every request's Access assertion against
+          # this application's audience tag (backend/graph_notes/auth.py), so the API
+          # deploy passes it on as ACCESS_AUD.
+          audiences = sorted({app["aud"] for app in judged if app.get("aud")})
+          with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as out:
+              out.write(f"aud={','.join(audiences)}\n")
 
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v4

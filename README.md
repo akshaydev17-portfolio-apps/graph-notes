@@ -2,57 +2,64 @@
 
 A personal knowledge graph at **akshayprabhakant.com/graph**.
 
-- **Edit** on the Mac in Obsidian Canvas + Advanced Canvas: the files in
-  [`canvas/`](canvas/) are the source of truth. Claude can edit them directly
-  (they are [JSON Canvas](https://jsoncanvas.org/spec/1.0/)).
-- **Push to `main`**: CI validates the canvases, rebuilds the D1 mirror from them,
-  and redeploys only `/graph` (the API at `/graph/api/*` and the viewer).
-- **Read** anywhere, including offline, from the installed PWA on iOS or Android.
+- **Edit** in the web app: open `/graph`, choose **Edit**. The graphs live in D1, which is the
+  master copy: every save is a version you can go back to (⋯ → History), and a deleted graph waits
+  in ⋯ → Trash.
+- **Read** anywhere, including offline, from the installed PWA on iOS or Android (read-only offline).
+- **Obsidian**: ⋯ → **Download for Obsidian** saves a zip of every graph as `.canvas` files (Advanced
+  Canvas attributes kept). Unzip it and open the folder as a vault to read it offline on the laptop;
+  edits made there are not sent back.
+- **Push to `main`** deploys code only: CI tests, then redeploys `/graph` (the API at `/graph/api/*`
+  and the viewer). Graph content no longer goes through the repo.
 
-## Writing a graph
+> **v1.5 decision (2026-11-13).** This replaces the v1 rule that the `canvas/*.canvas` files in the
+> repo were the source of truth and D1 a mirror CI rebuilt on every push, never written by hand or
+> through any endpoint. Now D1 is the master copy and the web app writes to it through write routes
+> behind the Cloudflare Access login, each verifying the Access assertion itself. The two canvas
+> files in [`canvas/`](canvas/) are imported into D1 once by CI (never over a graph already in D1)
+> and are retired in a follow-up. Design: `akshay-docs/superpowers/specs/2026-11-13-graph-notes-v15-editing-design.md`.
 
-| You want | Write in the canvas |
+## Editing a graph
+
+| You want | In Edit mode |
 |---|---|
-| A note | A text card; Markdown body |
-| Clusters (overlapping allowed) | `#tags` alone on the card's **last line**, e.g. `#backend #auth` |
-| A cluster drawn as a box | A labelled group; every card wholly inside it joins the cluster named by the label |
-| A collapsible region | A group; Advanced Canvas's collapse is respected, and the viewer can toggle it |
-| A relationship | An edge: label, color, `path` (solid/dashed/dotted), arrows |
+| A note | **＋ Note**, or double-click the canvas; type Markdown in the panel on the right |
+| A group box (also a cluster) | **＋ Group**; the cards wholly inside it join the cluster named by its label, and move with it |
+| A link card | **＋ Link**, then its URL |
+| Clusters (overlapping allowed) | the **Clusters** field of a note (stored as `#tags` on its last line, as in Obsidian) |
+| A relationship | drag from a dot on a card's side to another card; label, colour, line, arrows and path in the panel |
+| A style | colour, border, shape and text alignment of the selected card |
+| To move, resize or delete | drag a card, drag a corner of the selected card, or press Delete |
+| Undo | ⌘Z / ⇧⌘Z (or the arrows in the toolbar) |
 
-Each `canvas/<slug>.canvas` is one graph, picked with the selector (or
-`/graph/?g=<slug>`). Slugs are lowercase letters, digits and `-`.
-
-## Publishing a new or edited graph
-
-Open this repo as the Obsidian vault and pull first (`git pull`) so the push is not rejected.
-
-1. **Edit in Obsidian**: change a file in `canvas/`, or add `canvas/<slug>.canvas` for a new graph.
-2. **Check** (optional): `cd backend && python3 ingest.py --check ../canvas`.
-3. **Commit and push to `main`**:
-   ```sh
-   git add canvas && git commit -m "Update graphs" && git push
-   ```
-4. **Wait for CI** (a few minutes, in the Actions tab). When it is green the graph is live at
-   `akshayprabhakant.com/graph` (or `/graph/?g=<slug>`); the installed app picks it up the next
-   time it opens online. A canvas that fails validation fails the run and the site keeps the last
-   good version.
+Edits save themselves a moment after you stop. ⋯ makes a **new graph**, **renames** one (its
+address `?g=<slug>` never changes), moves it **to the trash**, shows its **history** (view any
+version, then **Restore this version**) and the **trash** (restore a graph). If another tab or
+device saved first, the app says so and asks whether to keep yours or load theirs; both stay in
+the history. Unsaved changes are kept on the device until they save, so a closed tab offers them
+back next time.
 
 ## Layout
 
 ```
-canvas/      the .canvas files (source of truth)
-backend/     Python Worker: read-only /graph/api/*, migrations, ingest.py (canvas -> D1 SQL)
-frontend/    Next.js static export (basePath /graph), React Flow viewer, PWA service worker
-akshay-docs/superpowers/   spec and phased plan
-docs/deploy.md             one-time Cloudflare setup
+backend/     Python Worker: /graph/api/* over D1 (reads, Access-verified writes, history, export),
+             migrations, ingest.py (the one-time canvas import and its check)
+frontend/    Next.js static export (basePath /graph), React Flow viewer and editor, PWA service worker
+canvas/      the v1 canvas files, imported into D1 once; retired once that import is verified in production
+akshay-docs/superpowers/   specs and plans (the v1.5 decision is in specs/2026-11-13-*)
+docs/deploy.md             one-time Cloudflare setup, deploy order, recovery
 ```
 
 ## Local development
 
 ```sh
-cd backend && python3 local_server.py          # API from ../canvas on :8787
+cd backend && DB=/tmp/graph-notes.db python3 local_server.py   # API on :8787, seeded from ../canvas
 cd frontend && npm ci && NEXT_PUBLIC_API_BASE=http://127.0.0.1:8787 npm run dev
 ```
+
+The local server runs the real API over SQLite (`DB` keeps edits across restarts; without it they
+live in memory) and stands in for Cloudflare Access: it signs each request's assertion with a key
+made at start-up, so the Worker's verification runs locally too.
 
 Tests: `cd backend && uv run pytest`, `cd frontend && npm run test:lib && npm run test:worker && npm run test:sw`;
 after `npm run build`, `npm run test:export` checks the export is installable, carries no
@@ -80,4 +87,4 @@ work, run the export behind both Workers:
 The service worker opens the page network-first, so a site-shell release reaches the
 installed app on its next online launch; offline it serves the cached page as before,
 site path included (its links to the other apps need the network).
-Validate canvases: `cd backend && python3 ingest.py --check ../canvas`.
+Validate the canvas files still waiting to be imported: `cd backend && python3 ingest.py --check ../canvas`.

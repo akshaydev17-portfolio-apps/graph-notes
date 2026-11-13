@@ -25,6 +25,11 @@ everything else                      → untouched (GitHub Pages, quiz-app, ai-c
 Everything lives under `/graph/` because ai-chat-archive owns the site-wide
 `/api/*` and `/_next/*`.
 
+> **D1 is the master copy (v1.5, 2026-11-13).** The graphs live in D1 and are
+> edited in the web app; this replaces the v1 rule that `canvas/*.canvas` in the
+> repo were the source of truth and D1 a CI-rebuilt mirror no endpoint wrote. The
+> canvas files are imported once (step E) and then retired. Recovery is in §F.
+
 ---
 
 ## A. Cloudflare Access (first, before any deploy)
@@ -59,13 +64,28 @@ cd frontend && npm ci && cd ../backend
 ```
 
 Paste the printed `database_id` into `backend/wrangler.jsonc`, replacing
-`REPLACE_AFTER_d1_create`, and commit. The migration and the first ingest run in
+`REPLACE_AFTER_d1_create`, and commit. The migrations and the canvas import run in
 CI.
 
 ## C. (no Worker secrets)
 
-The API is read-only and Access authenticates every request before it arrives,
-so unlike quiz-app there is no `ADMIN_EMAILS` secret.
+There is still no secret to set. Access authenticates every request before it
+arrives, and the API Worker verifies that for itself: every request, read or
+write, must carry a valid `Cf-Access-Jwt-Assertion` (RS256, signed by a key from
+`https://shiny-moon-6b37.cloudflareaccess.com/cdn-cgi/access/certs`, issued by
+that team, for the `/graph` application's audience, not expired, naming an email).
+Writes must also come from the site's own `Origin` with the `X-Graph-Notes` header
+and a JSON body (cross-site request forgery).
+
+- `ACCESS_TEAM_DOMAIN` is a plain var in `backend/wrangler.jsonc`.
+- `ACCESS_AUD`, the application's audience tag, is not committed: the deploy job's
+  Access check reads it from the Cloudflare API (the same call that finds the
+  application) and deploys the Worker with `--var ACCESS_AUD:<aud>`. Without it the
+  Worker refuses every request, and the deploy stops at "Check the Access audience
+  tag is known".
+
+Anyone the `/graph` Access policy lets in can edit. No Access app or policy is
+changed by this; keep its allow-list to the people who should edit.
 
 ## D. GitHub `production` environment
 
@@ -100,20 +120,59 @@ Worker B, which does not yet exist"). Access still runs before the Worker, so
 
 ## E. First deploy
 
-Push to `main` (or Actions → CI → Run workflow). Order: tests → migrations →
-ingest → API Worker → frontend Worker.
+Push to `main` (or Actions → CI → Run workflow). Order: tests → Access check
+(which also reads the audience tag) → migrations → import → verify → API Worker →
+frontend Worker.
+
+- **Import** (`ingest.py --import`): each `canvas/<slug>.canvas` becomes graph
+  `<slug>` at version 1 only if D1 has never had that slug. It never updates,
+  prunes or overwrites, so a graph edited or trashed in the web app is never
+  touched, and every later run is a no-op.
+- **Verify** (`ingest.py --verify` over `wrangler d1 execute --json`): the deploy
+  stops unless D1's imported copy of every canvas file equals the file. A file
+  edited after its import fails here: canvas files no longer publish, so make the
+  change in the web app and revert the file.
+
+Both use the same narrow deploy token as the migrations. Once a deploy with these
+steps is green and the graphs open at `/graph`, the canvas files can be retired.
 
 ## Verify after the first deploy
 
 - `https://akshayprabhakant.com/graph` asks for the Access login, then shows the graph.
+- **Edit** → change a card → "Saved · v2"; reload: the change is there. ⋯ → History
+  lists version 1 ("Imported from the canvas file") and version 2.
 - `https://akshayprabhakant.com/quiz` and `/chat-archives` still work (routes untouched).
 - **iPhone (Safari):** open `/graph`, sign in, Share → Add to Home Screen. Open
   from the home screen; wait for "✓ Offline ready". Turn on Airplane Mode, force-quit,
   reopen: the graph must still draw, and every graph in the picker must open with its
-  groups expanding and its notes opening. Then off Airplane Mode, push a canvas change,
-  reopen: the graph refreshes; push a frontend change: "Update ready, tap to reload".
+  groups expanding and its notes opening, and Edit greyed out. Then off Airplane Mode, edit
+  the graph on the desktop, reopen: the graph refreshes; push a frontend change: "Update
+  ready, tap to reload".
   A site-shell release (akshayDev17/site-themes) needs no reload prompt: the next
   online launch shows it, and the offline copy follows.
 - **Android (Chrome):** the same, via the Install prompt / ⋮ → Install app.
 - Let the Access session expire (or clear its cookie): the app still opens from the
   saved copy and shows "Sign in to refresh"; tapping it goes through the login and back.
+
+## F. Version history and recovery
+
+Git no longer holds the graphs, so D1 keeps their history itself:
+
+- **Any save, undone.** Every save is a version (`canvas_versions`, append-only;
+  each node and edge revision in `canvas_items` is kept). In the app: ⋯ → History →
+  pick a version → **Restore this version**. That writes a new version; nothing is
+  overwritten, so a restore can itself be undone the same way.
+- **A deleted graph.** ⋯ → Move to trash only marks it deleted. ⋯ → Trash →
+  **Restore** brings it back with its whole history. The app never purges.
+- **Two tabs.** A save from an out-of-date copy is refused (HTTP 409) and the app
+  offers "Keep mine" or "Load theirs"; both versions stay in the history.
+- **The whole database** (a bad migration, say): D1 Time Travel restores the
+  database to any minute in the last 7 days (Free plan; 30 on Paid):
+  ```sh
+  cd backend && ../frontend/node_modules/.bin/wrangler d1 time-travel info graph-notes
+  ../frontend/node_modules/.bin/wrangler d1 time-travel restore graph-notes --timestamp=<RFC3339 or unix>
+  ```
+  This needs a token with D1 Edit, run by hand; it rewinds every graph, so prefer
+  the in-app history for one graph.
+- **An offline copy.** ⋯ → Download for Obsidian is a full export of every live
+  graph (the `.canvas` files as stored).

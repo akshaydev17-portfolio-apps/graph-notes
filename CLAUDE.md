@@ -1,10 +1,12 @@
 # graph-notes
 
-The graph lives in `canvas/*.canvas` (JSON Canvas 1.0 + Advanced Canvas). Editing the graph
-means editing those files; D1 and the site are rebuilt from them by CI on push to `main`.
-Never write to D1 directly.
+Since v1.5 (2026-11-13) the graphs live in D1, the master copy, and are edited in the web app at
+`/graph` (Edit), which writes through Access-verified routes under `/graph/api/*`. This replaces the
+v1 rule that `canvas/*.canvas` were the source of truth rebuilt into D1 by CI: those files are now
+only imported into D1 once by CI, and editing one fails CI's verify step instead of publishing.
+Never write to D1 by hand.
 
-## Editing a canvas on request ("add node X linked to Y with a red 'calls' edge, in clusters A and B")
+## The canvas format (what D1 stores per graph, and what the Obsidian download contains)
 
 - Text card: `{"id": "<new unique id>", "type": "text", "x", "y", "width", "height", "text": "<markdown>"}`.
   Place it near related cards without overlapping them (default 260x120).
@@ -13,9 +15,11 @@ Never write to D1 directly.
 - Edge: `{"id", "fromNode", "toNode", "fromSide"?, "toSide"?, "label"?, "color"?}`.
   Colors: "1" red, "2" orange, "3" yellow, "4" green, "5" cyan, "6" purple, or "#rrggbb".
   Arrows: `toEnd` defaults to "arrow", `fromEnd` to "none".
-  Line style: `"styleAttributes": {"path": "dashed" | "dotted"}` (omit for solid).
-- Keep the file's existing formatting style; ids must stay unique.
-- Afterwards run `cd backend && python3 ingest.py --check ../canvas` and fix any error.
+  Line style: `"styleAttributes": {"path": "long-dashed" | "short-dashed" | "dotted"}` (omit for solid;
+  the v1 files' `"dashed"` still draws as long-dashed).
+- Ids must stay unique.
+- `cd backend && python3 ingest.py --check ../canvas` validates the canvas files awaiting import.
 
-Design and conventions: `akshay-docs/superpowers/specs/2026-10-31-graph-notes-design.md`.
+Design and conventions: `akshay-docs/superpowers/specs/2026-10-31-graph-notes-design.md`, with storage,
+editing and export replaced by `akshay-docs/superpowers/specs/2026-11-13-graph-notes-v15-editing-design.md`.
 Spec/plan docs go in `akshay-docs/superpowers/`, not `docs/superpowers/`.
