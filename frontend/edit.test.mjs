@@ -56,7 +56,7 @@ async function start(t, command, args, options, ready) {
 }
 
 /** The app as an owner sees it: the page, the API behind it, and the errors the page raised. */
-async function openApp(t) {
+async function openApp(t, { phone = false } = {}) {
   const [port, inspector, apiPort] = [await freePort(), await freePort(), await freePort()];
   const base = `http://127.0.0.1:${port}`;
   const api = `http://127.0.0.1:${apiPort}`;
@@ -73,7 +73,9 @@ async function openApp(t) {
 
   const browser = await chromium.launch({ channel: 'chrome' });
   t.after(() => browser.close());
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const context = await browser.newContext(
+    phone ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true } : { viewport: { width: 1440, height: 900 } },
+  );
   // `requests` is every API call the page made; a test sets `net.instead` to answer some itself.
   const requests = [];
   const net = { instead: null };
@@ -378,5 +380,158 @@ test('Load theirs says why when it cannot, and the picker takes their title when
   await pickerOf(page).selectOption(other);
   await page.waitForFunction((slug) => new URLSearchParams(location.search).get('g') === slug, other);
   assert.equal(await listedAs(page, 'example'), 'Theirs');
+  assert.deepEqual(errors, []);
+});
+
+/**
+ * Runs in the page on every animation frame and counts the frames in which a relationship whose two
+ * cards are both on screen is not drawn: React Flow forgetting where a card's handles are, so every
+ * relationship blinks out until the cards are measured again. Counting starts once everything due
+ * has been drawn once (before that the cards are still being measured for the first time).
+ */
+function watchRelationships(pairs) {
+  const w = window;
+  w.__watch = { frames: 0, settled: false, blinks: [], on: true };
+  const tick = () => {
+    const s = w.__watch;
+    if (!s.on) return;
+    const shown = new Set(
+      [...document.querySelectorAll('.react-flow__node')].filter((n) => getComputedStyle(n).visibility !== 'hidden').map((n) => n.dataset.id),
+    );
+    const due = pairs.filter(([a, b]) => shown.has(a) && shown.has(b)).length;
+    const drawn = document.querySelectorAll('.react-flow__edge').length;
+    s.frames++;
+    if (due > 0 && drawn >= due) s.settled = true;
+    else if (s.settled && drawn < due) s.blinks.push({ frame: s.frames, drawn, due });
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+const pairsOf = (doc) => doc.canvas.edges.map((e) => [e.fromNode, e.toNode]);
+const watched = (page) => page.evaluate(() => ({ frames: window.__watch.frames, settled: window.__watch.settled, blinks: window.__watch.blinks.slice(0, 5) }));
+/** Lets the page run for a moment so a blink after the last change would be seen. */
+const settle = (page) => page.evaluate(() => new Promise((r) => setTimeout(r, 600)));
+function assertNoBlink(result, what) {
+  assert.ok(result.settled, `every relationship was drawn at some point (${what})`);
+  assert.deepEqual(result.blinks, [], `no frame dropped a relationship whose cards were on screen (${what}; ${result.frames} frames watched)`);
+}
+
+test('relationships stay drawn while a clicked relationship is labelled and saved, and while cards and relationships are selected', async (t) => {
+  const { page, errors, stored } = await openApp(t);
+  const doc = await stored('example');
+  const edge = doc.canvas.edges[0];
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await page.evaluate(watchRelationships, pairsOf(doc));
+
+  const click = async (what) => {
+    const at = await pointOn(page, what);
+    await page.mouse.click(at.x, at.y);
+  };
+  await click({ edge: edge.id });
+  await eventually(() => selectionOf(page), (now) => now.inspector === 'Edge');
+  await page.getByLabel('Label').fill('feeds into');
+  const saved = await eventually(() => stored('example'), (d) => d.canvas.edges.find((e) => e.id === edge.id)?.label === 'feeds into');
+  assert.equal(saved.canvas.edges.find((e) => e.id === edge.id)?.label, 'feeds into', 'the label is saved');
+  await settle(page);
+  assertNoBlink(await watched(page), 'labelling a relationship');
+
+  // A card, then a relationship, then the empty canvas: each one a new selection.
+  await page.locator(`.react-flow__node[data-id="${edge.toNode}"]`).click();
+  await eventually(() => selectionOf(page), (now) => now.cards.length === 1);
+  await click({ edge: edge.id });
+  await eventually(() => selectionOf(page), (now) => now.edges.length === 1 && now.cards.length === 0);
+  await click({ empty: true });
+  await eventually(() => selectionOf(page), (now) => now.inspector === null);
+  await settle(page);
+  assertNoBlink(await watched(page), 'selecting cards and relationships');
+  assert.equal(await page.locator('.react-flow__edge').count(), doc.canvas.edges.length, 'every relationship is drawn at the end');
+  assert.deepEqual(errors, []);
+});
+
+test('relationships are drawn on first load in view mode and stay drawn when the fresh copy replaces the saved one', async (t) => {
+  const { page, errors, stored } = await openApp(t);
+  const doc = await stored('example');
+  // The app now holds a saved copy; a reload shows it, then the fresh copy from the API.
+  await page.waitForFunction(async () => Boolean(await caches.keys().then((keys) => keys.length)));
+  await page.addInitScript(watchRelationships, pairsOf(doc));
+  await page.reload();
+  await page.waitForSelector('.react-flow__edge');
+  await page.getByRole('button', { name: 'Edit' }).waitFor();
+  await page.waitForFunction(() => !document.querySelector('.status .badge.warn'));
+  await settle(page);
+  assertNoBlink(await watched(page), 'first load in view mode');
+  assert.equal(await page.locator('.react-flow__edge').count(), doc.canvas.edges.length, 'every relationship is drawn');
+  assert.deepEqual(errors, []);
+});
+
+test('relationships stay drawn while a card is resized, and the new size is saved', async (t) => {
+  const { page, errors, stored } = await openApp(t);
+  const doc = await stored('example');
+  const card = doc.canvas.nodes.find((n) => n.id === 'ingest');
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await page.evaluate(watchRelationships, pairsOf(doc));
+  await page.locator('.react-flow__node[data-id="ingest"]').click();
+  await eventually(() => selectionOf(page), (now) => now.cards.join() === 'ingest');
+  const handle = page.locator('.react-flow__node[data-id="ingest"] .react-flow__resize-control.handle.bottom.right');
+  const box = await handle.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 60, box.y + 40, { steps: 8 });
+  await page.mouse.up();
+  const saved = await eventually(() => stored('example'), (d) => d.canvas.nodes.find((n) => n.id === 'ingest').width > card.width);
+  const now = saved.canvas.nodes.find((n) => n.id === 'ingest');
+  assert.ok(now.width > card.width && now.height > card.height, `the new size is saved (${now.width}×${now.height})`);
+  await settle(page);
+  assertNoBlink(await watched(page), 'resizing a card');
+  assert.deepEqual((await selectionOf(page)).cards, ['ingest'], 'the resized card is still the selection');
+  assert.deepEqual(errors, []);
+});
+
+test('relationships stay drawn when a group is collapsed and expanded, viewing and editing', async (t) => {
+  const { page, errors, stored } = await openApp(t);
+  const doc = await stored('example');
+  const toggle = page.locator('.react-flow__node[data-id="grp-backend"] .group-label');
+  const drawn = () => page.locator('.react-flow__edge').count();
+  await page.evaluate(watchRelationships, pairsOf(doc));
+  for (const mode of ['viewing', 'editing']) {
+    if (mode === 'editing') await page.getByRole('button', { name: 'Edit' }).click();
+    await toggle.click();
+    await page.locator('.react-flow__node[data-id="api"]').waitFor({ state: 'detached' });
+    assert.equal(await eventually(drawn, (n) => n === 0), 0, `${mode}: the relationships inside the collapsed group are hidden with its cards`);
+    await toggle.click();
+    await page.locator('.react-flow__node[data-id="api"]').waitFor();
+    assert.equal(await eventually(drawn, (n) => n === doc.canvas.edges.length), doc.canvas.edges.length, `${mode}: expanded, every relationship is back`);
+    await settle(page);
+    assertNoBlink(await watched(page), `collapsing and expanding a group while ${mode}`);
+  }
+  assert.deepEqual(errors, []);
+});
+
+test('on a phone, a relationship tapped in edit mode is moved into view above the sheet, as a card is', async (t) => {
+  const { page, errors, stored } = await openApp(t, { phone: true });
+  const edge = (await stored('example')).canvas.edges[0];
+  await page.getByRole('button', { name: 'Edit' }).click();
+  const at = await pointOn(page, { edge: edge.id });
+  await page.mouse.click(at.x, at.y);
+  await eventually(() => selectionOf(page), (now) => now.inspector === 'Edge' && now.edges.join() === edge.id);
+  // Wait for the pan to finish: the relationship's position stops changing.
+  const middle = () =>
+    page.evaluate((id) => {
+      const r = document.querySelector(`.react-flow__edge[data-id="${id}"] .react-flow__edge-path`).getBoundingClientRect();
+      return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+    }, edge.id);
+  let where = await middle();
+  for (let i = 0; i < 20; i++) {
+    await page.waitForTimeout(150);
+    const next = await middle();
+    if (next.x === where.x && next.y === where.y) break;
+    where = next;
+  }
+  const { paneTop, sheetTop } = await page.evaluate(() => ({
+    paneTop: document.querySelector('.react-flow').getBoundingClientRect().top,
+    sheetTop: document.querySelector('.inspector').getBoundingClientRect().top,
+  }));
+  assert.ok(where.y > paneTop && where.y < sheetTop, `the relationship (middle at y=${where.y}) is between the top of the canvas (${paneTop}) and the sheet (${sheetTop})`);
+  assert.ok(where.x > 0 && where.x < 390, `and on screen sideways (x=${where.x})`);
   assert.deepEqual(errors, []);
 });

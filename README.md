@@ -147,7 +147,12 @@ Worker against the real site-shell in `wrangler dev`, including a headless Chrom
 `npm run test:edit` (after `NEXT_PUBLIC_API_BASE='' npm run build`) drives the editor in that
 Chrome against `backend/local_server.py`: it draws a relationship from a card that is still
 selected, trashes, restores and switches graphs, and makes the list refresh, Undo and
-Load theirs fail to see that the page says so and stays usable.
+Load theirs fail to see that the page says so and stays usable. It also watches every
+animation frame while a relationship is labelled, cards and relationships are selected, a
+card is resized and a group collapses, and fails on any frame that drops a relationship
+whose two cards are on screen (`frontend/lib/flow.ts` keeps React Flow's measured sizes so
+that never happens), and checks that on a phone a tapped relationship is moved into view
+above the inspector sheet.
 
 The shared site theme comes only from site-shell (`akshayDev17/site-themes`, `shell/`):
 in production `frontend/worker.js` passes every HTML page through its `compose()` over
