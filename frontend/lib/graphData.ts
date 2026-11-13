@@ -7,8 +7,32 @@
  * expired session shows up as a redirect (fetched with `redirect: 'manual'`, so it
  * is an `opaqueredirect`) or a 401/403; that keeps the cache and asks to sign in.
  */
+import { drawn, type CanvasDoc } from './canvas.ts';
+import type { Cluster, Graph, GraphEdge, GraphNode, Version } from './graph.ts';
+
 export const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? '';
 const DATA_CACHE = 'graph-data-v1';
+
+/**
+ * `GET /graph/api/graphs/<slug>`: the raw canvas, which this app draws from. The
+ * nodes/edges/clusters beside it are for the v1 app, and are all a copy that app
+ * cached has (no `canvas`), so such a copy is drawn from them.
+ */
+export type GraphResponse = {
+  slug: string;
+  title: string;
+  version: Version | null;
+  deleted_at?: string | null;
+  canvas?: CanvasDoc;
+  nodes?: GraphNode[];
+  edges?: GraphEdge[];
+  clusters?: Cluster[];
+};
+
+export function toGraph(res: GraphResponse): Graph {
+  const parts = res.canvas ? drawn(res.canvas) : { nodes: res.nodes ?? [], edges: res.edges ?? [], clusters: res.clusters ?? [] };
+  return { slug: res.slug, title: res.title, version: res.version, ...parts };
+}
 
 export type Fresh<T> =
   | { kind: 'ok'; data: T }
@@ -68,6 +92,14 @@ export async function fetchFresh<T>(url: string): Promise<Fresh<T>> {
   const cache = await openCache();
   await cache?.put(url, new Response(text, { headers: { 'content-type': 'application/json' } }));
   return { kind: 'ok', data };
+}
+
+/** Puts a graph the editor just saved into the offline copy, as if freshly fetched. */
+export async function cacheGraph(res: GraphResponse): Promise<void> {
+  const cache = await openCache();
+  await cache
+    ?.put(graphUrl(res.slug), new Response(JSON.stringify(res), { headers: { 'content-type': 'application/json' } }))
+    .catch(() => undefined);
 }
 
 /**

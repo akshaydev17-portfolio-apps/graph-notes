@@ -24,6 +24,7 @@ import json
 import os
 import sys
 import time
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer  # one thread: sqlite3 connections are per-thread
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
@@ -51,7 +52,7 @@ def build_db(path: str) -> SqliteD1:
     canvases, errors = load_canvases(BACKEND.parent / "canvas")
     if errors:
         sys.exit("\n".join(f"error: {e}" for e in errors))
-    db.executescript(import_script(canvases, "local", "1970-01-01T00:00:00Z"))
+    db.executescript(import_script(canvases, "local", datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")))
     return db
 
 

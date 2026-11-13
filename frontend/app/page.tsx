@@ -4,15 +4,45 @@
  * /graph/ — the one page. Picks a graph (`?g=<slug>`, else the last one picked,
  * else the first), keeps `?g=` in step with the picker, shows the cached copy at
  * once, then refreshes from the network.
+ *
+ * Online, the graph can be edited (Edit), and the ⋯ menu makes, renames and
+ * deletes graphs, shows a graph's history and the trash, and downloads every
+ * graph for Obsidian. Offline, it is the read-only viewer it always was.
  */
 import { ReactFlowProvider } from '@xyflow/react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
-import { GraphView } from '@/components/GraphView';
-import { clusterColor, clustersByNode, hiddenNodeIds, type Graph, type GraphSummary } from '@/lib/graph';
-import { fetchFresh, graphUrl, graphsUrl, readCached, saveGraphsForOffline, type Fresh } from '@/lib/graphData';
+import { NewGraphDialog, RenameDialog, TrashDialog } from '@/components/Dialogs';
+import { EditToolbar, type NewCard } from '@/components/EditToolbar';
+import { GraphView, type Rect, type Selection } from '@/components/GraphView';
+import { Inspector } from '@/components/Inspector';
+import { HistoryPanel, TrashPanel, when } from '@/components/Panels';
+import { useEditor } from '@/components/useEditor';
+import {
+  createGraph,
+  downloadExport,
+  getVersion,
+  restoreVersion,
+  trashGraph,
+  undeleteGraph,
+  versionNumber,
+  type VersionDoc,
+} from '@/lib/api';
+import { addEdge, addNode, freeSpot, newId, patchEdge, patchNode, placeNodes, removeItems, type CanvasNode, type Patch } from '@/lib/canvas';
+import { clusterColor, clustersByNode, hiddenNodeIds, savedAt, type GraphSummary, type Side } from '@/lib/graph';
+import {
+  cacheGraph,
+  fetchFresh,
+  graphUrl,
+  graphsUrl,
+  readCached,
+  saveGraphsForOffline,
+  toGraph,
+  type Fresh,
+  type GraphResponse,
+} from '@/lib/graphData';
 import { chooseGraph, withGraphParam } from '@/lib/graphSelection';
 import { applyUpdate, registerServiceWorker } from '@/lib/serviceWorker';
 
@@ -22,8 +52,18 @@ const BUILD_DATE = process.env.NEXT_PUBLIC_BUILD_DATE ?? '';
 
 // One object, so React never rewrites the slot that site-shell filled.
 const SITE_PATH_FALLBACK = { __html: '' };
+const NO_SELECTION: Selection = { nodes: [], edges: [] };
+
+const NEW_CARDS: Record<NewCard, { type: CanvasNode['type']; width: number; height: number; [key: string]: unknown }> = {
+  text: { type: 'text', text: '', width: 260, height: 120 },
+  group: { type: 'group', label: 'Group', width: 480, height: 320 },
+  link: { type: 'link', url: 'https://', width: 400, height: 240 },
+};
 
 type Sync = 'loading' | 'fresh' | Exclude<Fresh<unknown>['kind'], 'ok'>;
+type Panel = 'clusters' | 'history' | 'trash' | null;
+type Dialog = 'new' | 'rename' | 'trash' | null;
+type Notice = { text: string; undo?: () => void } | null;
 
 function remembered(): string | null {
   try {
@@ -55,18 +95,53 @@ function formatDate(iso: string | undefined): string {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
+function useOnline(): boolean {
+  const [online, setOnline] = useState(true);
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine);
+    update();
+    window.addEventListener('online', update);
+    window.addEventListener('offline', update);
+    return () => {
+      window.removeEventListener('online', update);
+      window.removeEventListener('offline', update);
+    };
+  }, []);
+  return online;
+}
+
+const typingInField = (e: KeyboardEvent) => (e.target as Element | null)?.closest?.('input, textarea, select, [contenteditable]');
+
 export default function Page() {
   const [list, setList] = useState<GraphSummary[]>([]);
   const [slug, setSlug] = useState<string | null>(null);
-  const [graph, setGraph] = useState<Graph | null>(null);
+  const [data, setData] = useState<GraphResponse | null>(null);
   const [sync, setSync] = useState<Sync>('loading');
   const [offlineReady, setOfflineReady] = useState(false);
   const [update, setUpdate] = useState<ServiceWorker | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const [shownClusters, setShownClusters] = useState<Set<string>>(new Set());
-  const [focusCluster, setFocusCluster] = useState<string | null>(null);
+  const [hiddenClusters, setHiddenClusters] = useState<Set<string>>(new Set());
+  const [focusCluster, setFocusCluster] = useState<{ name: string } | null>(null);
   const [openNote, setOpenNote] = useState<string | null>(null);
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [panel, setPanel] = useState<Panel>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [dialog, setDialog] = useState<Dialog>(null);
+  const [editing, setEditing] = useState(false);
+  const [selection, setSelection] = useState<Selection>(NO_SELECTION);
+  const [preview, setPreview] = useState<VersionDoc | null>(null);
+  const [notice, setNotice] = useState<Notice>(null);
+  const [listToken, setListToken] = useState(0);
+  const [graphToken, setGraphToken] = useState(0);
+  const online = useOnline();
+  const shownSlug = useRef<string | null>(null);
+
+  const onSaved = useCallback((res: GraphResponse) => {
+    setData((prev) => (prev && prev.slug === res.slug ? { ...prev, ...res } : prev));
+    setList((prev) => prev.map((g) => (g.slug === res.slug ? { ...g, title: res.title, version: res.version } : g)));
+    void cacheGraph(res);
+  }, []);
+  const ed = useEditor(data, onSaved);
+  const editor = ed.editor && ed.editor.slug === slug ? ed.editor : null;
 
   useEffect(() => {
     registerServiceWorker(setUpdate);
@@ -79,44 +154,51 @@ export default function Page() {
   useEffect(() => {
     (async () => {
       const cached = await readCached<{ graphs: GraphSummary[] }>(graphsUrl());
-      if (cached) {
+      if (cached && listToken === 0) {
         const choice = chooseOnLoad(cached.graphs);
         if (choice?.remember) remember(choice.slug);
         setList(cached.graphs);
-        setSlug(choice?.slug ?? null);
+        setSlug((s) => s ?? choice?.slug ?? null);
       }
       const fresh = await fetchFresh<{ graphs: GraphSummary[] }>(graphsUrl());
       if (fresh.kind === 'ok') {
-        const choice = chooseOnLoad(fresh.data.graphs);
-        if (choice?.remember) remember(choice.slug);
-        if (choice?.rewriteUrl) showInUrl(choice.slug);
-        setList(fresh.data.graphs);
-        setSlug(choice?.slug ?? null);
-        void saveGraphsForOffline(fresh.data.graphs.map((g) => g.slug).filter((s) => s !== choice?.slug));
+        const graphs = fresh.data.graphs;
+        setList(graphs);
+        setSlug((s) => {
+          if (s && graphs.some((g) => g.slug === s)) return s;
+          const choice = chooseOnLoad(graphs);
+          if (choice?.remember) remember(choice.slug);
+          if (choice?.rewriteUrl || (s && choice)) showInUrl(choice!.slug);
+          return choice?.slug ?? null;
+        });
+        if (listToken === 0) void saveGraphsForOffline(graphs.map((g) => g.slug).filter((s) => s !== slug));
       } else {
         setSync(fresh.kind);
       }
     })();
-  }, []);
+    // slug is read through the updater; the list reloads only when asked to.
+  }, [listToken]);
 
   // The chosen graph: cached first, then fresh.
   useEffect(() => {
     if (!slug) return;
-    setShownClusters(new Set());
     let live = true;
-    const show = (g: Graph) => {
+    const show = (g: GraphResponse) => {
       if (!live) return;
-      setGraph(g);
-      setCollapsed(new Set(g.nodes.filter((n) => n.type === 'group' && n.collapsed).map((n) => n.id)));
-      setShownClusters((prev) => (prev.size ? prev : new Set(g.clusters.map((c) => c.name))));
+      setData(g);
+      if (shownSlug.current !== g.slug) {
+        shownSlug.current = g.slug;
+        setHiddenClusters(new Set());
+        setCollapsed(new Set(toGraph(g).nodes.filter((n) => n.type === 'group' && n.collapsed).map((n) => n.id)));
+      }
     };
     (async () => {
-      const cached = await readCached<Graph>(graphUrl(slug));
-      if (cached) show(cached);
-      const fresh = await fetchFresh<Graph>(graphUrl(slug));
+      const cached = await readCached<GraphResponse>(graphUrl(slug));
+      if (cached && cached.slug === slug) show(cached);
+      const fresh = await fetchFresh<GraphResponse>(graphUrl(slug));
       if (!live) return;
       if (fresh.kind === 'ok') {
-        if (fresh.data.version?.commit_sha !== cached?.version?.commit_sha || !cached) show(fresh.data);
+        show(fresh.data);
         setSync('fresh');
       } else {
         setSync(fresh.kind);
@@ -125,10 +207,30 @@ export default function Page() {
     return () => {
       live = false;
     };
-  }, [slug]);
+  }, [slug, graphToken]);
+
+  const canEdit = online && sync === 'fresh' && editor !== null && preview === null;
+  // A graph just made opens in edit mode once it has loaded.
+  const editWhenReady = useRef<string | null>(null);
+  useEffect(() => {
+    if (canEdit && editWhenReady.current === slug) {
+      editWhenReady.current = null;
+      setEditing(true);
+    } else if (!canEdit && editing) setEditing(false);
+  }, [canEdit, editing, slug]);
+  useEffect(() => {
+    if (!editing) setSelection(NO_SELECTION);
+  }, [editing]);
+
+  const graph = useMemo(() => {
+    if (preview && preview.slug === slug) return toGraph({ slug: preview.slug, title: preview.title, version: null, canvas: preview.canvas });
+    if (editor) return toGraph({ slug: editor.slug, title: editor.title, version: data?.version ?? null, canvas: editor.doc });
+    return data && data.slug === slug ? toGraph(data) : null;
+  }, [preview, editor, data, slug]);
 
   const hidden = useMemo(() => (graph ? hiddenNodeIds(graph.nodes, collapsed) : new Set<string>()), [graph, collapsed]);
   const memberships = useMemo(() => clustersByNode(graph?.clusters ?? []), [graph]);
+  const shownCluster = useCallback((name: string) => !hiddenClusters.has(name), [hiddenClusters]);
   const toggleGroup = useCallback(
     (id: string) =>
       setCollapsed((prev) => {
@@ -139,14 +241,204 @@ export default function Page() {
     [],
   );
   const toggleCluster = (name: string) =>
-    setShownClusters((prev) => {
+    setHiddenClusters((prev) => {
       const next = new Set(prev);
       if (!next.delete(name)) next.add(name);
       return next;
     });
 
+  // ── editing ──────────────────────────────────────────────────────────────
+  const { edit, undo, redo } = ed;
+  // New ids are drawn against the document on screen (React may run an edit's updater later).
+  const docNow = editor?.doc ?? null;
+  const onPlace = useCallback((rects: Map<string, Rect>) => edit((doc) => placeNodes(doc, rects)), [edit]);
+  const onConnect = useCallback(
+    (from: string, fromSide: Side, to: string, toSide: Side) => {
+      if (!docNow) return;
+      const id = newId(docNow);
+      edit((doc) => addEdge(doc, { id, fromNode: from, fromSide, toNode: to, toSide }));
+      setSelection({ nodes: [], edges: [id] });
+    },
+    [edit, docNow],
+  );
+  const onDelete = useCallback(
+    (nodes: string[], edges: string[]) => {
+      edit((doc) => removeItems(doc, nodes, edges));
+      setSelection(NO_SELECTION);
+    },
+    [edit],
+  );
+  /** A new card centred on `center`, or (`findRoom`) at the nearest spot that covers no other card. */
+  const addCard = useCallback(
+    (type: NewCard, center: { x: number; y: number }, findRoom = true) => {
+      if (!docNow) return;
+      const shape = NEW_CARDS[type];
+      const id = newId(docNow);
+      const at = findRoom
+        ? freeSpot(docNow, center, shape)
+        : { x: Math.round(center.x - shape.width / 2), y: Math.round(center.y - shape.height / 2) };
+      edit((doc) => addNode(doc, { ...shape, id, ...at } as CanvasNode));
+      setPanel(null);
+      setSelection({ nodes: [id], edges: [] });
+    },
+    [edit, docNow],
+  );
+  // Double-click: the card's corner where the reader clicked, as in Obsidian.
+  const onAddNote = useCallback(
+    (at: { x: number; y: number }) => addCard('text', { x: at.x + NEW_CARDS.text.width / 2, y: at.y + NEW_CARDS.text.height / 2 }, false),
+    [addCard],
+  );
+  const onNodePatch = (id: string, patch: Patch, key?: string) => {
+    edit((doc) => patchNode(doc, id, patch), key);
+    if ('collapsed' in patch) {
+      setCollapsed((prev) => {
+        const next = new Set(prev);
+        if (patch.collapsed) next.add(id);
+        else next.delete(id);
+        return next;
+      });
+    }
+  };
+
+  useEffect(() => {
+    if (!editing) return;
+    const keys = (e: KeyboardEvent) => {
+      if (typingInField(e)) return;
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+      } else if (mod && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        redo();
+      } else if (e.key === 'Escape') {
+        setSelection(NO_SELECTION);
+      }
+    };
+    window.addEventListener('keydown', keys);
+    return () => window.removeEventListener('keydown', keys);
+  }, [editing, undo, redo]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const away = (e: PointerEvent) => {
+      if (!(e.target as Element | null)?.closest?.('.menu-anchor')) setMenuOpen(false);
+    };
+    const escape = (e: KeyboardEvent) => e.key === 'Escape' && setMenuOpen(false);
+    document.addEventListener('pointerdown', away);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', away);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [menuOpen]);
+
+  // ── graph actions (the ⋯ menu) ─────────────────────────────────────────────
+  const dirty = editor !== null && (editor.doc !== editor.saved.doc || editor.title !== editor.saved.title || editor.sending !== null);
+
+  const pick = (next: string) => {
+    if (dirty && !window.confirm('This graph has changes that are not saved yet. They stay on this device as a draft. Switch anyway?')) return;
+    remember(next);
+    showInUrl(next);
+    setPreview(null);
+    setPanel((p) => (p === 'clusters' || p === 'trash' ? p : null));
+    setSlug(next);
+  };
+
+  const create = async (newSlug: string, title: string) => {
+    const res = await createGraph(newSlug, title);
+    if (res.kind !== 'ok') return res.kind === 'conflict' ? res.message : res.kind === 'error' ? res.message : res.kind === 'offline' ? 'Offline: try again when connected.' : 'Sign in again first.';
+    setList((prev) => [...prev, res.data].sort((a, b) => a.title.localeCompare(b.title)));
+    setListToken((t) => t + 1);
+    editWhenReady.current = res.data.slug;
+    pick(res.data.slug);
+    return null;
+  };
+
+  const rename = async (title: string) => {
+    ed.rename(title.trim().replace(/\s+/g, ' '));
+    return null;
+  };
+
+  const trash = async () => {
+    if (!slug || !data) return null;
+    const title = editor?.title ?? data.title;
+    const res = await trashGraph(slug);
+    if (res.kind !== 'ok') return res.kind === 'error' || res.kind === 'conflict' ? res.message : 'Could not reach the server.';
+    const gone = slug;
+    const rest = list.filter((g) => g.slug !== gone);
+    setList(rest);
+    setEditing(false);
+    shownSlug.current = null;
+    setData(null);
+    if (rest[0]) pick(rest[0].slug);
+    else setSlug(null);
+    setNotice({ text: `Moved “${title}” to the trash.`, undo: () => void restoreFromTrash(gone) });
+    return null;
+  };
+
+  const restoreFromTrash = async (gone: string) => {
+    const res = await undeleteGraph(gone);
+    if (res.kind !== 'ok') return res.kind === 'error' || res.kind === 'conflict' ? res.message : 'Could not reach the server.';
+    setNotice({ text: `“${res.data.title}” is back.` });
+    setListToken((t) => t + 1);
+    setList((prev) => [...prev.filter((g) => g.slug !== gone), res.data].sort((a, b) => a.title.localeCompare(b.title)));
+    pick(gone);
+    return null;
+  };
+
+  const viewVersion = async (n: number) => {
+    if (!slug) return;
+    if (n === versionNumber(data?.version) && !dirty) {
+      setPreview(null);
+      return;
+    }
+    const res = await getVersion(slug, n);
+    if (res.kind === 'ok') {
+      setEditing(false);
+      setPreview(res.data);
+    } else setNotice({ text: res.kind === 'offline' ? 'Offline: versions need a connection.' : 'Could not load that version.' });
+  };
+
+  const restorePreview = async () => {
+    if (!preview || !editor) return;
+    const res = await restoreVersion(preview.slug, editor.base, preview.version.n);
+    if (res.kind === 'ok') {
+      setNotice({ text: `Restored version ${preview.version.n} as version ${versionNumber(res.data.version)}.` });
+      setPreview(null);
+      setGraphToken((t) => t + 1);
+    } else if (res.kind === 'conflict') {
+      setNotice({ text: 'The graph changed since you opened the history; reloaded. Try the restore again.' });
+      setGraphToken((t) => t + 1);
+    } else setNotice({ text: res.kind === 'error' ? res.message : 'Could not reach the server.' });
+  };
+
+  const loadTheirs = async () => {
+    if (!slug) return;
+    const fresh = await fetchFresh<GraphResponse>(graphUrl(slug));
+    if (fresh.kind === 'ok') {
+      setData(fresh.data);
+      ed.reset(fresh.data);
+    }
+  };
+
+  const download = async () => {
+    setMenuOpen(false);
+    setNotice({ text: 'Preparing the download…' });
+    const result = await downloadExport();
+    if (result === 'saved') setNotice({ text: 'Downloaded. Unzip it, then in Obsidian: Open folder as vault.' });
+    else if (result === 'cancelled') setNotice(null);
+    else setNotice({ text: result.kind === 'offline' ? 'Offline: the download needs a connection.' : result.kind === 'signin' ? 'Sign in again to download.' : `Could not download: ${result.message}` });
+  };
+
   const note = graph?.nodes.find((n) => n.id === openNote) ?? null;
-  const date = formatDate(graph?.version?.committed_at);
+  const version = data?.slug === slug ? data?.version : null;
+  const date = formatDate(savedAt(version));
+  const status = editor?.status;
+  const writable = online && sync === 'fresh';
+  const title = editor?.title ?? data?.title ?? '';
+  const showInspector = editing && panel === null && (selection.nodes.length > 0 || selection.edges.length > 0) && editor !== null;
 
   return (
     <main className="app">
@@ -155,23 +447,40 @@ export default function Page() {
       <site-slot name="site-path" data-tail="[]" dangerouslySetInnerHTML={SITE_PATH_FALLBACK} suppressHydrationWarning />
       <div className="stage">
         <header className="bar">
-          <select
-            className="graph-picker"
-            value={slug ?? ''}
-            onChange={(e) => {
-              remember(e.target.value);
-              showInUrl(e.target.value);
-              setSlug(e.target.value);
-            }}
-            aria-label="Graph"
-          >
+          <select className="graph-picker" name="graph" value={slug ?? ''} onChange={(e) => pick(e.target.value)} aria-label="Graph">
             {list.map((g) => (
               <option key={g.slug} value={g.slug}>
-                {g.title}
+                {g.slug === slug && editor ? editor.title : g.title}
               </option>
             ))}
           </select>
-          <button className="chip" onClick={() => setDrawerOpen((o) => !o)}>
+          <button
+            className={`chip edit-toggle${editing ? ' on' : ''}`}
+            onClick={() => setEditing((on) => !on)}
+            disabled={!canEdit && !editing}
+            aria-pressed={editing}
+            title={canEdit || editing ? undefined : 'Editing needs a connection'}
+          >
+            {editing ? 'Done' : 'Edit'}
+          </button>
+          <div className="menu-anchor">
+            <button className="chip icon-chip" aria-label="Graph menu" aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((o) => !o)}>
+              ⋯
+            </button>
+            {menuOpen && (
+              <div className="menu" role="menu" onClick={() => setMenuOpen(false)}>
+                {!writable && <p className="menu-note">Offline: these need a connection.</p>}
+                <button role="menuitem" disabled={!writable} onClick={() => setDialog('new')}>New graph…</button>
+                <button role="menuitem" disabled={!writable || !editor} onClick={() => setDialog('rename')}>Rename…</button>
+                <button role="menuitem" disabled={!writable || !slug} onClick={() => setPanel('history')}>History</button>
+                <button role="menuitem" disabled={!writable || list.length === 0} onClick={download}>Download for Obsidian</button>
+                <hr />
+                <button role="menuitem" disabled={!writable || !editor} onClick={() => setDialog('trash')}>Move to trash…</button>
+                <button role="menuitem" disabled={!writable} onClick={() => setPanel('trash')}>Trash</button>
+              </div>
+            )}
+          </div>
+          <button className="chip" onClick={() => setPanel((p) => (p === 'clusters' ? null : 'clusters'))}>
             Clusters{graph ? ` (${graph.clusters.length})` : ''}
           </button>
           {/* Defined by site-shell's site.js; an empty element where site-shell is absent (next dev). */}
@@ -179,15 +488,44 @@ export default function Page() {
         </header>
 
         <div className="status">
-          {graph && offlineReady && <span className="badge ok">✓ Offline ready · graph from {date}</span>}
-          {graph && !offlineReady && <span className="badge">Graph from {date}</span>}
-          {sync === 'offline' && <span className="badge warn">Offline: showing the saved copy</span>}
+          {graph && !preview && offlineReady && <span className="badge ok">✓ Offline ready · graph from {date}</span>}
+          {graph && !preview && !offlineReady && <span className="badge">Graph from {date}</span>}
+          {(sync === 'offline' || !online) && <span className="badge warn">Offline: showing the saved copy, read-only</span>}
           {sync === 'signin' && (
             <a className="badge warn" href="/graph/signin">
               Sign in to refresh
             </a>
           )}
           {sync === 'error' && <span className="badge warn">Could not refresh; showing the saved copy</span>}
+          {editor && status?.kind === 'saving' && <span className="badge">Saving…</span>}
+          {editor && status?.kind === 'saved' && dirty && <span className="badge">Unsaved changes</span>}
+          {editor && editing && status?.kind === 'saved' && !dirty && <span className="badge ok">Saved · v{editor.base}</span>}
+          {status?.kind === 'offline' && <span className="badge warn">Offline: changes kept on this device, saved when you reconnect</span>}
+          {status?.kind === 'signin' && (
+            <span className="badge warn">
+              Signed out: changes not saved.{' '}
+              <a href="/graph/signin" target="_blank" rel="noopener">Sign in</a>, then{' '}
+              <button className="link" onClick={ed.retry}>retry</button>
+            </span>
+          )}
+          {status?.kind === 'error' && (
+            <span className="badge warn">
+              Could not save: {status.message}.{' '}
+              <button className="link" onClick={ed.retry}>Retry</button>
+            </span>
+          )}
+          {notice && (
+            <span className="badge">
+              {notice.text}
+              {notice.undo && (
+                <>
+                  {' '}
+                  <button className="link" onClick={() => { notice.undo?.(); setNotice(null); }}>Undo</button>
+                </>
+              )}
+              <button className="badge-close" aria-label="Dismiss" onClick={() => setNotice(null)}>×</button>
+            </span>
+          )}
           {update && (
             <button className="badge update" onClick={() => applyUpdate(update)}>
               Update ready, tap to reload
@@ -195,60 +533,140 @@ export default function Page() {
           )}
         </div>
 
-        <div className="canvas">
+        {status?.kind === 'conflict' && (
+          <div className="banner warn" role="alert">
+            <span>
+              Version {status.head.version?.n} was saved {when(savedAt(status.head.version))} by {status.head.version?.saved_by ?? 'someone'} in another tab
+              or device. Your latest change is not saved.
+            </span>
+            <span className="banner-actions">
+              <button className="button" onClick={ed.keepMine}>Keep mine (save over it)</button>
+              <button className="button" onClick={loadTheirs}>Load theirs</button>
+            </span>
+          </div>
+        )}
+        {ed.draft && editor && !preview && (
+          <div className="banner" role="status">
+            <span>
+              Unsaved changes from {when(new Date(ed.draft.at).toISOString())} were found on this device
+              {ed.draft.base !== editor.base ? `; the graph has changed since (now v${editor.base}), and restoring saves yours as the newest version` : ''}.
+            </span>
+            <span className="banner-actions">
+              <button className="button" onClick={ed.restoreDraft} disabled={!writable}>Restore them</button>
+              <button className="button" onClick={ed.discardDraft}>Discard</button>
+            </span>
+          </div>
+        )}
+        {preview && (
+          <div className="banner preview" role="status">
+            <span>
+              Viewing <strong>v{preview.version.n}</strong> from {when(preview.version.saved_at)}, as “{preview.title}”. Read-only.
+            </span>
+            <span className="banner-actions">
+              <button className="button primary" onClick={restorePreview} disabled={!writable || dirty}>Restore this version</button>
+              <button className="button" onClick={() => setPreview(null)}>Back to current</button>
+            </span>
+          </div>
+        )}
+
+        <div className={`canvas${editing ? ' is-editing' : ''}`}>
           {graph ? (
             <ReactFlowProvider>
               <GraphView
                 graph={graph}
+                doc={editor?.doc ?? null}
                 collapsed={collapsed}
                 hidden={hidden}
-                shownClusters={shownClusters}
+                shownCluster={shownCluster}
                 focusCluster={focusCluster}
                 onToggleGroup={toggleGroup}
                 onOpenNote={setOpenNote}
+                editing={editing}
+                selection={selection}
+                onSelect={setSelection}
+                onPlace={onPlace}
+                onConnect={onConnect}
+                onDelete={onDelete}
+                onAddNote={onAddNote}
               />
+              {graph.nodes.length === 0 && !preview && (
+                <p className="canvas-hint">
+                  {editing ? 'An empty graph. Add a card with ＋ Note, or double-click the canvas.' : 'An empty graph. Choose Edit to add cards.'}
+                </p>
+              )}
+              {editing && editor && (
+                <EditToolbar onAdd={addCard} onUndo={undo} onRedo={redo} canUndo={editor.past.length > 0} canRedo={editor.future.length > 0} />
+              )}
             </ReactFlowProvider>
           ) : (
             <p className="empty">
-              {sync === 'loading' ? 'Loading…' : sync === 'signin' ? 'Sign in to load the graph.' : 'No saved copy yet. Open once while online.'}
+              {sync === 'loading'
+                ? 'Loading…'
+                : sync === 'signin'
+                  ? 'Sign in to load the graph.'
+                  : list.length === 0 && sync === 'fresh'
+                    ? 'No graphs yet. ⋯ → New graph to make one.'
+                    : 'No saved copy yet. Open once while online.'}
             </p>
+          )}
+          {panel === 'clusters' && graph && (
+            <aside className="panel drawer" aria-label="Clusters">
+              <h2>Clusters</h2>
+              {graph.clusters.length === 0 && <p className="muted">No clusters. Add #tags on a note’s last line.</p>}
+              <ul>
+                {graph.clusters.map((c) => (
+                  <li key={c.name}>
+                    <label>
+                      <input type="checkbox" checked={shownCluster(c.name)} onChange={() => toggleCluster(c.name)} />
+                      <span className="swatch" style={{ background: clusterColor(c) }} />#{c.name}
+                      <span className="muted"> {c.members.length}</span>
+                    </label>
+                    <button className="link" onClick={() => setFocusCluster({ name: c.name })}>
+                      focus
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <div className="drawer-actions">
+                <button className="link" onClick={() => setHiddenClusters(new Set())}>
+                  show all
+                </button>
+                <button className="link" onClick={() => setHiddenClusters(new Set(graph.clusters.map((c) => c.name)))}>
+                  hide all
+                </button>
+              </div>
+              <p className="muted small">
+                App {BUILD_VERSION.slice(0, 7)}
+                {BUILD_DATE ? ` · built ${formatDate(BUILD_DATE)}` : ''}
+              </p>
+            </aside>
+          )}
+          {panel === 'history' && slug && (
+            <HistoryPanel
+              slug={slug}
+              head={versionNumber(data?.version)}
+              viewing={preview?.version.n ?? null}
+              onView={viewVersion}
+              onClose={() => {
+                setPanel(null);
+                setPreview(null);
+              }}
+            />
+          )}
+          {panel === 'trash' && <TrashPanel onRestore={restoreFromTrash} onClose={() => setPanel(null)} />}
+          {showInspector && editor && (
+            <Inspector
+              doc={editor.doc}
+              selection={selection}
+              onNode={onNodePatch}
+              onEdge={(id, patch, key) => edit((doc) => patchEdge(doc, id, patch), key)}
+              onDelete={() => onDelete(selection.nodes, selection.edges)}
+              onClose={() => setSelection(NO_SELECTION)}
+            />
           )}
         </div>
 
-        {drawerOpen && graph && (
-          <aside className="drawer">
-            <h2>Clusters</h2>
-            {graph.clusters.length === 0 && <p className="muted">No clusters. Add #tags on a note’s last line.</p>}
-            <ul>
-              {graph.clusters.map((c) => (
-                <li key={c.name}>
-                  <label>
-                    <input type="checkbox" checked={shownClusters.has(c.name)} onChange={() => toggleCluster(c.name)} />
-                    <span className="swatch" style={{ background: clusterColor(c) }} />#{c.name}
-                    <span className="muted"> {c.members.length}</span>
-                  </label>
-                  <button className="link" onClick={() => setFocusCluster(c.name)}>
-                    focus
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <div className="drawer-actions">
-              <button className="link" onClick={() => setShownClusters(new Set(graph.clusters.map((c) => c.name)))}>
-                show all
-              </button>
-              <button className="link" onClick={() => setShownClusters(new Set())}>
-                hide all
-              </button>
-            </div>
-            <p className="muted small">
-              App {BUILD_VERSION.slice(0, 7)}
-              {BUILD_DATE ? ` · built ${formatDate(BUILD_DATE)}` : ''}
-            </p>
-          </aside>
-        )}
-
-        {note && (
+        {note && !editing && (
           <section className="sheet" role="dialog" aria-label="Note">
             <button className="sheet-close" onClick={() => setOpenNote(null)} aria-label="Close">
               ×
@@ -268,6 +686,10 @@ export default function Page() {
           </section>
         )}
       </div>
+
+      {dialog === 'new' && <NewGraphDialog onCreate={create} onClose={() => setDialog(null)} />}
+      {dialog === 'rename' && <RenameDialog current={title} onRename={rename} onClose={() => setDialog(null)} />}
+      {dialog === 'trash' && <TrashDialog title={title} onTrash={trash} onClose={() => setDialog(null)} />}
     </main>
   );
 }
