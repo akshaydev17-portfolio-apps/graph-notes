@@ -3,8 +3,8 @@
 On start it applies the migrations and imports ../canvas (the same import CI
 runs, so it only adds graphs the database does not have). Each request then
 gets an Access assertion signed by a key made at start-up, and goes through
-the same ``serve`` the Worker runs: assertion verified, same-origin rule on
-writes. Nothing here ships.
+the same ``serve`` the Worker runs: on writes, assertion verified and the
+same-origin rule. Nothing here ships.
 
 Run:  python3 local_server.py   (then GET http://127.0.0.1:8787/graph/api/graphs)
 
@@ -14,7 +14,7 @@ Environment:
   LOCAL_EMAIL       who the stand-in Access says you are (default you@localhost)
   FRONTEND_ORIGINS  origins allowed to write, comma-separated
                     (default http://localhost:3000,http://127.0.0.1:3000, the Next dev server)
-  LOCAL_ACCESS=off  send no assertion, to see what a request Access did not sign gets
+  LOCAL_ACCESS=off  send no assertion, to see what a write Access did not sign gets
 """
 
 from __future__ import annotations
@@ -29,15 +29,13 @@ from http.server import BaseHTTPRequestHandler, HTTPServer  # one thread: sqlite
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
-from dev_access import claims_for, jwks, mint, new_key
+from dev_access import AUD, TEAM, claims_for, jwks, mint, new_key
 from graph_notes.api import ApiRequest, serve
 from graph_notes.auth import WRITE_HEADER, AccessConfig, KeyCache
 from graph_notes.sqlite_binding import SqliteD1
 from ingest import import_script, load_canvases
 
 BACKEND = Path(__file__).resolve().parent
-TEAM = "graph-notes-local.cloudflareaccess.invalid"
-AUD = "graph-notes-local"
 
 
 def build_db(path: str) -> SqliteD1:

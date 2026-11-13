@@ -2,10 +2,11 @@
  * The editor's state as plain data and the transitions between states, so the
  * save loop's rules are testable without React (lib/editor.test.ts).
  *
- * `saved` is what D1 holds at version `base`; `doc`/`title` are what the reader
- * sees. They differ while edits are unsaved, and the page saves (`sending`) after
- * a short pause. A save names `base`, so a save from a stale copy comes back as a
- * conflict instead of overwriting someone else's version.
+ * `saved` is what D1 holds at version `base`, or null when this tab has not seen
+ * that version (after "keep mine"); `doc`/`title` are what the reader sees. They
+ * differ while edits are unsaved, and the page saves (`sending`) after a short
+ * pause. A save names `base`, so a save from a stale copy comes back as a conflict
+ * instead of overwriting someone else's version.
  */
 import type { CanvasDoc } from './canvas.ts';
 import type { GraphSummary } from './graph.ts';
@@ -23,7 +24,7 @@ type Snapshot = { doc: CanvasDoc; title: string };
 export type Editor = {
   slug: string;
   base: number;
-  saved: Snapshot;
+  saved: Snapshot | null;
   doc: CanvasDoc;
   title: string;
   past: CanvasDoc[];
@@ -42,7 +43,15 @@ export function loaded(slug: string, base: number, doc: CanvasDoc, title: string
 }
 
 export function isDirty(e: Editor): boolean {
-  return e.doc !== e.saved.doc || e.title !== e.saved.title;
+  return e.saved === null || e.doc !== e.saved.doc || e.title !== e.saved.title;
+}
+
+/** What a save sends: each part that differs from what D1 holds at `base`, and both when that is unknown. */
+export function unsaved(e: Editor): { canvas?: CanvasDoc; title?: string } {
+  return {
+    canvas: e.doc !== e.saved?.doc ? e.doc : undefined,
+    title: e.title !== e.saved?.title ? e.title : undefined,
+  };
 }
 
 /** Ready to send: changes waiting, nothing in flight, and nothing the reader must resolve first. */
@@ -82,22 +91,10 @@ export function sending(e: Editor): Editor {
   return { ...e, sending: { doc: e.doc, title: e.title }, status: { kind: 'saving' } };
 }
 
-/**
- * D1 has the sent copy as `version`. `title` is the title D1 now holds: when this
- * save did not change the title, it may be someone else's rename, which is taken
- * unless the reader has renamed here since.
- */
-export function sent(e: Editor, version: number, title: string = e.sending?.title ?? e.title): Editor {
+/** D1 has the sent copy as `version`. */
+export function sent(e: Editor, version: number): Editor {
   if (!e.sending) return e;
-  const renamedHere = e.title !== e.sending.title;
-  return {
-    ...e,
-    base: version,
-    saved: { doc: e.sending.doc, title },
-    title: renamedHere ? e.title : title,
-    sending: null,
-    status: { kind: 'saved' },
-  };
+  return { ...e, base: version, saved: e.sending, sending: null, status: { kind: 'saved' } };
 }
 
 export function notSent(e: Editor, status: Exclude<SaveStatus, { kind: 'saved' | 'saving' }>): Editor {
@@ -109,32 +106,9 @@ export function retry(e: Editor): Editor {
   return e.status.kind === 'saving' || e.status.kind === 'conflict' ? e : { ...e, status: { kind: 'saved' } };
 }
 
-/** Conflict, "keep mine": build on the newer version, so the next save puts these edits over it. */
+/** Conflict, "keep mine": build on the newer version, which this tab never loaded, so the next save sends all of this copy over it. */
 export function keptMine(e: Editor): Editor {
   if (e.status.kind !== 'conflict') return e;
   const n = e.status.head.version?.n;
-  return typeof n === 'number' ? { ...e, base: n, status: { kind: 'saved' } } : e;
-}
-
-// ── drafts: unsaved edits kept on this device until D1 has them ────────────
-
-export type Draft = { base: number; doc: CanvasDoc; title: string; at: number };
-
-export const draftKey = (slug: string) => `graph-notes:draft:${slug}`;
-
-export function draftOf(e: Editor, now = Date.now()): Draft | null {
-  return isDirty(e) ? { base: e.base, doc: e.doc, title: e.title, at: now } : null;
-}
-
-/** A stored draft worth offering: readable, and different from what D1 now holds. */
-export function readDraft(raw: string | null, current: { doc: CanvasDoc; title: string }): Draft | null {
-  if (!raw) return null;
-  try {
-    const draft = JSON.parse(raw) as Draft;
-    if (typeof draft?.base !== 'number' || typeof draft.doc !== 'object' || typeof draft.title !== 'string') return null;
-    const same = JSON.stringify(draft.doc) === JSON.stringify(current.doc) && draft.title === current.title;
-    return same ? null : draft;
-  } catch {
-    return null;
-  }
+  return typeof n === 'number' ? { ...e, base: n, saved: null, status: { kind: 'saved' } } : e;
 }

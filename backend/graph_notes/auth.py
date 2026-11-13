@@ -1,8 +1,8 @@
-"""Who is asking: the Cloudflare Access JWT, verified here, and the same-origin rule for writes.
+"""Who is writing: the Cloudflare Access JWT, verified here, and the same-origin rule for writes.
 
 Access sits in front of /graph/* and adds ``Cf-Access-Jwt-Assertion`` to every
-request it lets through. The API does not just trust that it is there: each
-request must carry an assertion that is
+request it lets through. Reads rely on that login alone. For a write the API
+does not just trust that the assertion is there: each write must carry one that is
 
 * RS256, signed by a key from ``https://<team>/cdn-cgi/access/certs``,
 * issued by ``https://<team>`` for one of the /graph application's audience tags,
@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from typing import Awaitable, Callable
 
 CERTS_PATH = "/cdn-cgi/access/certs"
+LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost"})
 WRITE_HEADER = "x-graph-notes"
 LEEWAY_SECONDS = 60
 MIN_KEY_BITS = 2048
@@ -156,10 +157,25 @@ class KeyCache:
         return self._jwks
 
 
+def dev_keys(host: str | None, dev_jwks: str) -> KeyCache | None:
+    """Signing keys read from the ``DEV_ACCESS_JWKS`` var instead of the team's certs, or None.
+
+    A stand-in for Access under ``pywrangler dev``. It applies only to a request
+    addressed to this machine, which one arriving on the deployed route never is.
+    """
+    if host not in LOCAL_HOSTS or not dev_jwks:
+        return None
+
+    async def load() -> dict:
+        return json.loads(dev_jwks)
+
+    return KeyCache(load)
+
+
 async def authenticate(headers: dict[str, str], access: AccessConfig, keys: KeyCache, now: float) -> str:
     """The email of whoever Access let through; raises ``Refusal`` for anyone else."""
     if not access.team_domain or not access.audiences:
-        raise Refusal(503, "the API has no Access team or audience configured, so it refuses every request")
+        raise Refusal(503, "the API has no Access team or audience configured, so it refuses every write")
     token = headers.get("cf-access-jwt-assertion")
     if not token:
         raise Refusal(401, "no Cloudflare Access assertion; sign in")

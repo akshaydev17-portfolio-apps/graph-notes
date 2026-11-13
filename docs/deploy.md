@@ -70,19 +70,26 @@ CI.
 ## C. (no Worker secrets)
 
 There is still no secret to set. Access authenticates every request before it
-arrives, and the API Worker verifies that for itself: every request, read or
-write, must carry a valid `Cf-Access-Jwt-Assertion` (RS256, signed by a key from
+arrives. Reads (`GET`/`HEAD`: the list, a graph, its versions, the trash, the
+export) rely on that login alone, as in v1, so they keep working if the signing
+keys cannot be fetched or `ACCESS_AUD` is missing. Every write (`POST`, `PUT`,
+`DELETE`) is verified by the API Worker itself: it must carry a valid
+`Cf-Access-Jwt-Assertion` (RS256, signed by a key from
 `https://shiny-moon-6b37.cloudflareaccess.com/cdn-cgi/access/certs`, issued by
-that team, for the `/graph` application's audience, not expired, naming an email).
-Writes must also come from the site's own `Origin` with the `X-Graph-Notes` header
-and a JSON body (cross-site request forgery).
+that team, for the `/graph` application's audience, not expired, naming an email),
+and must come from the site's own `Origin` with the `X-Graph-Notes` header and a
+JSON body (cross-site request forgery).
 
 - `ACCESS_TEAM_DOMAIN` is a plain var in `backend/wrangler.jsonc`.
 - `ACCESS_AUD`, the application's audience tag, is not committed: the deploy job's
   Access check reads it from the Cloudflare API (the same call that finds the
   application) and deploys the Worker with `--var ACCESS_AUD:<aud>`. Without it the
-  Worker refuses every request, and the deploy stops at "Check the Access audience
+  Worker refuses every write, and the deploy stops at "Check the Access audience
   tag is known".
+- `DEV_ACCESS_JWKS` is for local development only (README, Local development) and
+  is never set on the deployed Worker. It replaces the certs fetch only for a
+  request whose host is `127.0.0.1` or `localhost`, which a request arriving on the
+  `akshayprabhakant.com` route never is.
 
 Anyone the `/graph` Access policy lets in can edit. No Access app or policy is
 changed by this; keep its allow-list to the people who should edit.

@@ -269,23 +269,23 @@ jobs:
               if "allow" not in decisions:
                   refuse(f"The Cloudflare Access application {name}, the most specific one covering {target}, has no Allow policy.")
           print(f"{target} is covered by the Cloudflare Access application {names} with an Allow policy and no Bypass policy.")
-          # Not a check: the API Worker verifies every request's Access assertion against
+          # Not a check: the API Worker verifies every write's Access assertion against
           # this application's audience tag (backend/graph_notes/auth.py), so the API
           # deploy passes it on as ACCESS_AUD.
           audiences = sorted({app["aud"] for app in judged if app.get("aud")})
           with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as out:
               out.write(f"aud={','.join(audiences)}\n")
 
-      # Fail closed, early: with no audience tag the Worker would refuse every request.
+      # Fail closed, early: with no audience tag the Worker would refuse every write.
       - name: Check the Access audience tag is known
         env:
           ACCESS_AUD: ${{ steps.access.outputs.aud }}
         run: |
           if [ -z "$ACCESS_AUD" ]; then
-            echo "::error::The Cloudflare API listed no aud for the Access application covering /graph, so the API Worker could verify no request. Refusing to deploy."
+            echo "::error::The Cloudflare API listed no aud for the Access application covering /graph, so the API Worker could verify no write. Refusing to deploy."
             exit 1
           fi
-          echo "The API Worker will verify assertions for audience $ACCESS_AUD."
+          echo "The API Worker will verify the assertions on writes for audience $ACCESS_AUD."
 
       - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@v6
@@ -528,7 +528,7 @@ jobs:
               if "allow" not in decisions:
                   refuse(f"The Cloudflare Access application {name}, the most specific one covering {target}, has no Allow policy.")
           print(f"{target} is covered by the Cloudflare Access application {names} with an Allow policy and no Bypass policy.")
-          # Not a check: the API Worker verifies every request's Access assertion against
+          # Not a check: the API Worker verifies every write's Access assertion against
           # this application's audience tag (backend/graph_notes/auth.py), so the API
           # deploy passes it on as ACCESS_AUD.
           audiences = sorted({app["aud"] for app in judged if app.get("aud")})

@@ -5,20 +5,19 @@ import { test } from 'node:test';
 import type { CanvasDoc } from './canvas.ts';
 import {
   COALESCE_MS,
-  draftOf,
   edited,
   isDirty,
   keptMine,
   loaded,
   needsSave,
   notSent,
-  readDraft,
   redone,
   renamed,
   retry,
   sending,
   sent,
   undone,
+  unsaved,
 } from './editor.ts';
 
 const doc = (label: string): CanvasDoc => ({ nodes: [{ id: 'a', type: 'group', label, x: 0, y: 0, width: 1, height: 1 }], edges: [] });
@@ -40,7 +39,7 @@ test('edits made while a save is in flight are saved next, from the new version'
   e = sent(e, 4);
   assert.ok(needsSave(e));
   assert.equal(e.base, 4);
-  assert.equal((e.saved.doc.nodes ?? [])[0].label, 'one');
+  assert.equal((e.saved?.doc.nodes ?? [])[0].label, 'one');
 });
 
 test('undo and redo walk the edits, and undoing back to the saved copy leaves nothing to save', () => {
@@ -78,22 +77,23 @@ test('failures wait for a retry; a conflict waits for the reader', () => {
 test('a rename is a change to save like any other', () => {
   const e = renamed(start(), 'New name');
   assert.ok(needsSave(e));
-  assert.equal(sent(sending(e), 4).saved.title, 'New name');
+  assert.deepEqual(unsaved(e), { canvas: undefined, title: 'New name' }, 'the canvas D1 already holds is not sent again');
+  assert.equal(sent(sending(e), 4).saved?.title, 'New name');
 });
 
-test('a draft is kept only while there are unsaved edits, and offered only if it differs', () => {
-  assert.equal(draftOf(start()), null);
-  const draft = draftOf(edited(start(), doc('one')), 42);
-  assert.deepEqual(draft && { base: draft.base, at: draft.at }, { base: 3, at: 42 });
-  const raw = JSON.stringify(draft);
-  assert.ok(readDraft(raw, { doc: doc('v3'), title: 'G' }));
-  assert.equal(readDraft(raw, { doc: doc('one'), title: 'G' }), null, 'already saved');
-  assert.equal(readDraft('{not json', { doc: doc('v3'), title: 'G' }), null);
+test('keeping mine after a rename-only conflict sends this copy of the canvas over the newer version', () => {
+  // This tab renamed v3 while another saved card edits as v4: v4's canvas is not the one shown here.
+  const head = { slug: 'g', title: 'G', version: { n: 4 } };
+  const mine = keptMine(notSent(sending(renamed(start(), 'Mine')), { kind: 'conflict', head }));
+  assert.equal(mine.base, 4);
+  assert.ok(needsSave(mine));
+  assert.deepEqual(unsaved(mine), { canvas: mine.doc, title: 'Mine' });
+  const after = sent(sending(mine), 5);
+  assert.deepEqual([after.base, isDirty(after), after.saved?.doc === mine.doc], [5, false, true]);
 });
 
-test('a save that did not touch the title takes the title D1 holds (a rename made elsewhere)', () => {
-  const e = sent(sending(edited(start(), doc('one'))), 6, 'Renamed on the phone');
-  assert.deepEqual([e.title, e.saved.title, isDirty(e)], ['Renamed on the phone', 'Renamed on the phone', false]);
-  const local = renamed(sending(edited(start(), doc('one'))), 'Mine');
-  assert.equal(sent(local, 6, 'Renamed on the phone').title, 'Mine', 'a rename made here meanwhile wins, and saves next');
+test('keeping mine after a card edit also keeps this copy of the title', () => {
+  const head = { slug: 'g', title: 'Renamed elsewhere', version: { n: 4 } };
+  const mine = keptMine(notSent(sending(edited(start(), doc('one'))), { kind: 'conflict', head }));
+  assert.deepEqual(unsaved(mine), { canvas: mine.doc, title: 'G' });
 });

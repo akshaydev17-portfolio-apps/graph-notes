@@ -31,6 +31,7 @@ import {
   type VersionDoc,
 } from '@/lib/api';
 import { addEdge, addNode, freeSpot, newId, patchEdge, patchNode, placeNodes, removeItems, type CanvasNode, type Patch } from '@/lib/canvas';
+import { isDirty } from '@/lib/editor';
 import { clusterColor, clustersByNode, hiddenNodeIds, savedAt, type GraphSummary, type Side } from '@/lib/graph';
 import {
   cacheGraph,
@@ -335,10 +336,10 @@ export default function Page() {
   }, [menuOpen]);
 
   // ── graph actions (the ⋯ menu) ─────────────────────────────────────────────
-  const dirty = editor !== null && (editor.doc !== editor.saved.doc || editor.title !== editor.saved.title || editor.sending !== null);
+  const dirty = editor !== null && (isDirty(editor) || editor.sending !== null);
 
   const pick = (next: string) => {
-    if (dirty && !window.confirm('This graph has changes that are not saved yet. They stay on this device as a draft. Switch anyway?')) return;
+    if (dirty && !window.confirm('This graph has changes that are not saved yet, and switching discards them. Switch anyway?')) return;
     remember(next);
     showInUrl(next);
     setPreview(null);
@@ -500,7 +501,7 @@ export default function Page() {
           {editor && status?.kind === 'saving' && <span className="badge">Saving…</span>}
           {editor && status?.kind === 'saved' && dirty && <span className="badge">Unsaved changes</span>}
           {editor && editing && status?.kind === 'saved' && !dirty && <span className="badge ok">Saved · v{editor.base}</span>}
-          {status?.kind === 'offline' && <span className="badge warn">Offline: changes kept on this device, saved when you reconnect</span>}
+          {status?.kind === 'offline' && <span className="badge warn">Offline: changes kept in this tab, saved when you reconnect</span>}
           {status?.kind === 'signin' && (
             <span className="badge warn">
               Signed out: changes not saved.{' '}
@@ -542,18 +543,6 @@ export default function Page() {
             <span className="banner-actions">
               <button className="button" onClick={ed.keepMine}>Keep mine (save over it)</button>
               <button className="button" onClick={loadTheirs}>Load theirs</button>
-            </span>
-          </div>
-        )}
-        {ed.draft && editor && !preview && (
-          <div className="banner" role="status">
-            <span>
-              Unsaved changes from {when(new Date(ed.draft.at).toISOString())} were found on this device
-              {ed.draft.base !== editor.base ? `; the graph has changed since (now v${editor.base}), and restoring saves yours as the newest version` : ''}.
-            </span>
-            <span className="banner-actions">
-              <button className="button" onClick={ed.restoreDraft} disabled={!writable}>Restore them</button>
-              <button className="button" onClick={ed.discardDraft}>Discard</button>
             </span>
           </div>
         )}

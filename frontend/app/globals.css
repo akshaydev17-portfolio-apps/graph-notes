@@ -73,7 +73,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .badge a { color: inherit; }
 .badge-close { border: 0; background: none; color: var(--muted); padding: 0 0 0 8px; line-height: 1; }
 
-/* Something to decide: a conflict, a draft found on this device, a version being previewed. */
+/* Something to decide: a conflict, a version being previewed. */
 .banner {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
   margin: 0 16px 8px; padding: 10px 14px; border-radius: var(--radius-card);

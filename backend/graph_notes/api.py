@@ -1,9 +1,9 @@
 """The /graph/api HTTP API as a function of (request, db, access, keys, now).
 
 The Worker and the local server each turn a real request into an ``ApiRequest``
-and the returned ``Reply`` back into a response. Every request must carry a
-valid Cloudflare Access assertion (``auth.py``); writes must also pass the
-same-origin rule.
+and the returned ``Reply`` back into a response. Reads are answered to whoever
+the Cloudflare Access login in front of /graph let through; every write must
+also pass the same-origin rule and carry a valid Access assertion (``auth.py``).
 
     GET    /graph/api/graphs                        {graphs: [summary]}
     GET    /graph/api/graphs/<slug>                 summary + canvas (+ the v1 viewer's fields)
@@ -318,7 +318,8 @@ _VERSIONS = re.compile(rf"^{PREFIX}/graphs/([a-z0-9][a-z0-9-]*)/versions$")
 _VERSION = re.compile(rf"^{PREFIX}/graphs/([a-z0-9][a-z0-9-]*)/versions/([0-9]{{1,12}})$")
 
 
-async def route(req: ApiRequest, db, who: str, now: float) -> Reply:
+async def route(req: ApiRequest, db, who: str | None, now: float) -> Reply:
+    """``who`` is the verified email behind a write, and None for a read."""
     path = req.path.rstrip("/") or "/"
     method = "GET" if req.method == "HEAD" else req.method
     graphs = f"{PREFIX}/graphs"
@@ -350,13 +351,18 @@ async def route(req: ApiRequest, db, who: str, now: float) -> Reply:
 
 
 async def serve(req: ApiRequest, db, access: AccessConfig, keys: KeyCache, now: float) -> Reply:
-    """Authenticate, then route. The one entry point for the Worker and the local server."""
-    if req.method not in READS + WRITES:
+    """Route a read as it is, and a write once it is same-origin and names who Access let through.
+
+    The one entry point for the Worker and the local server. Reads never touch the
+    Access keys, so the site stays readable while they cannot be fetched or checked.
+    """
+    if req.method in READS:
+        return await route(req, db, None, now)
+    if req.method not in WRITES:
         return error(405, f"{req.method} is not supported")
-    if req.method in WRITES:
-        problem = write_problem(req.method, req.headers, access.origins)
-        if problem:
-            return error(403, problem)
+    problem = write_problem(req.method, req.headers, access.origins)
+    if problem:
+        return error(403, problem)
     try:
         who = await authenticate(req.headers, access, keys, now)
     except Refusal as refusal:

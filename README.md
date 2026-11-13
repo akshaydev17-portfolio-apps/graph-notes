@@ -37,8 +37,7 @@ Edits save themselves a moment after you stop. ⋯ makes a **new graph**, **rena
 address `?g=<slug>` never changes), moves it **to the trash**, shows its **history** (view any
 version, then **Restore this version**) and the **trash** (restore a graph). If another tab or
 device saved first, the app says so and asks whether to keep yours or load theirs; both stay in
-the history. Unsaved changes are kept on the device until they save, so a closed tab offers them
-back next time.
+the history. Changes not saved yet live only in the open tab, which asks before it is closed.
 
 Not editable in the app: new *file* cards (graph-notes stores paths, not files) and the stacking
 order of cards. Keys the editor does not know are carried through untouched, so a graph keeps
@@ -97,7 +96,26 @@ cd frontend && npm ci && NEXT_PUBLIC_API_BASE=http://127.0.0.1:8787 npm run dev
 
 The local server runs the real API over SQLite (`DB` keeps edits across restarts; without it they
 live in memory) and stands in for Cloudflare Access: it signs each request's assertion with a key
-made at start-up, so the Worker's verification runs locally too.
+made at start-up, so the Worker's verification of writes runs locally too.
+
+To run the Worker itself in the Workers runtime (Pyodide and a local D1) instead of over SQLite:
+
+```sh
+cd backend                                    # after `npm ci` in ../frontend, which provides wrangler
+TOKEN=$(python3 dev_access.py .dev.vars)      # trust a new local key; prints an assertion signed by it
+../frontend/node_modules/.bin/wrangler d1 migrations apply graph-notes --local
+uv run pywrangler dev --local-upstream 127.0.0.1:8787
+curl http://127.0.0.1:8787/graph/api/graphs   # reads need no assertion; writes need all of these:
+curl -X POST http://127.0.0.1:8787/graph/api/graphs -d '{"slug": "try", "title": "Try"}' \
+  -H 'origin: http://127.0.0.1:8787' -H 'x-graph-notes: 1' -H 'content-type: application/json' \
+  -H "cf-access-jwt-assertion: $TOKEN"
+```
+
+`.dev.vars` (not committed) gives the local Worker its own team and audience and `DEV_ACCESS_JWKS`,
+the signing key it trusts in place of the team's certs. The Worker honours that var only for a
+request whose host is `127.0.0.1` or `localhost`. `--local-upstream` is what makes it so: without
+it `wrangler dev` presents each request as the route's host, akshayprabhakant.com, and every write
+is refused. A request on the deployed route never has such a host, and the var is not set there.
 
 Tests: `cd backend && uv run pytest`, `cd frontend && npm run test:lib && npm run test:worker && npm run test:sw`;
 after `npm run build`, `npm run test:export` checks the export is installable, carries no

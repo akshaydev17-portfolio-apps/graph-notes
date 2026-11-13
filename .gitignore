@@ -8,6 +8,7 @@ next-env.d.ts
 __pycache__/
 .venv/
 .env
+.dev.vars
 *.db
 .superpowers/
 
@@ -15,6 +16,11 @@ __pycache__/
 backend/import.sql
 backend/d1.json
 .claude/
+
+# written by pywrangler (dev, deploy)
+backend/pylock.toml
+backend/python_modules/
+.venv-workers/
 
 # Obsidian vault settings (per machine)
 .obsidian/
