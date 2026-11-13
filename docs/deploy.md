@@ -4,12 +4,13 @@ A checklist, in order, mirroring quiz-app's. **Access is set up before anything
 is deployed**, so `/graph` is never publicly reachable.
 
 > **The repo is already safe to push to.** Both deploy jobs first ask the
-> Cloudflare API whether the most specific self-hosted Access application
-> covering `akshayprabhakant.com/graph` has an Allow policy and no Bypass
-> policy, and refuse to run otherwise, so until §A
+> Cloudflare API whether every signed-in-only path, `/graph` included, is behind
+> a self-hosted Access application with an Allow policy and no Bypass policy,
+> and whether any Bypass reaching `/graph` holds only the public allowlist
+> (`.github/scripts/access_check.py`, [ADR 0001](adr/0001-signed-out-view-via-access-bypass.md)),
+> and refuse to run otherwise, so until §A
 > and §D are done every push to `main` runs the tests and then stops with a red
-> "Check the path is behind Cloudflare Access". That check only looks at
-> `/graph`; the `graph/*` destination in §A step 2 is still on you. Next, the
+> "Check the path is behind Cloudflare Access". Next, the
 > API job refuses to run while `backend/wrangler.jsonc` holds the
 > `REPLACE_AFTER_d1_create` placeholder, and the frontend job waits for the API
 > job, so until §B is done pushes stop at "Check the D1 database_id is set".
@@ -29,6 +30,12 @@ Everything lives under `/graph/` because ai-chat-archive owns the site-wide
 > edited in the web app; this replaces the v1 rule that `canvas/*.canvas` in the
 > repo were the source of truth and D1 a CI-rebuilt mirror no endpoint wrote. The
 > canvas files are imported once (step E) and then retired. Recovery is in §F.
+>
+> **Every graph has an owner.** The graphs imported from the canvas files belong
+> to the site owner (the one email on the §A policy); a new graph belongs to
+> whoever made it. Only its owner sees a private graph or changes any graph. An
+> owner can make a graph public: anyone, signed in or not, can then view its
+> current version at `/graph/public`, once §A.7 is done ([ADR 0001](adr/0001-signed-out-view-via-access-bypass.md)).
 
 ---
 
@@ -56,6 +63,46 @@ Use a **new** application, not quiz-app's: one app has one policy.
    curl -sI https://akshayprabhakant.com/graph
    ```
 
+   The deploy job reads this application's audience tag and the one email its
+   Allow policy includes (the site owner, who owns the imported graphs) from the
+   Cloudflare API. Keep exactly one email on it: with none or several, the deploy
+   stops at "Check the site owner's email is known".
+7. **Later, and only with the owner's approval: the public view.** This makes the
+   public page and its read-only API reachable signed out
+   ([ADR 0001](adr/0001-signed-out-view-via-access-bypass.md)). Do it only once the
+   owners-and-public-graphs release, with the new CI check, is deployed. Before that,
+   skip it: everything stays signed in only, the public page included, and it works
+   that way.
+   1. Add a **new** self-hosted application named `graph-notes (public)`, with
+      these destinations, all with domain `akshayprabhakant.com`:
+      - `graph/public`
+      - `graph/public.txt`
+      - `graph/_next/*`
+      - `graph/icons/*`
+      - `graph/manifest.webmanifest`
+      - `graph/api/public/*`
+
+      Its one policy is `graph-notes public pages`, Action **Bypass**, Include →
+      **Everyone**. Leave everything else at its defaults. Do not touch
+      `graph-notes (/graph)`: the bare `graph` and `graph/*` stay on it.
+
+   That list is the whole public surface. The deploy check refuses any Bypass
+   application that reaches `/graph` and holds anything else, so adding a public
+   page means editing `PUBLIC_DESTINATIONS` in `.github/scripts/access_check.py`
+   and ADR 0001 too. Each public destination is more specific than `graph/*`, so
+   it wins. Every other path stays behind the Allow policy, and the Worker answers
+   `401` to every non-public API route without a verified Access assertion even if
+   Access let a request through. Then check, signed out:
+
+   ```sh
+   curl -sI https://akshayprabhakant.com/graph/public              # 200
+   curl -s  https://akshayprabhakant.com/graph/api/public/graphs   # 200 JSON, public graphs only, no emails
+   curl -sI https://akshayprabhakant.com/graph                     # 302 to Access
+   curl -sI https://akshayprabhakant.com/graph/api/graphs          # 302 to Access
+   ```
+
+   To roll back, delete `graph-notes (public)`.
+
 ## B. D1
 
 ```sh
@@ -70,29 +117,27 @@ CI.
 ## C. (no Worker secrets)
 
 There is still no secret to set. Access authenticates every request before it
-arrives. Reads (`GET`/`HEAD`: the list, a graph, its versions, the trash, the
-export) rely on that login alone, as in v1, so they keep working if the signing
-keys cannot be fetched or `ACCESS_AUD` is missing. Every write (`POST`, `PUT`,
-`DELETE`) is verified by the API Worker itself: it must carry a valid
-`Cf-Access-Jwt-Assertion` (RS256, signed by a key from
-`https://shiny-moon-6b37.cloudflareaccess.com/cdn-cgi/access/certs`, issued by
-that team, for the `/graph` application's audience, not expired, naming an email),
-and must come from the site's own `Origin` with the `X-Graph-Notes` header and a
-JSON body (cross-site request forgery).
+arrives, and the API Worker verifies who is asking for itself, because graphs
+belong to someone: every request except the public read-only routes
+(`/graph/api/public/*`) must carry a valid `Cf-Access-Jwt-Assertion` (RS256,
+signed by a key from `https://shiny-moon-6b37.cloudflareaccess.com/cdn-cgi/access/certs`,
+issued by that team, for the `/graph` application's audience, not expired, naming
+an email). That email, lowercased, is the owner whose graphs it may see and change.
+Writes (`POST`, `PUT`, `DELETE`) must also come from the site's own `Origin` with
+the `X-Graph-Notes` header and a JSON body (cross-site request forgery).
 
 - `ACCESS_TEAM_DOMAIN` is a plain var in `backend/wrangler.jsonc`.
 - `ACCESS_AUD`, the application's audience tag, is not committed: the deploy job's
-  Access check reads it from the Cloudflare API (the same call that finds the
-  application) and deploys the Worker with `--var ACCESS_AUD:<aud>`. Without it the
-  Worker refuses every write, and the deploy stops at "Check the Access audience
-  tag is known".
-- `DEV_ACCESS_JWKS` is for local development only (README, Local development) and
-  is never set on the deployed Worker. It replaces the certs fetch only for a
-  request whose host is `127.0.0.1` or `localhost`, which a request arriving on the
-  `akshayprabhakant.com` route never is.
+  Access check reads it from the Cloudflare API and deploys the Worker with
+  `--var ACCESS_AUD:<aud>`. Without it the Worker refuses every signed-in request,
+  and the deploy stops at "Check the Access audience tag is known".
+- If the Worker cannot fetch the team's signing keys, signed-in requests get a
+  `503`. The installed app treats that like being offline: it keeps showing its
+  saved copy, as in v1. The public routes never need the keys.
 
-Anyone the `/graph` Access policy lets in can edit. No Access app or policy is
-changed by this; keep its allow-list to the people who should edit.
+Anyone the `/graph` Access policy lets in can sign in and make graphs of their own;
+nobody can see or change another person's private graph. No Access app or policy
+is changed by this code.
 
 ## D. GitHub `production` environment
 
@@ -128,11 +173,13 @@ Worker B, which does not yet exist"). Access still runs before the Worker, so
 ## E. First deploy
 
 Push to `main` (or Actions → CI → Run workflow). Order: tests → Access check
-(which also reads the audience tag) → migrations → import → verify → API Worker →
-frontend Worker.
+(which also reads the audience tag and the site owner's email) → migrations →
+import → verify → API Worker → frontend Worker.
 
-- **Import** (`ingest.py --import`): each `canvas/<slug>.canvas` becomes graph
-  `<slug>` at version 1 only if D1 has never had that slug. It never updates,
+- **Import** (`ingest.py --import --owner <email>`): each `canvas/<slug>.canvas`
+  becomes graph `<slug>` at version 1, private and owned by the site owner (the one
+  email on the §A policy, read from the Cloudflare API and masked in the log, never
+  committed), only if D1 has never had that slug. It never updates,
   prunes or overwrites, so a graph edited or trashed in the web app is never
   touched, and every later run is a no-op.
 - **Verify** (`ingest.py --verify` over `wrangler d1 execute --json`): the deploy
@@ -164,6 +211,9 @@ steps is green and the graphs open at `/graph`, the canvas files can be retired.
 - `https://akshayprabhakant.com/graph` asks for the Access login, then shows the graph.
 - **Edit** → change a card → "Saved · v2"; reload: the change is there. ⋯ → History
   lists version 1 ("Imported from the canvas file") and version 2.
+- Both imported graphs show as yours and **Private** (the lock in the edit
+  toolbar). Make one public there: it is labelled **Public**, ⋯ → History shows
+  "Made public", and `/graph/public` lists it (behind the sign-in until §A.7).
 - `https://akshayprabhakant.com/quiz` and `/chat-archives` still work (routes untouched).
 - **iPhone (Safari):** open `/graph`, sign in, Share → Add to Home Screen. Open
   from the home screen; wait for "✓ Offline ready". Turn on Airplane Mode, force-quit,
@@ -189,6 +239,9 @@ Git no longer holds the graphs, so D1 keeps their history itself:
   **Restore** brings it back with its whole history. The app never purges.
 - **Two tabs.** A save from an out-of-date copy is refused (HTTP 409) and the app
   offers "Keep mine" or "Load theirs"; both versions stay in the history.
+- **Public or private.** Making a graph public or private again is a version too
+  ("Made public", "Made private"). Restoring an older version brings back its
+  content and title but leaves the graph's current visibility as it is.
 - **The whole database** (a bad migration, say): D1 Time Travel restores the
   database to any minute in the last 7 days (Free plan; 30 on Paid):
   ```sh

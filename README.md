@@ -5,6 +5,9 @@ A personal knowledge graph at **akshayprabhakant.com/graph**.
 - **Edit** in the web app: open `/graph`, choose **Edit**. The graphs live in D1, which is the
   master copy: every save is a version you can go back to (⋯ → History), and a deleted graph waits
   in ⋯ → Trash.
+- **Your graphs are yours**: each graph has an owner, and only the owner sees a private graph or
+  changes any graph. **Make one public** and anyone, signed in or not, can view its current version
+  at `/graph/public` (once the public Access Bypass is added, [docs/deploy.md §A.7](docs/deploy.md)).
 - **Read** anywhere, including offline, from the installed PWA on iOS or Android (read-only offline).
 - **Obsidian**: ⋯ → **Download for Obsidian** saves a zip of every graph as `.canvas` files (Advanced
   Canvas attributes kept). Unzip it and open the folder as a vault to read it offline on the laptop;
@@ -32,12 +35,33 @@ A personal knowledge graph at **akshayprabhakant.com/graph**.
 | A style | colour, border, shape and text alignment of the selected card |
 | To move, resize or delete | drag a card, drag a corner of the selected card, or press Delete |
 | Undo | ⌘Z / ⇧⌘Z (or the arrows in the toolbar) |
+| Who can see it | **Private** / **Public** at the end of the toolbar (also ⋯ → Make public / Make private) |
 
 Edits save themselves a moment after you stop. ⋯ makes a **new graph**, **renames** one (its
 address `?g=<slug>` never changes), moves it **to the trash**, shows its **history** (view any
 version, then **Restore this version**) and the **trash** (restore a graph). If another tab or
 device saved first, the app says so and asks whether to keep yours or load theirs; both stay in
 the history. Changes not saved yet live only in the open tab, which asks before it is closed.
+
+## Owners and public graphs
+
+Every graph has an owner: the Access email of whoever made it, and for the two graphs imported from
+`canvas/`, the site owner (the one email the `/graph` Access policy allows; the deploy reads it from
+Cloudflare, it is never written into the repo). The picker lists your graphs first, then, apart,
+other people's public graphs.
+
+- **Private** (the default for new and imported graphs): only you see it, anywhere — list, graph,
+  history, trash, the Obsidian download. To anyone else it does not exist (the API answers 404).
+- **Public**: anyone can also view its current version, read-only, signed in or not, at
+  `/graph/public` (the list) and `/graph/public?g=<slug>`. They never see its history, its trash,
+  older versions, the Obsidian download or anyone's email. Only you can edit it, and only you can
+  make it private again. Each change of visibility is a version in its history ("Made public").
+- Signed in, other people's public graphs open read-only in the app too (labelled **Public · view
+  only**, no Edit). The Obsidian download holds only your own graphs.
+
+Until the owner adds the public Access Bypass ([ADR 0001](docs/adr/0001-signed-out-view-via-access-bypass.md),
+[docs/deploy.md §A.7](docs/deploy.md)), `/graph/public` is behind the sign-in like the rest of
+`/graph`, and works the same there.
 
 Not editable in the app: new *file* cards (graph-notes stores paths, not files) and the stacking
 order of cards. Keys the editor does not know are carried through untouched, so a graph keeps
@@ -85,6 +109,8 @@ frontend/    Next.js static export (basePath /graph), React Flow viewer and edit
 canvas/      the v1 canvas files, imported into D1 once; retired once that import is verified in production
 akshay-docs/superpowers/   spec and phased plan (local only; not tracked)
 docs/deploy.md             one-time Cloudflare setup, deploy order, recovery
+docs/adr/                  decisions (0001: owners, public graphs and the Access Bypass)
+.github/scripts/           the deploy's Access check and its fixture tests
 ```
 
 ## Local development
@@ -96,32 +122,20 @@ cd frontend && npm ci && NEXT_PUBLIC_API_BASE=http://127.0.0.1:8787 npm run dev
 
 The local server runs the real API over SQLite (`DB` keeps edits across restarts; without it they
 live in memory) and stands in for Cloudflare Access: it signs each request's assertion with a key
-made at start-up, so the Worker's verification of writes runs locally too.
-
-To run the Worker itself in the Workers runtime (Pyodide and a local D1) instead of over SQLite:
-
-```sh
-cd backend                                    # after `npm ci` in ../frontend, which provides wrangler
-TOKEN=$(python3 dev_access.py .dev.vars)      # trust a new local key; prints an assertion signed by it
-../frontend/node_modules/.bin/wrangler d1 migrations apply graph-notes --local
-uv run pywrangler dev --local-upstream 127.0.0.1:8787
-curl http://127.0.0.1:8787/graph/api/graphs   # reads need no assertion; writes need all of these:
-curl -X POST http://127.0.0.1:8787/graph/api/graphs -d '{"slug": "try", "title": "Try"}' \
-  -H 'origin: http://127.0.0.1:8787' -H 'x-graph-notes: 1' -H 'content-type: application/json' \
-  -H "cf-access-jwt-assertion: $TOKEN"
-```
-
-`.dev.vars` (not committed) gives the local Worker its own team and audience and `DEV_ACCESS_JWKS`,
-the signing key it trusts in place of the team's certs. The Worker honours that var only for a
-request whose host is `127.0.0.1` or `localhost`. `--local-upstream` is what makes it so: without
-it `wrangler dev` presents each request as the route's host, akshayprabhakant.com, and every write
-is refused. A request on the deployed route never has such a host, and the var is not set there.
+made at start-up, naming `LOCAL_EMAIL` (default `you@localhost`, who also owns the imported graphs),
+so the Worker's verification runs locally too. Restart it with another `LOCAL_EMAIL` on the same
+`DB` to be a second user, or with `LOCAL_ACCESS=off` to be a signed-out visitor: then only
+`/graph/api/public/*` answers, as on the public page once the Bypass is in place.
 
 `backend/pylock.toml` pins `workers-runtime-sdk`, the runtime SDK pywrangler ships with the Worker.
 That SDK is what hands D1 to the Python code (`None` bound as NULL, a list of statements to
-`batch`, rows back as dicts), and the pinned version is the one the check above was run against.
-To upgrade it deliberately: `uv run pywrangler sync --upgrade`, repeat that check (create, save,
-trash and restore against the local D1), then commit the new lock.
+`batch`, rows back as dicts). The pinned version is the one the Worker was last run against in the
+Workers runtime (`uv run pywrangler dev` with a local D1:
+`wrangler d1 migrations apply graph-notes --local` first). There, the public routes answer as they
+are; the other routes need an assertion signed by the Access team, so a local write check needs a
+temporary, uncommitted change that makes the Worker trust a key from `dev_access.py`. To upgrade the
+SDK deliberately: `uv run pywrangler sync --upgrade`, repeat that check (create, save, trash and
+restore against the local D1), then commit the new lock.
 
 Tests: `cd backend && uv run pytest`, `cd frontend && npm run test:lib && npm run test:worker && npm run test:sw`;
 after `npm run build`, `npm run test:export` checks the export is installable, carries no
