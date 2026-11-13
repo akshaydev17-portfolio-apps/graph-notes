@@ -136,6 +136,22 @@ frontend Worker.
 Both use the same narrow deploy token as the migrations. Once a deploy with these
 steps is green and the graphs open at `/graph`, the canvas files can be retired.
 
+**Retiring the canvas files** (a separate follow-up change, only after the above):
+
+1. Move `canvas/example.canvas` and `canvas/kmeans-in-production.canvas` into the
+   backend and frontend test fixtures (the tests that read `../canvas/` today), then
+   delete `canvas/`.
+2. Delete `backend/ingest.py` and `graph_notes/ingest_sql.py`, seed
+   `local_server.py` from the fixtures, and drop the CI steps "Canvas — validate
+   every .canvas file", "Import canvas files D1 does not have yet" and "Verify D1
+   holds every canvas file as imported".
+3. Add a migration dropping the v1 mirror tables (`graphs`, `graph_versions`,
+   `nodes`, `edges`, `clusters`, `node_clusters`).
+4. Drop the fields only the v1 app reads from `GET /graph/api/graphs/<slug>`
+   (`nodes`, `edges`, `clusters`, `version.commit_sha`, `version.committed_at`),
+   `canvas.py`'s `canvas_rows`, and the frontend's fallback for a copy without
+   `canvas`, once no installed app is still on v1.
+
 ## Verify after the first deploy
 
 - `https://akshayprabhakant.com/graph` asks for the Access login, then shows the graph.

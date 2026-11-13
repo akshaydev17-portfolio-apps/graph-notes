@@ -17,7 +17,8 @@ A personal knowledge graph at **akshayprabhakant.com/graph**.
 > through any endpoint. Now D1 is the master copy and the web app writes to it through write routes
 > behind the Cloudflare Access login, each verifying the Access assertion itself. The two canvas
 > files in [`canvas/`](canvas/) are imported into D1 once by CI (never over a graph already in D1)
-> and are retired in a follow-up. Design: `akshay-docs/superpowers/specs/2026-11-13-graph-notes-v15-editing-design.md`.
+> and are retired in a follow-up. The design is summarized here and in [docs/deploy.md](docs/deploy.md);
+> the full spec is kept locally, outside the repo.
 
 ## Editing a graph
 
@@ -39,6 +40,43 @@ device saved first, the app says so and asks whether to keep yours or load their
 the history. Unsaved changes are kept on the device until they save, so a closed tab offers them
 back next time.
 
+Not editable in the app: new *file* cards (graph-notes stores paths, not files) and the stacking
+order of cards. Keys the editor does not know are carried through untouched, so a graph keeps
+every Advanced Canvas attribute it had.
+
+## Version history and recovery
+
+Every save is a version, and versions are never overwritten or deleted. ⋯ → History lists them
+(who, when, what kind of change); view one to see it, then **Restore this version** to make it the
+newest version again (itself undoable the same way). A graph moved to the trash keeps its history
+and comes back with ⋯ → Trash → Restore; nothing is purged. For the whole database there is D1
+Time Travel ([docs/deploy.md §F](docs/deploy.md#f-version-history-and-recovery)).
+
+## Reading in Obsidian
+
+⋯ → **Download for Obsidian** builds `graph-notes-<date>.zip` on the spot and asks where to save it
+(where the browser allows; otherwise it is an ordinary download). Inside is one folder:
+
+```
+graph-notes/
+  README.md           what this is, how to open it, that editing happens online
+  <slug>.canvas       one per graph, exactly as stored, in Obsidian's own layout
+  <path>.md           a stub for each Markdown file a file card points at
+```
+
+Unzip it and choose **Open folder as vault** in Obsidian. The core Canvas view draws every graph;
+with the Advanced Canvas plugin in that vault (or the folder copied into a vault that has it),
+shapes, line styles and collapsed groups show too.
+
+- **Text and group cards** export as they are.
+- **Link cards** export as they are (their `url`); Obsidian shows the page when online.
+- **File cards** keep their path. graph-notes stores the path, not the file, so a `.md` target gets
+  a small stub note at that path (the card opens it instead of "file not found"), and any other
+  target (an image, a PDF) is listed as missing in the zip's README. Absolute paths and paths with
+  `..` are never written.
+
+Edits made in Obsidian are not sent back: edit in the web app, then download again.
+
 ## Layout
 
 ```
@@ -46,7 +84,7 @@ backend/     Python Worker: /graph/api/* over D1 (reads, Access-verified writes,
              migrations, ingest.py (the one-time canvas import and its check)
 frontend/    Next.js static export (basePath /graph), React Flow viewer and editor, PWA service worker
 canvas/      the v1 canvas files, imported into D1 once; retired once that import is verified in production
-akshay-docs/superpowers/   specs and plans (the v1.5 decision is in specs/2026-11-13-*)
+akshay-docs/superpowers/   spec and phased plan (local only; not tracked)
 docs/deploy.md             one-time Cloudflare setup, deploy order, recovery
 ```
 

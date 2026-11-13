@@ -21,5 +21,6 @@ Never write to D1 by hand.
 - `cd backend && python3 ingest.py --check ../canvas` validates the canvas files awaiting import.
 
 Design and conventions: `akshay-docs/superpowers/specs/2026-10-31-graph-notes-design.md`, with storage,
-editing and export replaced by `akshay-docs/superpowers/specs/2026-11-13-graph-notes-v15-editing-design.md`.
+editing and export replaced by v1.5 (summarized in README.md and docs/deploy.md; its full spec is kept
+locally, outside the repo).
 Spec/plan docs go in `akshay-docs/superpowers/`, not `docs/superpowers/`.

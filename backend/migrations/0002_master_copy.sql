@@ -1,5 +1,5 @@
 -- v1.5: D1 is the master copy of every graph, edited through the web app
--- (akshay-docs/superpowers/specs/2026-11-13-graph-notes-v15-editing-design.md).
+-- (README.md, docs/deploy.md).
 --
 -- The v1 mirror tables from 0001 (graphs, graph_versions, nodes, edges, clusters,
 -- node_clusters) are left as they are: nothing writes them any more, and the
