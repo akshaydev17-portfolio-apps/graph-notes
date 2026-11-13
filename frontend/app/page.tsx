@@ -143,7 +143,7 @@ export default function Page() {
   const [preview, setPreview] = useState<VersionDoc | null>(null);
   const [notice, setNotice] = useState<Notice>(null);
   const [listToken, setListToken] = useState(0);
-  // Who a fresh list says is reading: set only while the server confirms a session, when Sign out shows.
+  // Who a fresh list says is reading: set only while the server confirms a session; Sign out shows while it is set and the page is online.
   const [reader, setReader] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [graphToken, setGraphToken] = useState(0);
@@ -171,6 +171,14 @@ export default function Page() {
     if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
       navigator.serviceWorker.ready.then(() => setOfflineReady(true)).catch(() => {});
     }
+  }, []);
+
+  useEffect(() => {
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) window.location.reload();
+    };
+    window.addEventListener('pageshow', restored);
+    return () => window.removeEventListener('pageshow', restored);
   }, []);
 
   // The graph list: online the fresh one, offline the saved one. No graph is chosen (so none is
@@ -600,7 +608,7 @@ export default function Page() {
           </button>
           {/* Defined by site-shell's site.js; an empty element where site-shell is absent (next dev). */}
           <site-theme-picker hide-label="" />
-          {reader && (
+          {reader && online && (
             <button className="chip sign-out" onClick={leave} disabled={signingOut} aria-busy={signingOut} title={`Signed in as ${reader}`}>
               Sign out
             </button>

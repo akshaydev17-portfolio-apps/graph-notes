@@ -589,8 +589,13 @@ test('Sign out shows only when signed in, clears the saved graphs, ends the sess
   // Signed out, the public page's way back is Sign in, which goes through /graph/signin to /graph.
   assert.equal(await page.getByRole('link', { name: 'Sign in' }).getAttribute('href'), '/graph/signin');
 
+  // The logout replaced /graph in the tab's history: Back does not bring the graph back.
+  const app = page.url().replace(/public$/, '');
+  await page.goBack();
+  assert.equal(await page.locator('.react-flow__node').count(), 0);
+
   // Back on the app with no session: no Sign out, and no graph from the saved copy.
-  await page.goto(page.url().replace(/public$/, ''));
+  await page.goto(app);
   await page.getByText('to load your graphs').waitFor();
   assert.equal(await page.getByRole('button', { name: 'Sign out' }).count(), 0);
   assert.equal(await page.locator('.react-flow__node').count(), 0);

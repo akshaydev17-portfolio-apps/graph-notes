@@ -16,9 +16,10 @@
  * read 2026-11-13) say a visit to `<app-domain>/cdn-cgi/access/logout` revokes the
  * session across all applications, and that a `returnTo` query parameter (an
  * application domain in the same Access account, URL-encoded) is where it sends
- * the reader after. So it is a top-level navigation, not a background call, and
- * it returns to the public graphs, whose bar confirms the session is gone
- * (checkSession) before offering Sign in.
+ * the reader after. So it is a top-level navigation, not a background call; it
+ * replaces /graph in the tab's history, so Back cannot return to the reader's
+ * graphs, and it returns to the public graphs, whose bar confirms the session is
+ * gone (checkSession) before offering Sign in.
  */
 import { API_BASE, classifyResponse, graphsUrl, setSavingForOffline } from './graphData.ts';
 
@@ -81,7 +82,7 @@ export async function checkSession(): Promise<'signed-in' | 'signed-out' | 'unkn
 }
 
 /** Clears this browser's copy of the reader's graphs, then ends the session at Access, which returns to the public graphs. */
-export async function signOut(navigate: (url: string) => void = (url) => window.location.assign(url)): Promise<void> {
+export async function signOut(navigate: (url: string) => void = (url) => window.location.replace(url)): Promise<void> {
   setSavingForOffline(false);
   await clearPrivateData();
   navigate(logoutUrl(window.location.origin));
