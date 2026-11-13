@@ -65,6 +65,12 @@ jobs:
         working-directory: backend
         run: uv run pytest -q
 
+      # The deploy jobs' Access check (.github/scripts/access_check.py) against
+      # fixture app lists: today's config and the planned public Bypass pass,
+      # every widening is refused, and the audience and owner it reports.
+      - name: Access check — fixtures
+        run: python3 -B .github/scripts/test_access_check.py
+
       # The canvas files still waiting to be imported (see "Import canvas files"
       # below): one that would not import fails here, before anything reaches D1.
       - name: Canvas — validate every .canvas file
@@ -148,146 +154,51 @@ jobs:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     environment: production
     steps:
-      # Refuse to deploy unless a Cloudflare Access application with an Allow
-      # policy covers /graph. Asks the Cloudflare API, not the site: Cloudflare
-      # answers GitHub's runners with a bare 403 instead of the login redirect.
-      # The token needs the account permission "Access: Apps and Policies" ·
-      # Read on top of the deploy permissions (docs/deploy.md §D).
-      # Only /graph itself is checked: the Access app must also carry the
-      # graph/* destination (covering /graph/api/*), see docs/deploy.md §A.
-      # Until the Access app for /graph exists this fails every deploy, which is
-      # intended. One step on purpose: it is meant to become
-      # `npx -y @akshaydev17/portfolio-app@<version> verify --path "$ACCESS_PATH"`.
-      #
-      # Response shapes, from Cloudflare's API reference:
-      # - List Access applications, GET /accounts/{account_id}/access/apps
-      #   https://developers.cloudflare.com/api/resources/zero_trust/subresources/access/subresources/applications/methods/list/
-      #   result[]: type ("self_hosted"), destinations[] ({type: "public", uri}),
-      #   domain and the deprecated self_hosted_domains[], policies[] ({id, decision, ...});
-      #   paginated by page and per_page (at most 1000).
-      # - Get a reusable Access policy, GET /accounts/{account_id}/access/policies/{policy_id}
-      #   https://developers.cloudflare.com/api/resources/zero_trust/subresources/access/subresources/policies/methods/get/
-      #   result: {id, decision ("allow" | "deny" | "non_identity" | "bypass"), ...}
-      # Only the most specific covering application is judged, as Access does:
-      # "When multiple rules are set for a common root path, the more specific
-      # rule takes precedence", and a wildcard "does not cover the parent path"
-      # https://developers.cloudflare.com/cloudflare-one/access-controls/policies/app-paths/
-      # It must have an Allow policy and no Bypass policy: "Bypass and Service
-      # Auth policies are evaluated first", so a Bypass lets traffic through first
-      # https://developers.cloudflare.com/cloudflare-one/access-controls/policies/
+      # Refuse to deploy unless Cloudflare Access guards /graph as it should
+      # (.github/scripts/access_check.py, docs/adr/0001-signed-out-view-via-access-bypass.md):
+      # every signed-in-only path, /graph itself included, behind an application
+      # with an Allow policy and no Bypass policy; each public path behind Allow
+      # (before the owner adds the public Bypass app) or Bypass (after); and any
+      # Bypass application reaching /graph holding only the public allowlist.
+      # Asks the Cloudflare API, not the site: Cloudflare answers GitHub's
+      # runners with a bare 403 instead of the login redirect. The token needs
+      # "Access: Apps and Policies · Read" (docs/deploy.md §D). It also outputs
+      # the /graph application's audience tag (the API Worker verifies assertions
+      # against it) and the one email its Allow policy includes, the site owner,
+      # who owns the imported canvases (masked in the log).
+      - uses: actions/checkout@v6
+
       - name: Check the path is behind Cloudflare Access
         id: access
         env:
-          ACCESS_HOST: akshayprabhakant.com
-          ACCESS_PATH: /graph
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        shell: python3 {0}
-        run: |
-          import json, os, sys, urllib.error, urllib.request
+        run: python3 .github/scripts/access_check.py
 
-          PERMISSION = "Access: Apps and Policies · Read"
-          target = os.environ["ACCESS_HOST"].lower() + os.environ["ACCESS_PATH"]
-          # Stripped: a secret pasted with a trailing newline makes http.client
-          # reject the Authorization header ("Invalid header value").
-          token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
-          account = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
-
-          def refuse(message):
-              print(f"::error::{message} Refusing to deploy without Cloudflare Access in front (docs/deploy.md §A).")
-              sys.exit(1)
-
-          if not token or not account:
-              refuse("CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set in the production environment (docs/deploy.md §D).")
-
-          def get(path):
-              request = urllib.request.Request(
-                  f"https://api.cloudflare.com/client/v4/accounts/{account}{path}",
-                  headers={"Authorization": f"Bearer {token}"})
-              try:
-                  with urllib.request.urlopen(request, timeout=20) as response:
-                      body = json.load(response)
-              except urllib.error.HTTPError as error:
-                  try:
-                      body = json.load(error)
-                  except ValueError:
-                      body = {"errors": [{"message": f"HTTP {error.code}"}]}
-                  if error.code in (401, 403) or any(e.get("code") == 10000 for e in body.get("errors", [])):
-                      refuse(f"The deploy token cannot read Cloudflare Access (HTTP {error.code}). Add the account permission '{PERMISSION}' to it (My Profile → API Tokens → edit the token), then re-run.")
-              except (urllib.error.URLError, TimeoutError, ValueError) as error:
-                  refuse(f"Could not reach the Cloudflare API to check Access for {target}: {error}.")
-              if not body.get("success"):
-                  messages = "; ".join(e.get("message", "") for e in body.get("errors", [])) or "no error message"
-                  refuse(f"The Cloudflare API refused {path.split('?')[0]}: {messages}.")
-              return body
-
-          def specificity(uri):
-              # How specifically uri covers target: an exact destination beats any
-              # wildcard, a longer wildcard prefix beats a shorter one; None if it
-              # does not cover target at all.
-              host, slash, path = uri.partition("/")
-              uri = host.lower() + slash + path
-              if uri == target:
-                  return (2, len(uri))
-              if uri.endswith("/*") and target.startswith(uri[:-1]):
-                  return (1, len(uri))
-              return None
-
-          def destinations(app):
-              uris = [d.get("uri", "") for d in app.get("destinations") or [] if d.get("type", "public") == "public"]
-              return uris + [app.get("domain") or ""] + (app.get("self_hosted_domains") or [])
-
-          def decision(policy):
-              if isinstance(policy, dict) and "decision" in policy:
-                  return policy["decision"]
-              policy_id = policy["id"] if isinstance(policy, dict) else policy
-              return get(f"/access/policies/{policy_id}")["result"].get("decision")
-
-          apps, page = [], 1
-          while True:
-              body = get(f"/access/apps?per_page=1000&page={page}")
-              result = body.get("result") or []
-              apps += result
-              if len(result) < 1000 or page >= (body.get("result_info") or {}).get("total_pages", page + 1):
-                  break
-              page += 1
-
-          scored = [(max(filter(None, map(specificity, destinations(app))), default=None), app)
-                    for app in apps if app.get("type") == "self_hosted"]
-          scored = [(score, app) for score, app in scored if score]
-          if not scored:
-              refuse(f"No self-hosted Cloudflare Access application covers {target}.")
-          best = max(score for score, _ in scored)
-          # Equally specific applications are all judged, so a tie never passes on the weaker one.
-          judged = [app for score, app in scored if score == best]
-          names = ", ".join(f"'{app.get('name', app.get('id'))}'" for app in judged)
-          for app in judged:
-              name = f"'{app.get('name', app.get('id'))}'"
-              decisions = [decision(p) for p in app.get("policies") or []]
-              if "bypass" in decisions:
-                  refuse(f"The Cloudflare Access application {name}, the most specific one covering {target}, has a Bypass policy, which lets requests skip the login.")
-              if "allow" not in decisions:
-                  refuse(f"The Cloudflare Access application {name}, the most specific one covering {target}, has no Allow policy.")
-          print(f"{target} is covered by the Cloudflare Access application {names} with an Allow policy and no Bypass policy.")
-          # Not a check: the API Worker verifies every write's Access assertion against
-          # this application's audience tag (backend/graph_notes/auth.py), so the API
-          # deploy passes it on as ACCESS_AUD.
-          audiences = sorted({app["aud"] for app in judged if app.get("aud")})
-          with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as out:
-              out.write(f"aud={','.join(audiences)}\n")
-
-      # Fail closed, early: with no audience tag the Worker would refuse every write.
       - name: Check the Access audience tag is known
         env:
           ACCESS_AUD: ${{ steps.access.outputs.aud }}
         run: |
           if [ -z "$ACCESS_AUD" ]; then
-            echo "::error::The Cloudflare API listed no aud for the Access application covering /graph, so the API Worker could verify no write. Refusing to deploy."
+            echo "::error::The Cloudflare API listed no aud for the Access application covering /graph, so the API Worker could verify nobody and would refuse every signed-in request. Refusing to deploy."
             exit 1
           fi
-          echo "The API Worker will verify the assertions on writes for audience $ACCESS_AUD."
+          echo "The API Worker will verify signed-in requests for audience $ACCESS_AUD."
 
-      - uses: actions/checkout@v6
+      # The imported canvases belong to the site owner: the one email the /graph
+      # Access policy allows, as the check above read it (never committed here).
+      # With none, or several, there is nobody to own them, so refuse rather
+      # than guess (docs/deploy.md §E).
+      - name: Check the site owner's email is known
+        env:
+          SITE_OWNER: ${{ steps.access.outputs.owner }}
+        run: |
+          if [ -z "$SITE_OWNER" ]; then
+            echo "::error::The Allow policy on the /graph Access application does not include exactly one email, so the imported graphs would have no owner. Refusing to deploy (docs/deploy.md §E)."
+            exit 1
+          fi
+          echo "The imported graphs will be owned by the site owner's Access email (masked)."
+
       - uses: astral-sh/setup-uv@v6
 
       # The D1 id is committed, not a secret. Pushing to main before
@@ -373,9 +284,10 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SITE_OWNER: ${{ steps.access.outputs.owner }}
         run: |
           python3 ingest.py --import ../canvas --sha "$GITHUB_SHA" \
-            --date "$(git log -1 --format=%cI "$GITHUB_SHA")" > import.sql
+            --date "$(git log -1 --format=%cI "$GITHUB_SHA")" --owner "$SITE_OWNER" > import.sql
           ../frontend/node_modules/.bin/wrangler d1 execute graph-notes --remote --file import.sql --yes
 
       # Refuses to deploy unless D1's imported copy of every canvas file equals the
@@ -408,134 +320,16 @@ jobs:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     environment: production
     steps:
-      # Refuse to deploy unless a Cloudflare Access application with an Allow
-      # policy covers /graph. Asks the Cloudflare API, not the site: Cloudflare
-      # answers GitHub's runners with a bare 403 instead of the login redirect.
-      # The token needs the account permission "Access: Apps and Policies" ·
-      # Read on top of the deploy permissions (docs/deploy.md §D).
-      # Only /graph itself is checked: the Access app must also carry the
-      # graph/* destination (covering /graph/api/*), see docs/deploy.md §A.
-      # Until the Access app for /graph exists this fails every deploy, which is
-      # intended. One step on purpose: it is meant to become
-      # `npx -y @akshaydev17/portfolio-app@<version> verify --path "$ACCESS_PATH"`.
-      #
-      # Response shapes, from Cloudflare's API reference:
-      # - List Access applications, GET /accounts/{account_id}/access/apps
-      #   https://developers.cloudflare.com/api/resources/zero_trust/subresources/access/subresources/applications/methods/list/
-      #   result[]: type ("self_hosted"), destinations[] ({type: "public", uri}),
-      #   domain and the deprecated self_hosted_domains[], policies[] ({id, decision, ...});
-      #   paginated by page and per_page (at most 1000).
-      # - Get a reusable Access policy, GET /accounts/{account_id}/access/policies/{policy_id}
-      #   https://developers.cloudflare.com/api/resources/zero_trust/subresources/access/subresources/policies/methods/get/
-      #   result: {id, decision ("allow" | "deny" | "non_identity" | "bypass"), ...}
-      # Only the most specific covering application is judged, as Access does:
-      # "When multiple rules are set for a common root path, the more specific
-      # rule takes precedence", and a wildcard "does not cover the parent path"
-      # https://developers.cloudflare.com/cloudflare-one/access-controls/policies/app-paths/
-      # It must have an Allow policy and no Bypass policy: "Bypass and Service
-      # Auth policies are evaluated first", so a Bypass lets traffic through first
-      # https://developers.cloudflare.com/cloudflare-one/access-controls/policies/
+      # The same Access check as the API job, before anything is deployed
+      # (.github/scripts/access_check.py; see the comment there).
+      - uses: actions/checkout@v6
+
       - name: Check the path is behind Cloudflare Access
         env:
-          ACCESS_HOST: akshayprabhakant.com
-          ACCESS_PATH: /graph
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        shell: python3 {0}
-        run: |
-          import json, os, sys, urllib.error, urllib.request
+        run: python3 .github/scripts/access_check.py
 
-          PERMISSION = "Access: Apps and Policies · Read"
-          target = os.environ["ACCESS_HOST"].lower() + os.environ["ACCESS_PATH"]
-          # Stripped: a secret pasted with a trailing newline makes http.client
-          # reject the Authorization header ("Invalid header value").
-          token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
-          account = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
-
-          def refuse(message):
-              print(f"::error::{message} Refusing to deploy without Cloudflare Access in front (docs/deploy.md §A).")
-              sys.exit(1)
-
-          if not token or not account:
-              refuse("CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set in the production environment (docs/deploy.md §D).")
-
-          def get(path):
-              request = urllib.request.Request(
-                  f"https://api.cloudflare.com/client/v4/accounts/{account}{path}",
-                  headers={"Authorization": f"Bearer {token}"})
-              try:
-                  with urllib.request.urlopen(request, timeout=20) as response:
-                      body = json.load(response)
-              except urllib.error.HTTPError as error:
-                  try:
-                      body = json.load(error)
-                  except ValueError:
-                      body = {"errors": [{"message": f"HTTP {error.code}"}]}
-                  if error.code in (401, 403) or any(e.get("code") == 10000 for e in body.get("errors", [])):
-                      refuse(f"The deploy token cannot read Cloudflare Access (HTTP {error.code}). Add the account permission '{PERMISSION}' to it (My Profile → API Tokens → edit the token), then re-run.")
-              except (urllib.error.URLError, TimeoutError, ValueError) as error:
-                  refuse(f"Could not reach the Cloudflare API to check Access for {target}: {error}.")
-              if not body.get("success"):
-                  messages = "; ".join(e.get("message", "") for e in body.get("errors", [])) or "no error message"
-                  refuse(f"The Cloudflare API refused {path.split('?')[0]}: {messages}.")
-              return body
-
-          def specificity(uri):
-              # How specifically uri covers target: an exact destination beats any
-              # wildcard, a longer wildcard prefix beats a shorter one; None if it
-              # does not cover target at all.
-              host, slash, path = uri.partition("/")
-              uri = host.lower() + slash + path
-              if uri == target:
-                  return (2, len(uri))
-              if uri.endswith("/*") and target.startswith(uri[:-1]):
-                  return (1, len(uri))
-              return None
-
-          def destinations(app):
-              uris = [d.get("uri", "") for d in app.get("destinations") or [] if d.get("type", "public") == "public"]
-              return uris + [app.get("domain") or ""] + (app.get("self_hosted_domains") or [])
-
-          def decision(policy):
-              if isinstance(policy, dict) and "decision" in policy:
-                  return policy["decision"]
-              policy_id = policy["id"] if isinstance(policy, dict) else policy
-              return get(f"/access/policies/{policy_id}")["result"].get("decision")
-
-          apps, page = [], 1
-          while True:
-              body = get(f"/access/apps?per_page=1000&page={page}")
-              result = body.get("result") or []
-              apps += result
-              if len(result) < 1000 or page >= (body.get("result_info") or {}).get("total_pages", page + 1):
-                  break
-              page += 1
-
-          scored = [(max(filter(None, map(specificity, destinations(app))), default=None), app)
-                    for app in apps if app.get("type") == "self_hosted"]
-          scored = [(score, app) for score, app in scored if score]
-          if not scored:
-              refuse(f"No self-hosted Cloudflare Access application covers {target}.")
-          best = max(score for score, _ in scored)
-          # Equally specific applications are all judged, so a tie never passes on the weaker one.
-          judged = [app for score, app in scored if score == best]
-          names = ", ".join(f"'{app.get('name', app.get('id'))}'" for app in judged)
-          for app in judged:
-              name = f"'{app.get('name', app.get('id'))}'"
-              decisions = [decision(p) for p in app.get("policies") or []]
-              if "bypass" in decisions:
-                  refuse(f"The Cloudflare Access application {name}, the most specific one covering {target}, has a Bypass policy, which lets requests skip the login.")
-              if "allow" not in decisions:
-                  refuse(f"The Cloudflare Access application {name}, the most specific one covering {target}, has no Allow policy.")
-          print(f"{target} is covered by the Cloudflare Access application {names} with an Allow policy and no Bypass policy.")
-          # Not a check: the API Worker verifies every write's Access assertion against
-          # this application's audience tag (backend/graph_notes/auth.py), so the API
-          # deploy passes it on as ACCESS_AUD.
-          audiences = sorted({app["aud"] for app in judged if app.get("aud")})
-          with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as out:
-              out.write(f"aud={','.join(audiences)}\n")
-
-      - uses: actions/checkout@v6
       - uses: actions/setup-node@v4
         with:
           node-version: 22
