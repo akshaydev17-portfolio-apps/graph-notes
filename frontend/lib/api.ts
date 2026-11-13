@@ -7,7 +7,7 @@
  * reads, that shows up as a redirect or a 401/403 and becomes `signin`.
  */
 import type { CanvasDoc } from './canvas.ts';
-import type { GraphSummary, Version } from './graph.ts';
+import type { GraphSummary, Version, Visibility } from './graph.ts';
 import { API_BASE, classifyResponse } from './graphData.ts';
 
 export type Result<T> =
@@ -61,6 +61,10 @@ export const undeleteGraph = (slug: string) => call<GraphSummary>('POST', `/grap
 
 export const restoreVersion = (slug: string, base: number, version: number) =>
   call<GraphSummary>('POST', `/graphs/${encodeURIComponent(slug)}/restore`, { base, version });
+
+/** Make the graph public (anyone may view its current version) or private again; owner only. */
+export const setVisibility = (slug: string, base: number, visibility: Visibility) =>
+  call<GraphSummary>('POST', `/graphs/${encodeURIComponent(slug)}/visibility`, { base, visibility });
 
 export const listVersions = (slug: string, before?: number) =>
   call<{ versions: VersionRow[] }>('GET', `/graphs/${encodeURIComponent(slug)}/versions${before ? `?before=${before}` : ''}`);

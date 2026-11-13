@@ -8,7 +8,7 @@
  * is an `opaqueredirect`) or a 401/403; that keeps the cache and asks to sign in.
  */
 import { drawn, type CanvasDoc } from './canvas.ts';
-import type { Cluster, Graph, GraphEdge, GraphNode, Version } from './graph.ts';
+import type { Cluster, Graph, GraphEdge, GraphNode, Version, Visibility } from './graph.ts';
 
 export const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? '';
 const DATA_CACHE = 'graph-data-v1';
@@ -23,6 +23,9 @@ export type GraphResponse = {
   title: string;
   version: Version | null;
   deleted_at?: string | null;
+  /** False for another owner's public graph, which this reader may only view. */
+  mine?: boolean;
+  visibility?: Visibility;
   canvas?: CanvasDoc;
   nodes?: GraphNode[];
   edges?: GraphEdge[];
@@ -42,6 +45,9 @@ export type Fresh<T> =
 
 export const graphsUrl = () => `${API_BASE}/graph/api/graphs`;
 export const graphUrl = (slug: string) => `${API_BASE}/graph/api/graphs/${encodeURIComponent(slug)}`;
+/** The read-only public routes: anyone may call them, signed in or not, and they carry no emails. */
+export const publicGraphsUrl = () => `${API_BASE}/graph/api/public/graphs`;
+export const publicGraphUrl = (slug: string) => `${API_BASE}/graph/api/public/graphs/${encodeURIComponent(slug)}`;
 
 /** What a finished fetch means for the viewer, before the body is read. */
 export function classifyResponse(res: { type: string; status: number; ok: boolean }): 'ok' | 'signin' | 'error' {

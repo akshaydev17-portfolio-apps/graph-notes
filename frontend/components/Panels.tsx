@@ -17,6 +17,8 @@ const ACTIONS: Record<string, string> = {
   restore: 'Restored',
   delete: 'Moved to trash',
   undelete: 'Back from trash',
+  publish: 'Made public',
+  unpublish: 'Made private',
 };
 
 export function when(iso: string | undefined): string {

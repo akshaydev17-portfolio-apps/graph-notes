@@ -2,6 +2,9 @@
 //
 // Run after `next build`:  node scripts/write-sw.mjs out
 //
+// The sign-in redirect and the public page (/graph/public, network-only in sw.js) are
+// left out: neither is part of the installed app's offline copy.
+//
 // HTML files are listed by their clean URL (index.html -> /graph/, signin.html ->
 // /graph/signin) because Cloudflare's asset handling redirects *.html to the clean
 // URL, and a redirected response cannot be served for a navigation. The version is
@@ -31,7 +34,7 @@ export function urlFor(file) {
 export function precacheList(outDir) {
   const files = walk(outDir)
     .map((p) => relative(outDir, p).split(sep).join('/'))
-    .filter((f) => !SKIP.has(f) && !f.startsWith('signin'))
+    .filter((f) => !SKIP.has(f) && !f.startsWith('signin') && !/^public\.(html|txt)$/.test(f))
     .sort();
   const hash = createHash('sha256');
   for (const f of files) hash.update(f).update(readFileSync(join(outDir, f)));

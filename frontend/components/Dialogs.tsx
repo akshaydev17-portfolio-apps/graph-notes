@@ -116,3 +116,41 @@ export function TrashDialog({ title, onTrash, onClose }: { title: string; onTras
     </Modal>
   );
 }
+
+/** Making a graph public or private again: what changes for whom, said before it happens. */
+export function VisibilityDialog({
+  title,
+  making,
+  onConfirm,
+  onClose,
+}: {
+  title: string;
+  making: 'public' | 'private';
+  onConfirm: () => Promise<string | null>;
+  onClose: () => void;
+}) {
+  const { busy, error, submit } = useSubmit(onConfirm, onClose);
+  return (
+    <Modal title={making === 'public' ? 'Make this graph public' : 'Make this graph private'} onClose={onClose}>
+      <form onSubmit={submit}>
+        {making === 'public' ? (
+          <p>
+            Anyone will be able to view the current version of <strong>{title}</strong>, signed in or not, read-only, at its
+            public page. Its history, its trash and your email stay private, and only you can edit it.
+          </p>
+        ) : (
+          <p>
+            <strong>{title}</strong> will be visible to you alone again. Its public page and its place in other people&rsquo;s
+            lists go away at once.
+          </p>
+        )}
+        <p className="muted small-print">Either way the change is kept in the graph&rsquo;s history.</p>
+        {error && <p className="form-error">{error}</p>}
+        <div className="modal-actions">
+          <button type="button" className="button" onClick={onClose}>Cancel</button>
+          <button className="button primary" autoFocus disabled={busy}>{making === 'public' ? 'Make public' : 'Make private'}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}

@@ -60,7 +60,7 @@ function rules(css) {
 }
 
 test('the exported page carries no theme boot script or theme tokens of its own (site-shell adds them)', () => {
-  for (const name of ['index.html', 'signin.html']) {
+  for (const name of ['index.html', 'signin.html', 'public.html']) {
     const page = readFileSync(new URL(name, out), 'utf8');
     const pageHead = page.slice(0, page.indexOf('</head>'));
     assert.equal(page.includes('__siteThemeBoot'), false, `${name}: no bundled boot script`);
@@ -139,3 +139,14 @@ for (const [family, variable] of [['IBM Plex Mono', '--font-plex-mono'], ['Newsr
     assert.doesNotMatch(html + css, /fonts\.(googleapis|gstatic)\.com/);
   });
 }
+
+// The public page (/graph/public) is reached signed out once the Access Bypass is in
+// place, so it must stand on its own: themed by site-shell like the app page, with
+// the plain picker element and the site path slot, and never in the offline copy.
+test('the public page is in the export, carries the picker and site path slot, and is not precached', () => {
+  const page = readFileSync(new URL('public.html', out), 'utf8');
+  assert.match(page, /<site-theme-picker hide-label=""><\/site-theme-picker>/);
+  assert.match(page, /<main class="app"><site-slot name="site-path" data-tail="\[\]"><\/site-slot><div class="stage">/);
+  const { urls } = precacheList(fileURLToPath(out));
+  assert.equal(urls.some((u) => u.startsWith('/graph/public')), false, urls.filter((u) => u.includes('public')).join(', '));
+});

@@ -14,8 +14,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
-import { NewGraphDialog, RenameDialog, TrashDialog } from '@/components/Dialogs';
-import { EditToolbar, type NewCard } from '@/components/EditToolbar';
+import { NewGraphDialog, RenameDialog, TrashDialog, VisibilityDialog } from '@/components/Dialogs';
+import { EditToolbar, VisibilityIcon, type NewCard } from '@/components/EditToolbar';
 import { GraphView, type Rect, type Selection } from '@/components/GraphView';
 import { Inspector } from '@/components/Inspector';
 import { HistoryPanel, TrashPanel, when } from '@/components/Panels';
@@ -25,6 +25,7 @@ import {
   downloadExport,
   getVersion,
   restoreVersion,
+  setVisibility,
   trashGraph,
   undeleteGraph,
   versionNumber,
@@ -63,7 +64,7 @@ const NEW_CARDS: Record<NewCard, { type: CanvasNode['type']; width: number; heig
 
 type Sync = 'loading' | 'fresh' | Exclude<Fresh<unknown>['kind'], 'ok'>;
 type Panel = 'clusters' | 'history' | 'trash' | null;
-type Dialog = 'new' | 'rename' | 'trash' | null;
+type Dialog = 'new' | 'rename' | 'trash' | 'visibility' | null;
 type Notice = { text: string; trashed?: string } | null; // trashed: the slug Undo brings back
 
 function remembered(): string | null {
@@ -212,7 +213,10 @@ export default function Page() {
     };
   }, [slug, graphToken]);
 
-  const canEdit = online && sync === 'fresh' && editor !== null && preview === null;
+  // Another owner's public graph is listed and drawn, but only its owner edits it. A copy cached
+  // by the v1 app has no `mine` and is the reader's own.
+  const mine = data?.slug !== slug || data?.mine !== false;
+  const canEdit = online && sync === 'fresh' && editor !== null && preview === null && mine;
   // A graph just made opens in edit mode once it has loaded.
   const editWhenReady = useRef<string | null>(null);
   useEffect(() => {
@@ -435,6 +439,25 @@ export default function Page() {
     }
   };
 
+  const visibility = data?.slug === slug && data?.visibility === 'public' ? 'public' : 'private';
+  const changeVisibility = async () => {
+    if (!slug || !editor) return null;
+    const making = visibility === 'public' ? 'private' : 'public';
+    const res = await setVisibility(slug, editor.base, making);
+    if (res.kind === 'conflict') {
+      setGraphToken((t) => t + 1);
+      return 'The graph changed elsewhere since it was loaded; it has been reloaded. Try again.';
+    }
+    if (res.kind !== 'ok') return res.kind === 'error' ? res.message : res.kind === 'offline' ? 'Offline: try again when connected.' : 'Sign in again first.';
+    const changed = res.data;
+    const n = versionNumber(changed.version);
+    if (n !== null) ed.rebase(n); // same content, new version: keep editing on top of it
+    setList((prev) => prev.map((g) => (g.slug === changed.slug ? { ...g, ...changed } : g)));
+    setData((prev) => (prev && prev.slug === changed.slug ? { ...prev, visibility: changed.visibility, version: changed.version } : prev));
+    setNotice({ text: making === 'public' ? `“${changed.title}” is public: anyone can view it.` : `“${changed.title}” is private again.` });
+    return null;
+  };
+
   const download = async () => {
     setMenuOpen(false);
     setNotice({ text: 'Preparing the download…' });
@@ -445,6 +468,8 @@ export default function Page() {
   };
 
   const note = graph?.nodes.find((n) => n.id === openNote) ?? null;
+  const ownGraphs = list.filter((g) => g.mine !== false);
+  const othersGraphs = list.filter((g) => g.mine === false);
   const trashed = notice?.trashed;
   const version = data?.slug === slug ? data?.version : null;
   const date = formatDate(savedAt(version));
@@ -461,18 +486,28 @@ export default function Page() {
       <div className="stage">
         <header className="bar">
           <select className="graph-picker" name="graph" value={slug ?? ''} onChange={(e) => pick(e.target.value)} aria-label="Graph">
-            {list.map((g) => (
+            {ownGraphs.map((g) => (
               <option key={g.slug} value={g.slug}>
                 {g.slug === slug && editor ? editor.title : g.title}
+                {g.visibility === 'public' ? ' · public' : ''}
               </option>
             ))}
+            {othersGraphs.length > 0 && (
+              <optgroup label="Public, from others">
+                {othersGraphs.map((g) => (
+                  <option key={g.slug} value={g.slug}>
+                    {g.title}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
           <button
             className={`chip edit-toggle${editing ? ' on' : ''}`}
             onClick={() => setEditing((on) => !on)}
             disabled={!canEdit && !editing}
             aria-pressed={editing}
-            title={canEdit || editing ? undefined : 'Editing needs a connection'}
+            title={canEdit || editing ? undefined : mine ? 'Editing needs a connection' : 'Someone else’s public graph: you can view it, not edit it'}
           >
             {editing ? 'Done' : 'Edit'}
           </button>
@@ -484,11 +519,14 @@ export default function Page() {
               <div className="menu" role="menu" onClick={() => setMenuOpen(false)}>
                 {!writable && sync !== 'loading' && <p className="menu-note">Offline: these need a connection.</p>}
                 <button role="menuitem" disabled={!writable} onClick={() => setDialog('new')}>New graph…</button>
-                <button role="menuitem" disabled={!writable || !editor} onClick={() => setDialog('rename')}>Rename…</button>
-                <button role="menuitem" disabled={!writable || !slug} onClick={() => setPanel('history')}>History</button>
-                <button role="menuitem" disabled={!writable || list.length === 0} onClick={download}>Download for Obsidian</button>
+                <button role="menuitem" disabled={!writable || !editor || !mine} onClick={() => setDialog('rename')}>Rename…</button>
+                <button role="menuitem" disabled={!writable || !editor || !mine || dirty} onClick={() => setDialog('visibility')}>
+                  {visibility === 'public' ? 'Make private…' : 'Make public…'}
+                </button>
+                <button role="menuitem" disabled={!writable || !slug || !mine} onClick={() => setPanel('history')}>History</button>
+                <button role="menuitem" disabled={!writable || ownGraphs.length === 0} onClick={download}>Download for Obsidian</button>
                 <hr />
-                <button role="menuitem" disabled={!writable || !editor} onClick={() => setDialog('trash')}>Move to trash…</button>
+                <button role="menuitem" disabled={!writable || !editor || !mine} onClick={() => setDialog('trash')}>Move to trash…</button>
                 <button role="menuitem" disabled={!writable} onClick={() => setPanel('trash')}>Trash</button>
               </div>
             )}
@@ -501,6 +539,15 @@ export default function Page() {
         </header>
 
         <div className="status">
+          {graph && !preview && visibility === 'public' && (mine ? (
+            <a className="badge public" href={`/graph/public?g=${encodeURIComponent(slug ?? '')}`} title="Anyone can view this graph. Open its public page">
+              <VisibilityIcon visibility="public" /> Public
+            </a>
+          ) : (
+            <span className="badge public" title="Someone else’s public graph">
+              <VisibilityIcon visibility="public" /> Public · view only
+            </span>
+          ))}
           {graph && !preview && offlineReady && <span className="badge ok">✓ Offline ready · graph from {date}</span>}
           {graph && !preview && !offlineReady && <span className="badge">Graph from {date}</span>}
           {(sync === 'offline' || !online) && <span className="badge warn">Offline: showing the saved copy, read-only</span>}
@@ -596,7 +643,16 @@ export default function Page() {
                 </p>
               )}
               {editing && editor && (
-                <EditToolbar onAdd={addCard} onUndo={undo} onRedo={redo} canUndo={editor.past.length > 0} canRedo={editor.future.length > 0} />
+                <EditToolbar
+                  onAdd={addCard}
+                  onUndo={undo}
+                  onRedo={redo}
+                  canUndo={editor.past.length > 0}
+                  canRedo={editor.future.length > 0}
+                  visibility={visibility}
+                  onVisibility={() => setDialog('visibility')}
+                  visibilityReady={!dirty}
+                />
               )}
             </ReactFlowProvider>
           ) : (
@@ -604,7 +660,11 @@ export default function Page() {
               {sync === 'loading'
                 ? 'Loading…'
                 : sync === 'signin'
-                  ? 'Sign in to load the graph.'
+                  ? (
+                      <>
+                        <a href="/graph/signin">Sign in</a> to load your graphs, or <a href="/graph/public">see the public graphs</a>.
+                      </>
+                    )
                   : list.length === 0 && sync === 'fresh'
                     ? 'No graphs yet. ⋯ → New graph to make one.'
                     : 'No saved copy yet. Open once while online.'}
@@ -691,6 +751,9 @@ export default function Page() {
       {dialog === 'new' && <NewGraphDialog onCreate={create} onClose={() => setDialog(null)} />}
       {dialog === 'rename' && <RenameDialog current={title} onRename={rename} onClose={() => setDialog(null)} />}
       {dialog === 'trash' && <TrashDialog title={title} onTrash={trash} onClose={() => setDialog(null)} />}
+      {dialog === 'visibility' && (
+        <VisibilityDialog title={title} making={visibility === 'public' ? 'private' : 'public'} onConfirm={changeVisibility} onClose={() => setDialog(null)} />
+      )}
     </main>
   );
 }

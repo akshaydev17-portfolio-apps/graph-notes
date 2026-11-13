@@ -70,6 +70,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .badge.warn { color: var(--warn); border-color: currentColor; }
 .badge.update { color: var(--card); background: var(--accent); border-color: var(--accent); }
 .badge .link { font-size: inherit; text-decoration: underline; }
+.badge svg { vertical-align: -2px; margin-right: 2px; }
+.badge.public { color: var(--accent); border-color: currentColor; font-weight: 600; }
+a.badge.public:hover { background: color-mix(in srgb, var(--accent) 8%, var(--card)); }
 .badge a { color: inherit; }
 .badge-close { border: 0; background: none; color: var(--muted); padding: 0 0 0 8px; line-height: 1; }
 
@@ -136,6 +139,20 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .tool.icon svg { display: block; }
 .tool span { color: var(--accent); font-weight: 700; }
 .tool-sep { width: 1px; align-self: stretch; margin: 4px 2px; background: var(--border); }
+.tool.visibility { color: var(--muted); font-weight: 600; }
+.tool.visibility.public { color: var(--accent); }
+.tool.visibility svg { flex: none; }
+
+/* The public page: a heading in the bar where there is no graph yet, and the list of public graphs. */
+.bar-title { flex: 1; min-width: 0; margin: 0; font-size: 17px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+a.chip { color: var(--text); text-decoration: none; }
+.public-list { max-width: 720px; margin: 0 auto; padding: 16px; overflow: auto; height: 100%; }
+.public-intro { margin: 0 0 12px; font-size: 14px; }
+.public-list ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.public-card { display: flex; flex-direction: column; gap: 2px; padding: 14px 16px; border-radius: var(--radius-card);
+  border: 1px solid var(--card-line); background: var(--card); color: var(--text); text-decoration: none; box-shadow: var(--shadow-rest); }
+.public-card:hover { border-color: var(--card-line-hover); box-shadow: var(--shadow-hover); }
+.public-card-title { font-weight: 600; font-size: 16px; overflow-wrap: anywhere; }
 .outlines { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
 
 .react-flow { --xy-background-color: var(--bg); --xy-edge-label-background-color: var(--card); --xy-edge-label-color: var(--text);

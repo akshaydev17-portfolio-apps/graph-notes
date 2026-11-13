@@ -101,6 +101,14 @@ export function notSent(e: Editor, status: Exclude<SaveStatus, { kind: 'saved' |
   return { ...e, sending: null, status };
 }
 
+/**
+ * D1 moved this graph to `version` without changing its content or title (it was
+ * made public or private): build on it. Only while nothing is unsaved or in flight.
+ */
+export function rebased(e: Editor, version: number): Editor {
+  return isDirty(e) || e.sending ? e : { ...e, base: version };
+}
+
 /** Try again (back online, signed in again, or the reader asked). */
 export function retry(e: Editor): Editor {
   return e.status.kind === 'saving' || e.status.kind === 'conflict' ? e : { ...e, status: { kind: 'saved' } };

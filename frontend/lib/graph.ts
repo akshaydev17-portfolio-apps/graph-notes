@@ -56,7 +56,19 @@ export type Graph = {
   edges: GraphEdge[];
   clusters: Cluster[];
 };
-export type GraphSummary = { slug: string; title: string; version: Version | null; deleted_at?: string | null };
+export type Visibility = 'private' | 'public';
+/**
+ * A graph in a list. `mine` is false for another owner's public graph (read-only,
+ * no emails); a copy cached by the v1 app has neither field and is the reader's own.
+ */
+export type GraphSummary = {
+  slug: string;
+  title: string;
+  version: Version | null;
+  deleted_at?: string | null;
+  mine?: boolean;
+  visibility?: Visibility;
+};
 
 /** When a version was saved, from either shape. */
 export function savedAt(version: Version | null | undefined): string | undefined {

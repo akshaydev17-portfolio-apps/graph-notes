@@ -16,6 +16,7 @@ import {
   keptMine,
   loaded,
   needsSave,
+  rebased,
   notSent,
   redone,
   renamed,
@@ -101,6 +102,8 @@ export function useEditor(source: GraphResponse | null, onSaved: (res: GraphResp
     editor,
     edit: (change: (doc: CanvasDoc) => CanvasDoc, key?: string) => update((e) => edited(e, change(e.doc), key ?? null)),
     undo: () => update(undone),
+    /** The server moved the graph to `version` without changing its content (visibility). */
+    rebase: (version: number) => update((e) => rebased(e, version)),
     redo: () => update(redone),
     rename: (title: string) => update((e) => renamed(e, title)),
     retry: () => update(retry),

@@ -33,7 +33,9 @@ const FILES = __FILES__;
 const APP_CACHE = `graph-app-${VERSION}`;
 const SHELL_CACHE = 'graph-site-shell';
 const NAV_TIMEOUT_MS = 3000;
-const NETWORK_ONLY = [/^\/graph\/api\//, /^\/graph\/signin\/?$/, /^\/graph\/sw\.js$/];
+// The public page (/graph/public) is not this app's page and has no offline copy:
+// served from the network only, so it never replaces the cached /graph/.
+const NETWORK_ONLY = [/^\/graph\/api\//, /^\/graph\/signin\/?$/, /^\/graph\/sw\.js$/, /^\/graph\/public(?:\.txt)?\/?$/];
 const SHELL_FILE = /^(?:\/graph)?\/_site\/[0-9a-f]{12}\//;
 const SHELL_REF = /\b(?:src|href)="((?:\/graph)?\/_site\/[0-9a-f]{12}\/[^"]+)"/g;
 const APP_REF = /\/graph\/_next\/[^"'\\\s)]+/g;

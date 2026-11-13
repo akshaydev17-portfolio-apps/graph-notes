@@ -11,6 +11,7 @@ import {
   loaded,
   needsSave,
   notSent,
+  rebased,
   redone,
   renamed,
   retry,
@@ -96,4 +97,11 @@ test('keeping mine after a card edit also keeps this copy of the title', () => {
   const head = { slug: 'g', title: 'Renamed elsewhere', version: { n: 4 } };
   const mine = keptMine(notSent(sending(edited(start(), doc('one'))), { kind: 'conflict', head }));
   assert.deepEqual(unsaved(mine), { canvas: mine.doc, title: 'G' });
+});
+
+test('a visibility change moves the base without touching the copy, and never under unsaved edits', () => {
+  const e = rebased(start(), 4);
+  assert.deepEqual([e.base, isDirty(e)], [4, false]);
+  const busy = edited(start(), doc('one'));
+  assert.equal(rebased(busy, 4).base, 3);
 });
