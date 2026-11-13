@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 
 import { hiddenNodeIds, type Graph, type GraphNode } from './graph.ts';
-import { fetchFresh, graphUrl, graphsUrl, readCached, saveGraphsForOffline } from './graphData.ts';
+import { fetchFresh, graphUrl, graphsUrl, readCached, saveGraphsForOffline, toGraph, type GraphResponse } from './graphData.ts';
 
 const node = (id: string, x: number, y: number, extra: Partial<GraphNode> = {}): GraphNode => ({
   id, type: 'text', text: `note ${id}`, file: null, url: null, label: null,
@@ -100,4 +100,19 @@ test('a cache that throws on write does not make saving reject', async () => {
     open: async () => ({ match: async () => undefined, put: async () => { throw new DOMException('full', 'QuotaExceededError'); } }),
   } as unknown as CacheStorage;
   await saveGraphsForOffline(['example', 'reading-list']);
+});
+
+test('a copy the v1 app cached (no canvas) still draws, from its derived fields; a v1.5 copy draws from its canvas', () => {
+  const v1 = graphOf('example') as unknown as GraphResponse;
+  const drawnV1 = toGraph(v1);
+  assert.deepEqual(drawnV1.nodes.map((n) => n.id), ['g', 'example-inner', 'example-outer']);
+
+  const v15: GraphResponse = {
+    slug: 'example', title: 'Example', version: { n: 4, saved_at: '2026-11-13T00:00:00Z' },
+    canvas: { nodes: [{ id: 'a', type: 'text', text: 'body\n#x', x: 0, y: 0, width: 10, height: 10 }], edges: [] },
+    nodes: [], edges: [], clusters: [],
+  };
+  const drawnV15 = toGraph(v15);
+  assert.equal(drawnV15.nodes[0].text, 'body');
+  assert.deepEqual(drawnV15.clusters.map((c) => c.name), ['x']);
 });
