@@ -1,7 +1,7 @@
 /**
  * Loading the graph with an offline copy.
  *
- * The page renders the cached copy first, then asks the network. Only a response
+ * The page renders a graph's cached copy first, then asks the network. Only a response
  * that is a 200 *and* parses as JSON replaces the cache, so a failed or half-done
  * download never costs the copy already on the phone. Behind Cloudflare Access an
  * expired session shows up as a redirect (fetched with `redirect: 'manual'`, so it

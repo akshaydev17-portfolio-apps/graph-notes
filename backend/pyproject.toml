@@ -1,7 +1,7 @@
 [project]
 name = "graph-notes-backend"
 version = "0.1.0"
-description = "Python Cloudflare Worker serving the read-only /graph/api over a D1 mirror of canvas/*.canvas."
+description = "Python Cloudflare Worker serving /graph/api over D1, the master copy of the graphs."
 requires-python = ">=3.11"
 
 # A PEP 735 group, not an optional extra: `uv run` installs the `dev` group by

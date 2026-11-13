@@ -38,7 +38,7 @@ A personal knowledge graph at **akshayprabhakant.com/graph**.
 | A style | colour, border, shape and text alignment of the selected card |
 | To move, resize or delete | drag a card, drag a corner of the selected card, or press Delete |
 | Undo | ⌘Z / ⇧⌘Z (or the arrows in the toolbar) |
-| Who can see it | **Private** / **Public** at the end of the toolbar (also ⋯ → Make public / Make private) |
+| Who can see it | **Private** / **Public** at the end of the toolbar, its icon only on phones (also ⋯ → Make public / Make private) |
 
 Edits save themselves a moment after you stop. ⋯ makes a **new graph**, **renames** one (its
 address `?g=<slug>` never changes), moves it **to the trash**, shows its **history** (view any

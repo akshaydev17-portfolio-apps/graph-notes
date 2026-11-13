@@ -110,7 +110,7 @@ class Refuses(unittest.TestCase):
 
 class Reach(unittest.TestCase):
     def test_what_reaches_graph(self):
-        for uri in (f"{H}/graph", f"{H}/graph/x", f"{H}/gr*", H, f"*.com/graph/*"):
+        for uri in (f"{H}/graph", f"{H}/graph/x", f"{H}/gr*", H, "*.com/graph/*"):
             self.assertTrue(can_reach_graph(uri), uri)
         for uri in (f"{H}/graphs", f"{H}/quiz/*", "other.example/graph/*", f"{H}/graph-notes"):
             self.assertFalse(can_reach_graph(uri), uri)
