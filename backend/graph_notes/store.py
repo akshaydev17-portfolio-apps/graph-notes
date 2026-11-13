@@ -125,7 +125,7 @@ _CURRENT = "SELECT kind, item_id, ord, json FROM canvas_items WHERE graph_slug =
 _AT = ("SELECT kind, item_id, ord, json FROM canvas_items "
        "WHERE graph_slug = ? AND since <= ? AND (until IS NULL OR until > ?)")
 _GRAPH = """
-SELECT g.slug, g.title, g.head, g.created_at, g.updated_at, g.deleted_at,
+SELECT g.slug, g.title, g.head, g.created_at, g.updated_at, g.deleted_at, g.owner, g.visibility,
        v.saved_at, v.saved_by, v.action
   FROM canvas_graphs g JOIN canvas_versions v ON v.graph_slug = g.slug AND v.n = g.head"""
 
@@ -140,13 +140,14 @@ async def read_items(db, slug: str, at: int | None = None) -> list[Item]:
     return [_item(r) for r in (await statement.all()).results]
 
 
-async def read_live_items(db) -> dict[str, list[Item]]:
-    """Every live graph's current rows in one query (one per graph would run into D1's
-    50-queries-per-request cap on the Free plan once there are dozens of graphs)."""
+async def read_live_items(db, owner: str) -> dict[str, list[Item]]:
+    """Every live graph of ``owner``, current rows, in one query (one per graph would run
+    into D1's 50-queries-per-request cap on the Free plan once there are dozens of graphs)."""
     rows = (await db.prepare(
         "SELECT i.graph_slug, i.kind, i.item_id, i.ord, i.json FROM canvas_items i "
-        "JOIN canvas_graphs g ON g.slug = i.graph_slug WHERE i.until IS NULL AND g.deleted_at IS NULL"
-    ).all()).results
+        "JOIN canvas_graphs g ON g.slug = i.graph_slug "
+        "WHERE i.until IS NULL AND g.deleted_at IS NULL AND g.owner = ?"
+    ).bind(owner).all()).results
     out: dict[str, list[Item]] = {}
     for r in rows:
         out.setdefault(r["graph_slug"], []).append(_item(r))
@@ -158,10 +159,22 @@ async def read_graph(db, slug: str) -> dict | None:
     return await db.prepare(f"{_GRAPH} WHERE g.slug = ?").bind(slug).first()
 
 
-async def read_graphs(db, trashed: bool) -> list[dict]:
+async def read_graphs(db, owner: str, trashed: bool) -> list[dict]:
+    """``owner``'s live graphs, or the ones in their trash."""
     where = "g.deleted_at IS NOT NULL" if trashed else "g.deleted_at IS NULL"
     order = "g.deleted_at DESC" if trashed else "lower(g.title), g.slug"
-    return list((await db.prepare(f"{_GRAPH} WHERE {where} ORDER BY {order}").all()).results)
+    return list((await db.prepare(f"{_GRAPH} WHERE g.owner = ? AND {where} ORDER BY {order}").bind(owner).all()).results)
+
+
+async def read_public_graphs(db, except_owner: str | None = None) -> list[dict]:
+    """Every live public graph, optionally leaving out one owner's (they get their own list)."""
+    if except_owner is None:
+        statement = db.prepare(f"{_GRAPH} WHERE g.visibility = 'public' AND g.deleted_at IS NULL ORDER BY lower(g.title), g.slug")
+    else:
+        statement = db.prepare(
+            f"{_GRAPH} WHERE g.visibility = 'public' AND g.deleted_at IS NULL AND g.owner <> ? ORDER BY lower(g.title), g.slug"
+        ).bind(except_owner)
+    return list((await statement.all()).results)
 
 
 async def read_versions(db, slug: str, before: int | None, limit: int) -> list[dict]:
@@ -206,20 +219,20 @@ def _version(db, slug: str, n: int, title: str, action: str, note: str | None, w
 
 
 async def create(db, slug: str, title: str, items: list[Item], who: str, when: str, action: str = "create") -> None:
-    """A new graph at version 1. Fails with a constraint error if the slug was ever used."""
+    """A new private graph at version 1, owned by ``who``. Fails with a constraint error if the slug was ever used."""
     await db.batch([
         _version(db, slug, 1, title, action, None, who, when),
         *_write_items(db, slug, 1, [], items),
         db.prepare(
-            "INSERT INTO canvas_graphs (slug, title, head, created_at, updated_at, deleted_at) "
-            "VALUES (?, ?, 1, ?, ?, NULL)"
-        ).bind(slug, title, when, when),
+            "INSERT INTO canvas_graphs (slug, title, head, created_at, updated_at, deleted_at, owner, visibility) "
+            "VALUES (?, ?, 1, ?, ?, NULL, ?, 'private')"
+        ).bind(slug, title, when, when, who),
     ])
 
 
 async def advance(db, slug: str, base: int, *, title: str, action: str, who: str, when: str,
                   retire: list[Item] = (), add: list[Item] = (), note: str | None = None,
-                  deleted_at: str | None = None) -> int:
+                  deleted_at: str | None = None, visibility: str) -> int:
     """Write version ``base + 1`` and make it the head, atomically; returns its number.
 
     Two writers from the same ``base`` both try to insert version ``base + 1``:
@@ -231,8 +244,9 @@ async def advance(db, slug: str, base: int, *, title: str, action: str, who: str
         _version(db, slug, n, title, action, note, who, when),
         *_write_items(db, slug, n, list(retire), list(add)),
         db.prepare(
-            "UPDATE canvas_graphs SET head = ?, title = ?, updated_at = ?, deleted_at = ? WHERE slug = ? AND head = ?"
-        ).bind(n, title, when, deleted_at, slug, base),
+            "UPDATE canvas_graphs SET head = ?, title = ?, updated_at = ?, deleted_at = ?, visibility = ? "
+            "WHERE slug = ? AND head = ?"
+        ).bind(n, title, when, deleted_at, visibility, slug, base),
     ])
     return n
 

@@ -15,7 +15,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
-from support import CANVAS_DIR, call, fresh_db, imported_db, repo_canvases, run
+from support import CANVAS_DIR, EMAIL, call, fresh_db, imported_db, repo_canvases, run
 
 from graph_notes.ingest_sql import VERIFY_QUERY, d1_rows, import_sql, sql_literal, verify_problems  # noqa: E402
 from ingest import import_script, main  # noqa: E402
@@ -45,7 +45,7 @@ class ImportTest(unittest.TestCase):
         self.db = imported_db(self.canvases)
 
     def reimport(self, canvases=None, sha="def456"):
-        self.db.executescript(import_script(canvases or self.canvases, sha, "2026-11-02T00:00:00Z"))
+        self.db.executescript(import_script(canvases or self.canvases, sha, "2026-11-02T00:00:00Z", EMAIL))
 
     def test_each_canvas_becomes_a_graph_at_version_1_equal_to_its_file(self):
         for slug, canvas in self.canvases.items():
@@ -78,7 +78,7 @@ class ImportTest(unittest.TestCase):
     def test_a_slug_taken_in_the_web_app_is_left_alone_and_verify_says_so(self):
         db = fresh_db()
         call(db, "POST", "/graph/api/graphs", {"slug": "example", "title": "Mine"})
-        db.executescript(import_script(self.canvases, "abc", "2026-11-02T00:00:00Z"))
+        db.executescript(import_script(self.canvases, "abc", "2026-11-02T00:00:00Z", EMAIL))
         self.assertEqual(call(db, "GET", "/graph/api/graphs/example").body["title"], "Mine")
         problems = verify_problems(self.canvases, rows_of(db))
         self.assertEqual(len(problems), 1)
@@ -91,18 +91,18 @@ class ImportTest(unittest.TestCase):
 
     def test_an_interrupted_import_is_completed_by_the_next_run(self):
         db = fresh_db()
-        statements = import_sql("example", "Example", self.canvases["example"], "abc", "2026-11-01T00:00:00Z")
+        statements = import_sql("example", "Example", self.canvases["example"], "abc", "2026-11-01T00:00:00Z", EMAIL)
         db.executescript("\n".join(statements[:4]))  # some items, no version, no graph
         self.assertEqual(call(db, "GET", "/graph/api/graphs").body["graphs"], [])
-        db.executescript(import_script({"example": self.canvases["example"]}, "abc", "2026-11-01T00:00:00Z"))
+        db.executescript(import_script({"example": self.canvases["example"]}, "abc", "2026-11-01T00:00:00Z", EMAIL))
         self.assertEqual(call(db, "GET", "/graph/api/graphs/example").body["canvas"], self.canvases["example"])
 
     def test_every_import_statement_fits_d1s_statement_cap(self):
-        for statement in import_script(self.canvases, "abc", "2026-11-01T00:00:00Z").splitlines():
+        for statement in import_script(self.canvases, "abc", "2026-11-01T00:00:00Z", EMAIL).splitlines():
             self.assertLess(len(statement.encode()), 100_000)
         huge = {"nodes": [{"id": "a", "type": "text", "text": "x" * 120_000, "x": 0, "y": 0, "width": 1, "height": 1}]}
         with self.assertRaises(ValueError):
-            import_sql("huge", "Huge", huge, "abc", "2026-11-01T00:00:00Z")
+            import_sql("huge", "Huge", huge, "abc", "2026-11-01T00:00:00Z", EMAIL)
 
 
 class VerifyTest(unittest.TestCase):
@@ -140,7 +140,8 @@ class CliTest(unittest.TestCase):
             self.assertEqual(quiet_main(["--check", tmp])[0], 1)
 
     def test_import_then_verify_over_wrangler_output(self):
-        code, sql, _ = quiet_main(["--import", str(CANVAS_DIR), "--sha", "abc", "--date", "2026-11-01T00:00:00Z"])
+        code, sql, _ = quiet_main(["--import", str(CANVAS_DIR), "--sha", "abc", "--date", "2026-11-01T00:00:00Z",
+                                   "--owner", " Owner@Example.com "])
         self.assertEqual(code, 0)
         db = fresh_db()
         db.executescript(sql)

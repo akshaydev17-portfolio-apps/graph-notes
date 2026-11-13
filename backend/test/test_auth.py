@@ -10,10 +10,9 @@ import unittest
 
 from support import AUD, EMAIL, NOW, ORIGIN, TEAM, call, fresh_db, key_cache, run, token, write_headers
 
-import dev_access  # noqa: E402
-from dev_access import claims_for, dev_vars, jwks, mint, new_key, shared_key  # noqa: E402
+from dev_access import claims_for, jwks, mint, new_key, shared_key  # noqa: E402
 from graph_notes.api import ApiRequest, serve  # noqa: E402
-from graph_notes.auth import AccessConfig, KeyCache, Refusal, b64url_encode, dev_keys, verify_access_jwt  # noqa: E402
+from graph_notes.auth import AccessConfig, KeyCache, Refusal, b64url_encode, verify_access_jwt  # noqa: E402
 
 ISSUER = f"https://{TEAM}"
 
@@ -107,13 +106,14 @@ class ServeTest(unittest.TestCase):
     def setUp(self):
         self.db = fresh_db()
 
-    def test_every_read_route_answers_without_an_assertion(self):
+    def test_every_owner_route_needs_an_assertion_reads_included(self):
         create(self.db, "x")
-        for path in ("/graph/api/graphs", "/graph/api/graphs/x", "/graph/api/graphs/x/versions",
-                     "/graph/api/graphs/x/versions/1", "/graph/api/trash", "/graph/api/export"):
+        reads = ("/graph/api/graphs", "/graph/api/graphs/x", "/graph/api/graphs/x/versions",
+                 "/graph/api/graphs/x/versions/1", "/graph/api/trash", "/graph/api/export")
+        for path in reads:
             with self.subTest(path):
-                self.assertEqual(call(self.db, "GET", path, signed=False).status, 200)
-        self.assertEqual(call(self.db, "HEAD", "/graph/api/graphs", signed=False).status, 200)
+                self.assertEqual(call(self.db, "GET", path, signed=False).status, 401)
+        self.assertEqual(call(self.db, "HEAD", "/graph/api/graphs", signed=False).status, 401)
 
     def test_every_write_route_is_refused_without_an_assertion(self):
         create(self.db, "x")
@@ -123,30 +123,50 @@ class ServeTest(unittest.TestCase):
             ("DELETE", "/graph/api/graphs/x", None),
             ("POST", "/graph/api/graphs/x/undelete", {}),
             ("POST", "/graph/api/graphs/x/restore", {"base": 1, "version": 1}),
+            ("POST", "/graph/api/graphs/x/visibility", {"base": 1, "visibility": "public"}),
         ]
         for method, path, body in writes:
             with self.subTest(f"{method} {path}"):
                 self.assertEqual(call(self.db, method, path, body, signed=False).status, 401)
         graphs = call(self.db, "GET", "/graph/api/graphs").body["graphs"]
-        self.assertEqual([(g["slug"], g["title"], g["version"]["n"]) for g in graphs], [("x", "x", 1)], "nothing was written")
+        self.assertEqual([(g["slug"], g["title"], g["version"]["n"], g["visibility"]) for g in graphs],
+                         [("x", "x", 1, "private")], "nothing was written")
+
+    def test_the_public_routes_answer_anyone_and_refuse_every_write_method(self):
+        self.assertEqual(call(self.db, "GET", "/graph/api/public/graphs", signed=False).status, 200)
+        self.assertEqual(call(self.db, "HEAD", "/graph/api/public/graphs", signed=False).status, 200)
+        for method in ("POST", "PUT", "DELETE", "PATCH"):
+            for path in ("/graph/api/public/graphs", "/graph/api/public/graphs/x"):
+                with self.subTest(f"{method} {path}"):
+                    self.assertEqual(call(self.db, method, path, {}, signed=False).status, 405)
+                    self.assertEqual(call(self.db, method, path, {}).status, 405, "signed in or not")
 
     def test_an_expired_session_is_401_so_the_app_asks_to_sign_in(self):
         self.assertEqual(create(self.db, "x", headers=signed_by(token(NOW - 7200))).status, 401)
+        self.assertEqual(call(self.db, "GET", "/graph/api/graphs", headers={"cf-access-jwt-assertion": token(NOW - 7200)}).status, 401)
 
-    def test_unreachable_certs_refuse_writes_with_503_and_leave_reads_working(self):
+    def test_unreachable_certs_are_503_so_the_app_keeps_its_saved_copy(self):
         async def down():
             raise OSError("certs down")
 
         keys = KeyCache(down)
         self.assertEqual(create(self.db, "x", keys=keys).status, 503)
-        self.assertEqual(call(self.db, "GET", "/graph/api/graphs", keys=keys).status, 200)
+        self.assertEqual(call(self.db, "GET", "/graph/api/graphs", keys=keys).status, 503)
+        self.assertEqual(call(self.db, "GET", "/graph/api/public/graphs", signed=False, keys=keys).status, 200,
+                         "the public routes never need the keys")
 
-    def test_an_unconfigured_api_refuses_every_write_and_still_reads(self):
+    def test_an_unconfigured_api_refuses_owner_routes_and_still_serves_public_ones(self):
         write = ApiRequest("POST", "/graph/api/graphs", {}, signed_by(token()), json.dumps({"slug": "x", "title": "X"}))
-        read = ApiRequest("GET", "/graph/api/graphs")
+        read = ApiRequest("GET", "/graph/api/graphs", {}, {"cf-access-jwt-assertion": token()})
+        public = ApiRequest("GET", "/graph/api/public/graphs")
         for access in (AccessConfig(TEAM, frozenset(), frozenset({ORIGIN})), AccessConfig("", frozenset({AUD}), frozenset({ORIGIN}))):
             self.assertEqual(run(serve(write, self.db, access, key_cache(), NOW)).status, 503)
-            self.assertEqual(run(serve(read, self.db, access, key_cache(), NOW)).body["graphs"], [])
+            self.assertEqual(run(serve(read, self.db, access, key_cache(), NOW)).status, 503)
+            self.assertEqual(run(serve(public, self.db, access, key_cache(), NOW)).status, 200)
+
+    def test_the_email_is_compared_lowercased(self):
+        create(self.db, "x", headers=signed_by(token(email="Owner@Example.COM")))
+        self.assertEqual(call(self.db, "GET", "/graph/api/graphs/x", as_user="owner@example.com").body["mine"], True)
 
     def test_cross_site_writes_are_refused_before_anything_else(self):
         body = {"slug": "x", "title": "X"}
@@ -171,41 +191,6 @@ class ServeTest(unittest.TestCase):
     def test_other_methods_are_405(self):
         self.assertEqual(call(self.db, "PATCH", "/graph/api/graphs").status, 405)
         self.assertEqual(call(self.db, "OPTIONS", "/graph/api/graphs").status, 405)
-
-
-class DevKeysTest(unittest.TestCase):
-    """DEV_ACCESS_JWKS, the stand-in for the team's signing keys under ``pywrangler dev``."""
-
-    def setUp(self):
-        self.dev = shared_key("dev")
-        self.published = json.dumps(jwks(self.dev))
-        self.signed = signed_by(mint(self.dev, claims_for(EMAIL, TEAM, AUD, NOW)))
-
-    def test_a_request_to_this_machine_is_verified_against_the_dev_keys(self):
-        for host in ("127.0.0.1", "localhost"):
-            with self.subTest(host):
-                self.assertEqual(create(fresh_db(), "x", headers=self.signed, keys=dev_keys(host, self.published)).status, 201)
-        self.assertEqual(create(fresh_db(), "x", keys=dev_keys("localhost", self.published)).status, 401,
-                         "an assertion signed by any other key is still refused")
-
-    def test_the_dev_keys_are_ignored_for_any_other_host(self):
-        for host in ("akshayprabhakant.com", "localhost.akshayprabhakant.com", "127.0.0.1.example.com", "", None):
-            with self.subTest(host):
-                self.assertIsNone(dev_keys(host, self.published))
-        self.assertIsNone(dev_keys("127.0.0.1", ""), "no var set: the team's own keys are used")
-        self.assertEqual(create(fresh_db(), "x", headers=self.signed).status, 401, "and the team's keys do not know the dev key")
-
-    def test_an_unreadable_dev_var_refuses_writes(self):
-        self.assertEqual(create(fresh_db(), "x", headers=self.signed, keys=dev_keys("localhost", "{not json")).status, 503)
-
-    def test_the_generated_dev_vars_accept_an_assertion_minted_with_the_same_key(self):
-        # .dev.vars is dotenv: NAME="value" or NAME='value', one per line.
-        env = {name: value[1:-1] for name, value in (line.split("=", 1) for line in dev_vars(self.dev).splitlines())}
-        access = AccessConfig(env["ACCESS_TEAM_DOMAIN"], frozenset({env["ACCESS_AUD"]}), frozenset({ORIGIN}))
-        assertion = mint(self.dev, claims_for(EMAIL, dev_access.TEAM, dev_access.AUD, NOW))
-        write = ApiRequest("POST", "/graph/api/graphs", {}, signed_by(assertion), json.dumps({"slug": "x", "title": "X"}))
-        reply = run(serve(write, fresh_db(), access, dev_keys("127.0.0.1", env["DEV_ACCESS_JWKS"]), NOW))
-        self.assertEqual((reply.status, reply.body["version"]["saved_by"]), (201, EMAIL))
 
 
 if __name__ == "__main__":

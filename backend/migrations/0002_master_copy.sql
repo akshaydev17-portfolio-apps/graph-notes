@@ -9,16 +9,23 @@
 -- A graph is one JSON Canvas document, stored losslessly as revision rows.
 
 -- One row per graph. The slug names it in ?g= and in the exported file name and
--- never changes; the title can. head is the newest version. deleted_at set means
--- the graph is in the trash (restorable, slug still reserved).
+-- never changes; the title can. Slugs are unique across every owner. head is the
+-- newest version. deleted_at set means the graph is in the trash (restorable,
+-- slug still reserved). owner is the Access email (lowercase) of the one person
+-- who may see and change it; visibility 'public' also lets anyone read its
+-- current version, signed in or not (docs/adr/0001-signed-out-view-via-access-bypass.md).
 CREATE TABLE canvas_graphs (
   slug       TEXT PRIMARY KEY,
   title      TEXT NOT NULL,
   head       INTEGER NOT NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  deleted_at TEXT
+  deleted_at TEXT,
+  owner      TEXT NOT NULL CHECK (owner = lower(owner) AND owner <> ''),
+  visibility TEXT NOT NULL DEFAULT 'private' CHECK (visibility IN ('private', 'public'))
 );
+
+CREATE INDEX canvas_graphs_owner ON canvas_graphs (owner);
 
 -- One row per saved version, never updated or deleted. n counts from 1 per graph,
 -- and a save from version b writes n = b + 1, so the primary key is what refuses
@@ -29,7 +36,7 @@ CREATE TABLE canvas_versions (
   saved_at   TEXT NOT NULL,
   saved_by   TEXT NOT NULL,            -- the Access email, or 'import'
   title      TEXT NOT NULL,            -- the graph's title as of this version
-  action     TEXT NOT NULL,            -- import | create | save | rename | restore | delete | undelete
+  action     TEXT NOT NULL,            -- import | create | save | rename | restore | delete | undelete | publish | unpublish
   note       TEXT,
   PRIMARY KEY (graph_slug, n)
 );

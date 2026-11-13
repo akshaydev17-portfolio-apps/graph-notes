@@ -22,7 +22,8 @@ CANVAS_DIR = BACKEND.parent / "canvas"
 TEAM = "shiny-moon-test.cloudflareaccess.com"
 AUD = "aud-graph-notes"
 ORIGIN = "https://akshayprabhakant.com"
-EMAIL = "owner@example.com"
+EMAIL = "owner@example.com"       # the site owner: owns the imported graphs
+OTHER = "someone.else@example.com"  # a second signed-in user
 NOW = 1_794_600_000.0  # 2026-11-13T20:00:00Z
 ACCESS = AccessConfig(TEAM, frozenset({AUD}), frozenset({ORIGIN}))
 D1_STATEMENT_BYTES = 100_000
@@ -56,12 +57,12 @@ def repo_canvases() -> dict[str, dict]:
 
 def imported_db(canvases: dict[str, dict] | None = None) -> SqliteD1:
     db = fresh_db()
-    db.executescript(import_script(canvases or repo_canvases(), "abc123", "2026-11-01T10:00:00Z"))
+    db.executescript(import_script(canvases or repo_canvases(), "abc123", "2026-11-01T10:00:00Z", EMAIL))
     return db
 
 
-def token(now: float = NOW, **overrides) -> str:
-    return mint(shared_key(), {**claims_for(EMAIL, TEAM, AUD, now), **overrides})
+def token(now: float = NOW, email: str = EMAIL, **overrides) -> str:
+    return mint(shared_key(), {**claims_for(email, TEAM, AUD, now), **overrides})
 
 
 def write_headers(**extra) -> dict[str, str]:
@@ -69,10 +70,11 @@ def write_headers(**extra) -> dict[str, str]:
 
 
 def call(db, method: str, path: str, body: object = None, *, headers: dict | None = None,
-         signed: bool = True, now: float = NOW, keys: KeyCache | None = None) -> Reply:
+         signed: bool = True, now: float = NOW, keys: KeyCache | None = None, as_user: str = EMAIL) -> Reply:
+    """A request as ``as_user`` (signed by the stand-in Access), or signed out with ``signed=False``."""
     sent = dict(headers if headers is not None else (write_headers() if method in ("POST", "PUT", "DELETE") else {}))
     if signed:
-        sent.setdefault("cf-access-jwt-assertion", token(now))
+        sent.setdefault("cf-access-jwt-assertion", token(now, email=as_user))
     path, _, query = path.partition("?")
     params = dict(p.split("=", 1) for p in query.split("&") if p)
     text = body if isinstance(body, str) else ("" if body is None else json.dumps(body))

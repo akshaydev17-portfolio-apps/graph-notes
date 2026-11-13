@@ -6,8 +6,10 @@ Since v1.5 D1 holds the graphs and the web app edits them; the files in
     python3 ingest.py --check ../canvas
         Validate every .canvas file; exit 1 listing each problem.
 
-    python3 ingest.py --import ../canvas --sha <commit> --date <iso8601> > import.sql
-        Print the SQL that adds each canvas D1 does not have yet.
+    python3 ingest.py --import ../canvas --sha <commit> --date <iso8601> --owner <email> > import.sql
+        Print the SQL that adds each canvas D1 does not have yet, as a private graph
+        owned by <email>: the site owner's Access email (CI reads it from the /graph
+        Access application's Allow policy, .github/scripts/access_check.py).
         CI then runs:  wrangler d1 execute graph-notes --remote --file import.sql
 
     python3 ingest.py --verify-query
@@ -54,10 +56,10 @@ def load_canvases(folder: Path) -> tuple[dict[str, dict], list[str]]:
     return canvases, errors
 
 
-def import_script(canvases: dict[str, dict], commit_sha: str, committed_at: str) -> str:
+def import_script(canvases: dict[str, dict], commit_sha: str, committed_at: str, owner: str) -> str:
     statements: list[str] = []
     for slug, canvas in canvases.items():
-        statements += import_sql(slug, title_of(slug), canvas, commit_sha, committed_at)
+        statements += import_sql(slug, title_of(slug), canvas, commit_sha, committed_at, owner)
     return "\n".join(statements) + "\n"
 
 
@@ -71,6 +73,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("folder", type=Path, nargs="?")
     parser.add_argument("--sha")
     parser.add_argument("--date")
+    parser.add_argument("--owner", help="the site owner's Access email, who owns the imported graphs")
     parser.add_argument("--d1", type=Path, help="wrangler d1 execute --json output of --verify-query")
     args = parser.parse_args(argv)
 
@@ -91,10 +94,10 @@ def main(argv: list[str]) -> int:
         print(f"ok: {len(canvases)} canvas file(s) valid: {', '.join(canvases)}")
         return 0
     if args.import_:
-        if not (args.sha and args.date):
-            parser.error("--import needs --sha and --date")
+        if not (args.sha and args.date and args.owner):
+            parser.error("--import needs --sha, --date and --owner")
         try:
-            sys.stdout.write(import_script(canvases, args.sha, args.date))
+            sys.stdout.write(import_script(canvases, args.sha, args.date, args.owner))
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1

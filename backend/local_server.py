@@ -1,20 +1,23 @@
 """Local development server: the real API over SQLite, with a stand-in for Access.
 
 On start it applies the migrations and imports ../canvas (the same import CI
-runs, so it only adds graphs the database does not have). Each request then
-gets an Access assertion signed by a key made at start-up, and goes through
-the same ``serve`` the Worker runs: on writes, assertion verified and the
-same-origin rule. Nothing here ships.
+runs, so it only adds graphs the database does not have; LOCAL_EMAIL owns them).
+Each request then gets an Access assertion signed by a key made at start-up,
+naming LOCAL_EMAIL, and goes through the same ``serve`` the Worker runs:
+assertion verified on every route but the public ones, and the same-origin
+rule on writes. Nothing here ships.
 
 Run:  python3 local_server.py   (then GET http://127.0.0.1:8787/graph/api/graphs)
 
 Environment:
   PORT              listen port (default 8787)
   DB                SQLite file to keep edits across restarts (default: in memory)
-  LOCAL_EMAIL       who the stand-in Access says you are (default you@localhost)
+  LOCAL_EMAIL       who the stand-in Access says you are, and who owns the imported
+                    graphs (default you@localhost); restart with another to be a second user
   FRONTEND_ORIGINS  origins allowed to write, comma-separated
                     (default http://localhost:3000,http://127.0.0.1:3000, the Next dev server)
-  LOCAL_ACCESS=off  send no assertion, to see what a write Access did not sign gets
+  LOCAL_ACCESS=off  send no assertion: a signed-out visitor, as the public pages see one
+                    once the Access Bypass is in place (only /graph/api/public/* answers)
 """
 
 from __future__ import annotations
@@ -29,16 +32,18 @@ from http.server import BaseHTTPRequestHandler, HTTPServer  # one thread: sqlite
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
-from dev_access import AUD, TEAM, claims_for, jwks, mint, new_key
+from dev_access import claims_for, jwks, mint, new_key
 from graph_notes.api import ApiRequest, serve
 from graph_notes.auth import WRITE_HEADER, AccessConfig, KeyCache
 from graph_notes.sqlite_binding import SqliteD1
 from ingest import import_script, load_canvases
 
 BACKEND = Path(__file__).resolve().parent
+TEAM = "graph-notes-local.cloudflareaccess.invalid"
+AUD = "graph-notes-local"
 
 
-def build_db(path: str) -> SqliteD1:
+def build_db(path: str, owner: str) -> SqliteD1:
     db = SqliteD1(path)
     # Like wrangler's d1_migrations: apply each migration once, so a DB file keeps its edits.
     db.executescript("CREATE TABLE IF NOT EXISTS local_migrations (name TEXT PRIMARY KEY);")
@@ -50,7 +55,8 @@ def build_db(path: str) -> SqliteD1:
     canvases, errors = load_canvases(BACKEND.parent / "canvas")
     if errors:
         sys.exit("\n".join(f"error: {e}" for e in errors))
-    db.executescript(import_script(canvases, "local", datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")))
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    db.executescript(import_script(canvases, "local", now, owner))
     return db
 
 
@@ -111,9 +117,10 @@ if __name__ == "__main__":
     port = int(os.environ.get("PORT", "8787"))
     frontends = frozenset(o.strip() for o in os.environ.get(
         "FRONTEND_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(",") if o.strip())
+    email = os.environ.get("LOCAL_EMAIL", "you@localhost")
     handler = make_handler(
-        build_db(os.environ.get("DB", ":memory:")), f"http://127.0.0.1:{port}", frontends,
-        os.environ.get("LOCAL_EMAIL", "you@localhost"), os.environ.get("LOCAL_ACCESS") != "off",
+        build_db(os.environ.get("DB", ":memory:"), email), f"http://127.0.0.1:{port}", frontends,
+        email, os.environ.get("LOCAL_ACCESS") != "off",
     )
     server = HTTPServer(("127.0.0.1", port), handler)
     print(f"graph-notes API on http://127.0.0.1:{port}/graph/api/graphs")

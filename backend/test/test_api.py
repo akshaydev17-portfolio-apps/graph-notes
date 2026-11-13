@@ -108,10 +108,10 @@ class EditTest(unittest.TestCase):
         first = store.items_for({**api.NEW_CANVAS, "nodes": [note("a")]}, [])
         second = store.items_for({**api.NEW_CANVAS, "nodes": [note("b")]}, [])
         current = run(store.read_items(self.db, "ideas"))
-        run(store.advance(self.db, "ideas", row["head"], title="t", action="save", who="x", when="t",
+        run(store.advance(self.db, "ideas", row["head"], title="t", action="save", who="x", when="t", visibility="private",
                           retire=store.diff(current, first)[0], add=store.diff(current, first)[1]))
         with self.assertRaises(Exception) as caught:
-            run(store.advance(self.db, "ideas", row["head"], title="t", action="save", who="y", when="t",
+            run(store.advance(self.db, "ideas", row["head"], title="t", action="save", who="y", when="t", visibility="private",
                               retire=store.diff(current, second)[0], add=store.diff(current, second)[1]))
         self.assertTrue(store.is_constraint_error(caught.exception))
         self.assertEqual([n["id"] for n in self.canvas()["nodes"]], ["a"], "the losing batch left nothing behind")

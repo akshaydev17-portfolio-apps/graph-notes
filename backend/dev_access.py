@@ -4,27 +4,15 @@
 public half the way Access's certs endpoint does, and ``mint(key, claims)``
 signs an RS256 assertion, so the real verification in graph_notes/auth.py runs
 end to end without Cloudflare.
-
-Run:  python3 dev_access.py .dev.vars
-writes the vars that make the Worker under ``pywrangler dev`` trust a new key
-(``dev_vars``) and prints an assertion signed by it, valid for 30 days, to send
-as ``Cf-Access-Jwt-Assertion``. LOCAL_EMAIL sets who it names (default you@localhost).
 """
 
 from __future__ import annotations
 
 import json
-import os
 import secrets
-import sys
-import time
 from functools import lru_cache
-from pathlib import Path
 
 from graph_notes.auth import b64url_encode, emsa_pkcs1_v15_sha256
-
-TEAM = "graph-notes-local.cloudflareaccess.invalid"
-AUD = "graph-notes-local"
 
 _SMALL_PRIMES = [p for p in range(3, 2000, 2) if all(p % q for q in range(3, int(p**0.5) + 1, 2))]
 
@@ -96,16 +84,3 @@ def claims_for(email: str, team_domain: str, aud: str, now: float, ttl: int = 36
     return {"aud": [aud], "email": email, "exp": int(now) + ttl, "iat": int(now), "nbf": int(now),
             "iss": f"https://{team_domain}", "type": "app", "sub": secrets.token_hex(8)}
 
-
-def dev_vars(key: dict) -> str:
-    """The .dev.vars file for ``pywrangler dev``: the local team and audience, and ``key`` as the signing key."""
-    published = json.dumps(jwks(key), separators=(",", ":"))
-    return f'ACCESS_TEAM_DOMAIN="{TEAM}"\nACCESS_AUD="{AUD}"\nDEV_ACCESS_JWKS=\'{published}\'\n'
-
-
-if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("usage: python3 dev_access.py <path of the .dev.vars file to write>")
-    key = new_key(kid="dev")
-    Path(sys.argv[1]).write_text(dev_vars(key))
-    print(mint(key, claims_for(os.environ.get("LOCAL_EMAIL", "you@localhost"), TEAM, AUD, time.time(), ttl=30 * 86400)))
