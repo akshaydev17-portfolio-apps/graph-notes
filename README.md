@@ -50,8 +50,8 @@ the history. Changes not saved yet live only in the open tab, which asks before 
 ## Owners and public graphs
 
 Every graph has an owner: the Access email of whoever made it, and for the two graphs imported from
-the v1 canvas files, the site owner (the one email the `/graph` Access policy allows; the deploy
-reads it from Cloudflare, it is never written into the repo). The picker lists your graphs first, then, apart,
+the v1 canvas files, the site owner (the one email the `/graph` Access policy allowed when they
+were imported; it was read from Cloudflare and never written into the repo). The picker lists your graphs first, then, apart,
 other people's public graphs.
 
 - **Private** (the default for new and imported graphs): only you see it, anywhere — list, graph,

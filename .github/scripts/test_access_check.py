@@ -2,7 +2,7 @@
 
 Run: python3 .github/scripts/test_access_check.py
 The fixtures mirror the live /graph config (one application, "graph-notes
-(/graph)", Allow-only, one email) and the planned public-path application in
+(/graph)", Allow-only) and the planned public-path application in
 docs/adr/0001-signed-out-view-via-access-bypass.md, as the flat records
 access_check.main() builds from the Cloudflare API.
 """
@@ -19,7 +19,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import access_check  # noqa: E402
-from access_check import PROTECTED_PATHS, PUBLIC_PATHS, can_reach_graph, deploy_values, find_problems, resolve  # noqa: E402
+from access_check import PROTECTED_PATHS, PUBLIC_PATHS, can_reach_graph, deploy_aud, find_problems, resolve  # noqa: E402
 
 H = "akshayprabhakant.com"
 PUBLIC = [f"{H}/graph/public", f"{H}/graph/public.txt", f"{H}/graph/_next/*", f"{H}/graph/icons/*",
@@ -27,12 +27,12 @@ PUBLIC = [f"{H}/graph/public", f"{H}/graph/public.txt", f"{H}/graph/_next/*", f"
 AUD = "14a2761e" + "0" * 56
 
 
-def app(name, uris, decisions, type="self_hosted", aud=None, emails=()):
-    return {"name": name, "type": type, "uris": uris, "decisions": decisions, "aud": aud, "emails": list(emails)}
+def app(name, uris, decisions, type="self_hosted", aud=None):
+    return {"name": name, "type": type, "uris": uris, "decisions": decisions, "aud": aud}
 
 
-GRAPH = app("graph-notes (/graph)", [f"{H}/graph", f"{H}/graph/*"], ["allow"], aud=AUD, emails=["Owner@Example.com"])
-QUIZ = app("Quiz Room", [f"{H}/quiz/*"], ["allow"], aud="quiz-aud", emails=["owner@example.com"])
+GRAPH = app("graph-notes (/graph)", [f"{H}/graph", f"{H}/graph/*"], ["allow"], aud=AUD)
+QUIZ = app("Quiz Room", [f"{H}/quiz/*"], ["allow"], aud="quiz-aud")
 # Bypasses elsewhere on the account never touch /graph.
 QUIZ_PUBLIC = app("Quiz Room (public)", [f"{H}/quiz", f"{H}/quiz/view", f"{H}/quiz/_next/*"], ["bypass"])
 ELSEWHERE = app("status page", ["status.example.org/*"], ["bypass"])
@@ -120,22 +120,14 @@ class Reach(unittest.TestCase):
         self.assertEqual([a["name"] for a in resolve(PLANNED, "/graph/api/graphs")], ["graph-notes (/graph)"])
 
 
-class DeployValues(unittest.TestCase):
-    def test_the_audience_and_the_one_email_of_the_application_enforcing_graph(self):
-        self.assertEqual(deploy_values(TODAY), (AUD, "owner@example.com"))
-        self.assertEqual(deploy_values(PLANNED), (AUD, "owner@example.com"), "the public app changes neither")
+class DeployAud(unittest.TestCase):
+    def test_the_audience_of_the_application_enforcing_graph(self):
+        self.assertEqual(deploy_aud(TODAY), AUD)
+        self.assertEqual(deploy_aud(PLANNED), AUD, "the public app does not change it")
 
-    def test_no_owner_unless_exactly_one_email(self):
-        two = app("graph-notes (/graph)", [f"{H}/graph", f"{H}/graph/*"], ["allow"], aud=AUD, emails=["a@example.com", "b@example.com"])
-        none = app("graph-notes (/graph)", [f"{H}/graph", f"{H}/graph/*"], ["allow"], aud=AUD)
-        same = app("graph-notes (/graph)", [f"{H}/graph", f"{H}/graph/*"], ["allow"], aud=AUD, emails=["a@example.com", "A@example.com "])
-        self.assertEqual(deploy_values([two])[1], "")
-        self.assertEqual(deploy_values([none])[1], "")
-        self.assertEqual(deploy_values([same])[1], "a@example.com", "one person, spelled twice")
-
-    def test_another_applications_email_never_counts(self):
-        graph = app("graph-notes (/graph)", [f"{H}/graph", f"{H}/graph/*"], ["allow"], aud=AUD)
-        self.assertEqual(deploy_values([graph, QUIZ]), (AUD, ""))
+    def test_another_applications_audience_never_counts(self):
+        graph = app("graph-notes (/graph)", [f"{H}/graph", f"{H}/graph/*"], ["allow"])
+        self.assertEqual(deploy_aud([graph, QUIZ]), "")
 
 
 class Main(unittest.TestCase):
@@ -161,7 +153,7 @@ class Main(unittest.TestCase):
                 code = exc.code
             return code, dict(line.split("=", 1) for line in out.read().splitlines() if line), log.getvalue()
 
-    def test_reusable_policies_are_fetched_and_the_values_are_output_masked(self):
+    def test_reusable_policies_are_fetched_and_the_audience_is_output(self):
         apps = [
             {"name": "graph-notes (/graph)", "type": "self_hosted", "aud": AUD,
              "destinations": [{"type": "public", "uri": f"{H}/graph"}, {"type": "public", "uri": f"{H}/graph/*"}],
@@ -169,12 +161,10 @@ class Main(unittest.TestCase):
             {"name": "Quiz Room", "type": "self_hosted", "aud": "q", "destinations": [{"uri": f"{H}/quiz/*"}],
              "policies": [{"id": "never-fetched"}]},
         ]
-        policies = {"p1": {"id": "p1", "decision": "allow", "include": [{"email": {"email": "Owner@Example.com"}}]}}
+        policies = {"p1": {"id": "p1", "decision": "allow", "include": [{"email": {"email": "owner@example.com"}}]}}
         code, outputs, log = self.run_main(apps, policies)
         self.assertEqual(code, 0, log)
-        self.assertEqual(outputs, {"aud": AUD, "owner": "owner@example.com"})
-        self.assertIn("::add-mask::owner@example.com", log)
-        self.assertNotIn("Owner@Example.com", log.replace("::add-mask::owner@example.com", ""))
+        self.assertEqual(outputs, {"aud": AUD})
 
     def test_a_refused_config_writes_no_values(self):
         apps = [{"name": "graph-notes (/graph)", "type": "self_hosted", "aud": AUD,

@@ -33,7 +33,7 @@ Everything lives under `/graph/` because ai-chat-archive owns the site-wide
 > with the import itself (§E). Recovery is in §F.
 >
 > **Every graph has an owner.** The graphs imported from the canvas files belong
-> to the site owner (the one email on the §A policy); a new graph belongs to
+> to the site owner (the one email the §A policy allowed when they were imported); a new graph belongs to
 > whoever made it. Only its owner sees a private graph or changes any graph. An
 > owner can make a graph public: anyone, signed in or not, can then view its
 > current version at `/graph/public`, once §A.7 is done ([ADR 0001](adr/0001-signed-out-view-via-access-bypass.md)).
@@ -63,10 +63,7 @@ Use a **new** application, not quiz-app's: one app has one policy.
    curl -sI https://akshayprabhakant.com/graph
    ```
 
-   The deploy job reads this application's audience tag and the one email its
-   Allow policy includes (the site owner, who owns the graphs imported in v1.5) from the
-   Cloudflare API. Keep exactly one email on it: with none or several, the deploy
-   stops at "Check the site owner's email is known".
+   The deploy job reads this application's audience tag from the Cloudflare API.
 7. **Later, and only with the owner's approval: the public view.** This makes the
    public page and its read-only API reachable signed out
    ([ADR 0001](adr/0001-signed-out-view-via-access-bypass.md)). Do it only once the
@@ -175,7 +172,7 @@ Worker B, which does not yet exist"). Access still runs before the Worker, so
 ## E. First deploy
 
 Push to `main` (or Actions → CI → Run workflow). Order: tests → Access check
-(which also reads the audience tag and the site owner's email) → the deploy
+(which also reads the audience tag) → the deploy
 preflights (D1 id, secrets, the token reaching D1) → migrations → API Worker →
 frontend Worker. A new database starts with no graphs: sign in and make one
 (⋯ → New graph).

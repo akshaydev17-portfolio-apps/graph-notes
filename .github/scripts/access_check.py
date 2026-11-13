@@ -19,13 +19,9 @@ The rules (docs/adr/0001-signed-out-view-via-access-bypass.md):
    /graph/* holds only PUBLIC_DESTINATIONS, so a Bypass can never widen past
    the fixed allowlist.
 
-It also reports, for the deploy job to use:
-  aud    the audience tag(s) of the application enforcing /graph: the API Worker
-         verifies every signed-in request's Access assertion against it.
-  owner  the one email the Allow policy on that application includes: the site
-         owner, who owns the graphs imported into D1 in v1.5. Empty unless
-         there is exactly one; the deploy then refuses to run.
-They go to $GITHUB_OUTPUT, the email masked in the log.
+It also reports `aud` to $GITHUB_OUTPUT for the deploy job: the audience
+tag(s) of the application enforcing /graph, against which the API Worker
+verifies every signed-in request's Access assertion.
 
 A path resolves to the most specific self-hosted application covering it,
 because that is the one Cloudflare enforces: "When multiple rules are set for
@@ -41,14 +37,13 @@ Response shapes, from Cloudflare's API reference:
   apps:     GET /accounts/{id}/access/apps, paginated with page/per_page; each
             app has `type`, `aud`, `destinations[]` ({type, uri}) and the legacy
             `domain`/`self_hosted_domains`, and `policies[]` whose items carry
-            `decision` (allow|deny|non_identity|bypass) and `include[]` rules
-            such as {"email": {"email": "..."}}.
+            `decision` (allow|deny|non_identity|bypass).
             https://developers.cloudflare.com/api/resources/zero_trust/subresources/access/subresources/applications/methods/list/
   policies: GET /accounts/{id}/access/policies/{policy_id}, used when an app
-            lists a reusable policy without its `decision` or `include`.
+            lists a reusable policy without its `decision`.
             https://developers.cloudflare.com/api/resources/zero_trust/subresources/access/subresources/policies/methods/get/
 
-Run with no arguments in CI. `find_problems` and `deploy_values` are the whole
+Run with no arguments in CI. `find_problems` and `deploy_aud` are the whole
 judgement and are tested against fixture app lists in test_access_check.py.
 """
 
@@ -152,7 +147,7 @@ def find_problems(apps):
     """Every reason to refuse the deploy, for flat app records.
 
     Each app is {"name", "type", "uris": [destination], "decisions": [str]} (plus
-    "aud" and "emails", which only deploy_values reads). Returns (problems, notes);
+    "aud", which only deploy_aud reads). Returns (problems, notes);
     an empty `problems` means deploy.
     """
     problems, notes = [], []
@@ -195,16 +190,10 @@ def find_problems(apps):
     return problems, notes
 
 
-def deploy_values(apps):
-    """``(aud, owner)`` from the application(s) enforcing /graph.
-
-    aud: their audience tags, comma-joined. owner: the one email their Allow
-    policies include, lowercased, or "" when they name none or several.
-    """
+def deploy_aud(apps):
+    """The audience tags of the application(s) enforcing /graph, comma-joined."""
     enforcing = resolve(apps, GRAPH)
-    auds = sorted({app.get("aud") for app in enforcing if app.get("aud")})
-    emails = sorted({e.strip().lower() for app in enforcing for e in app.get("emails") or [] if e and e.strip()})
-    return ",".join(auds), emails[0] if len(emails) == 1 else ""
+    return ",".join(sorted({app.get("aud") for app in enforcing if app.get("aud")}))
 
 
 def fail(message):
@@ -263,8 +252,8 @@ def main():
     fetched = {}
 
     def full(policy):
-        """The policy with its decision and include rules, fetching a reusable one if the app lists it bare."""
-        if isinstance(policy, dict) and policy.get("decision") and "include" in policy:
+        """The policy with its decision, fetching a reusable one if the app lists it bare."""
+        if isinstance(policy, dict) and policy.get("decision"):
             return policy
         policy_id = policy if isinstance(policy, str) else (policy or {}).get("id")
         if not policy_id:
@@ -272,9 +261,6 @@ def main():
         if policy_id not in fetched:
             fetched[policy_id] = call(f"/access/policies/{policy_id}").get("result") or {}
         return fetched[policy_id]
-
-    def include_emails(policy):
-        return [(rule.get("email") or {}).get("email") for rule in policy.get("include") or [] if isinstance(rule, dict) and "email" in rule]
 
     # Only an app that reaches /graph can cover a checked path or need the
     # allowlist, so only those have their reusable policies looked up.
@@ -287,7 +273,6 @@ def main():
         apps.append({
             "name": app.get("name"), "type": app.get("type"), "uris": uris, "aud": app.get("aud"),
             "decisions": [p.get("decision") for p in policies],
-            "emails": [e for p in policies if p.get("decision") == "allow" for e in include_emails(p) if e],
         })
     problems, notes = find_problems(apps)
     for message in problems:
@@ -296,13 +281,10 @@ def main():
         sys.exit(1)
     print("\n".join(notes))
 
-    aud, owner = deploy_values(apps)
-    if owner:
-        print(f"::add-mask::{owner}")
-    print(f"The API Worker will verify assertions for audience {aud or '(none listed)'}; "
-          f"site owner email {'found' if owner else 'NOT found: the Allow policy on /graph must include exactly one email'}.")
+    aud = deploy_aud(apps)
+    print(f"The API Worker will verify assertions for audience {aud or '(none listed)'}.")
     with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as out:
-        out.write(f"aud={aud}\nowner={owner}\n")
+        out.write(f"aud={aud}\n")
 
 
 if __name__ == "__main__":

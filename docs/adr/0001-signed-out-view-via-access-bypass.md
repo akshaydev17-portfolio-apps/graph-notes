@@ -28,9 +28,9 @@ the Worker still owns refusal").
   Access email (lowercase) of the one person who may see a private graph or
   change any graph; `visibility` is `private` (the default for new and imported
   graphs) or `public`. The imported canvases are owned by the site owner: the one
-  email the Allow policy on `/graph` includes, which the deploy job reads from the
+  email the Allow policy on `/graph` included, which the deploy job read from the
   Cloudflare API (`.github/scripts/access_check.py`) and passed to the one-time
-  import of the canvas files (since removed). It is never written into the repo.
+  import of the canvas files (both since removed). It is never written into the repo.
 - **The Worker identifies the caller on every route but the public ones.**
   Unlike quiz-app, the graph-notes Worker verifies the `Cf-Access-Jwt-Assertion`
   itself (RS256 against the team's certs, issuer, the `/graph` application's
