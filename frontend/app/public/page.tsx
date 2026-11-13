@@ -17,7 +17,7 @@ import remarkGfm from 'remark-gfm';
 
 import { VisibilityIcon } from '@/components/EditToolbar';
 import { GraphView, type Selection } from '@/components/GraphView';
-import { clustersByNode, hiddenNodeIds, savedAt, type GraphSummary } from '@/lib/graph';
+import { clustersByNode, hiddenNodeIds, type GraphSummary } from '@/lib/graph';
 import { publicGraphUrl, publicGraphsUrl, toGraph, type GraphResponse } from '@/lib/graphData';
 
 const SITE_PATH_FALLBACK = { __html: '' };
@@ -145,7 +145,7 @@ export default function PublicPage() {
             <span className="badge public">
               <VisibilityIcon visibility="public" /> Public · view only
             </span>
-            <span className="badge">Saved {formatDate(savedAt(graph.data.version))}</span>
+            <span className="badge">Saved {formatDate(graph.data.version?.saved_at)}</span>
           </div>
         )}
 
@@ -169,7 +169,7 @@ export default function PublicPage() {
                         }}
                       >
                         <span className="public-card-title">{g.title}</span>
-                        <span className="muted small-print">Saved {formatDate(savedAt(g.version))}</span>
+                        <span className="muted small-print">Saved {formatDate(g.version?.saved_at)}</span>
                       </a>
                     </li>
                   ))}

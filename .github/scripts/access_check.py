@@ -23,8 +23,8 @@ It also reports, for the deploy job to use:
   aud    the audience tag(s) of the application enforcing /graph: the API Worker
          verifies every signed-in request's Access assertion against it.
   owner  the one email the Allow policy on that application includes: the site
-         owner, who owns the canvas files imported into D1. Empty unless there
-         is exactly one; the import then refuses to run.
+         owner, who owns the graphs imported into D1 in v1.5. Empty unless
+         there is exactly one; the deploy then refuses to run.
 They go to $GITHUB_OUTPUT, the email masked in the log.
 
 A path resolves to the most specific self-hosted application covering it,

@@ -29,7 +29,8 @@ Everything lives under `/graph/` because ai-chat-archive owns the site-wide
 > **D1 is the master copy (v1.5, 2026-11-13).** The graphs live in D1 and are
 > edited in the web app; this replaces the v1 rule that `canvas/*.canvas` in the
 > repo were the source of truth and D1 a CI-rebuilt mirror no endpoint wrote. The
-> canvas files are imported once (step E) and then retired. Recovery is in §F.
+> two canvas files were imported once by the first v1.5 deploy and then removed
+> with the import itself (§E). Recovery is in §F.
 >
 > **Every graph has an owner.** The graphs imported from the canvas files belong
 > to the site owner (the one email on the §A policy); a new graph belongs to
@@ -63,7 +64,7 @@ Use a **new** application, not quiz-app's: one app has one policy.
    ```
 
    The deploy job reads this application's audience tag and the one email its
-   Allow policy includes (the site owner, who owns the imported graphs) from the
+   Allow policy includes (the site owner, who owns the graphs imported in v1.5) from the
    Cloudflare API. Keep exactly one email on it: with none or several, the deploy
    stops at "Check the site owner's email is known".
 7. **Later, and only with the owner's approval: the public view.** This makes the
@@ -110,8 +111,7 @@ cd frontend && npm ci && cd ../backend
 ```
 
 Paste the printed `database_id` into `backend/wrangler.jsonc`, replacing
-`REPLACE_AFTER_d1_create`, and commit. The migrations and the canvas import run in
-CI.
+`REPLACE_AFTER_d1_create`, and commit. The migrations run in CI.
 
 ## C. (no Worker secrets)
 
@@ -175,47 +175,34 @@ Worker B, which does not yet exist"). Access still runs before the Worker, so
 ## E. First deploy
 
 Push to `main` (or Actions → CI → Run workflow). Order: tests → Access check
-(which also reads the audience tag and the site owner's email) → migrations →
-import → verify → API Worker → frontend Worker.
+(which also reads the audience tag and the site owner's email) → the deploy
+preflights (D1 id, secrets, the token reaching D1) → migrations → API Worker →
+frontend Worker. A new database starts with no graphs: sign in and make one
+(⋯ → New graph).
 
-- **Import** (`ingest.py --import --owner <email>`): each `canvas/<slug>.canvas`
-  becomes graph `<slug>` at version 1, private and owned by the site owner (the one
-  email on the §A policy, read from the Cloudflare API and masked in the log, never
-  committed), only if D1 has never had that slug. It never updates,
-  prunes or overwrites, so a graph edited or trashed in the web app is never
-  touched, and every later run is a no-op.
-- **Verify** (`ingest.py --verify` over `wrangler d1 execute --json`): the deploy
-  stops unless D1's imported copy of every canvas file equals the file. A file
-  edited after its import fails here: canvas files no longer publish, so make the
-  change in the web app and revert the file.
+**How the v1 canvas files left the repo.** The first v1.5 deploy imported each
+`canvas/<slug>.canvas` into D1 once, as graph `<slug>` at version 1 (action
+`import`), private and owned by the site owner, and refused to finish unless D1's
+copy equalled each file. Once that was green in production, the next change
+removed the canvas files, the import and its CI steps, and the v1 app's fields in
+the API; the files survive only in git history, and copies serve as test fixtures
+(`backend/test/fixtures/`).
 
-Both use the same narrow deploy token as the migrations. Once a deploy with these
-steps is green and the graphs open at `/graph`, the canvas files can be retired.
-
-**Retiring the canvas files** (a separate follow-up change, only after the above):
-
-1. Move `canvas/example.canvas` and `canvas/kmeans-in-production.canvas` into the
-   backend and frontend test fixtures (the tests that read `../canvas/` today), then
-   delete `canvas/`.
-2. Delete `backend/ingest.py` and `graph_notes/ingest_sql.py`, seed
-   `local_server.py` from the fixtures, and drop the CI steps "Canvas — validate
-   every .canvas file", "Import canvas files D1 does not have yet" and "Verify D1
-   holds every canvas file as imported".
-3. Add a migration dropping the v1 mirror tables (`graphs`, `graph_versions`,
-   `nodes`, `edges`, `clusters`, `node_clusters`).
-4. Drop the fields only the v1 app reads from `GET /graph/api/graphs/<slug>`
-   (`nodes`, `edges`, `clusters`, `version.commit_sha`, `version.committed_at`),
-   `canvas.py`'s `canvas_rows`, and the frontend's fallback for a copy without
-   `canvas`, once no installed app is still on v1.
+Migration `0003_drop_v1_mirror.sql` then drops the v1 mirror tables (`graphs`,
+`graph_versions`, `nodes`, `edges`, `clusters`, `node_clusters`), but only when
+every graph they hold has an import version in the master copy; otherwise it
+fails "refusing to drop the v1 tables", changes nothing, and stops the deploy
+before the Worker step. A database the v1 app never filled passes.
 
 ## Verify after the first deploy
 
 - `https://akshayprabhakant.com/graph` asks for the Access login, then shows the graph.
-- **Edit** → change a card → "Saved · v2"; reload: the change is there. ⋯ → History
-  lists version 1 ("Imported from the canvas file") and version 2.
-- Both imported graphs show as yours and **Private** (the lock in the edit
-  toolbar). Make one public there: it is labelled **Public**, ⋯ → History shows
-  "Made public", and `/graph/public` lists it (behind the sign-in until §A.7).
+- ⋯ → **New graph**, then **Edit** → add a card → "Saved · v2"; reload: the change
+  is there. ⋯ → History lists version 1 ("Created") and version 2. (The two graphs
+  imported in v1.5 list version 1 as "Imported from the canvas file".)
+- The new graph shows as yours and **Private** (the lock in the edit toolbar).
+  Make it public there: it is labelled **Public**, ⋯ → History shows "Made
+  public", and `/graph/public` lists it (behind the sign-in until §A.7).
 - `https://akshayprabhakant.com/quiz` and `/chat-archives` still work (routes untouched).
 - **iPhone (Safari):** open `/graph`, sign in, Share → Add to Home Screen. Open
   from the home screen; wait for "✓ Offline ready". Turn on Airplane Mode, force-quit,

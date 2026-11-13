@@ -12,7 +12,7 @@ import time
 import types
 import unittest
 
-from support import AUD, ORIGIN, TEAM, fresh_db, imported_db, key_cache, run, token, write_headers
+from support import AUD, ORIGIN, TEAM, fresh_db, key_cache, run, seeded_db, token, write_headers
 
 from graph_notes import api  # noqa: E402
 
@@ -73,7 +73,7 @@ class BodyTest(unittest.TestCase):
         over = "x" * (api.MAX_BODY_BYTES + 1)
         for method, path in (("POST", "/graph/api/graphs"), ("PUT", "/graph/api/graphs/example")):
             request = Request(method, path, signed_in(**{"content-length": str(len(over))}), over)
-            reply = send(request, imported_db())
+            reply = send(request, seeded_db())
             self.assertEqual((reply.status, request.reads), (413, 1), method)
             self.assertEqual(json.loads(reply.body)["error"], "the request is over 5 MB", method)
 

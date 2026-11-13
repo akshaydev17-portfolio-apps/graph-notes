@@ -1,7 +1,7 @@
 """Local development server: the real API over SQLite, with a stand-in for Access.
 
-On start it applies the migrations and imports ../canvas (the same import CI
-runs, so it only adds graphs the database does not have; LOCAL_EMAIL owns them).
+On start it applies the migrations and seeds the test fixtures (test/fixtures/*.canvas)
+as LOCAL_EMAIL's graphs, adding only the ones the database does not have yet.
 Each request then gets an Access assertion signed by a key made at start-up,
 naming LOCAL_EMAIL, and goes through the same ``serve`` the Worker runs:
 assertion verified on every route but the public ones, and the same-origin
@@ -12,7 +12,7 @@ Run:  python3 local_server.py   (then GET http://127.0.0.1:8787/graph/api/graphs
 Environment:
   PORT              listen port (default 8787)
   DB                SQLite file to keep edits across restarts (default: in memory)
-  LOCAL_EMAIL       who the stand-in Access says you are, and who owns the imported
+  LOCAL_EMAIL       who the stand-in Access says you are, and who owns the seeded
                     graphs (default you@localhost); restart with another to be a second user
   FRONTEND_ORIGINS  origins allowed to write, comma-separated
                     (default http://localhost:3000,http://127.0.0.1:3000, the Next dev server)
@@ -25,20 +25,19 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import sys
 import time
-from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer  # one thread: sqlite3 connections are per-thread
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
 from dev_access import claims_for, jwks, mint, new_key
-from graph_notes.api import ApiRequest, serve
+from graph_notes import store
+from graph_notes.api import ApiRequest, iso, serve
 from graph_notes.auth import WRITE_HEADER, AccessConfig, KeyCache
 from graph_notes.sqlite_binding import SqliteD1
-from ingest import import_script, load_canvases
 
 BACKEND = Path(__file__).resolve().parent
+FIXTURES = BACKEND / "test" / "fixtures"
 TEAM = "graph-notes-local.cloudflareaccess.invalid"
 AUD = "graph-notes-local"
 
@@ -52,12 +51,21 @@ def build_db(path: str, owner: str) -> SqliteD1:
         if migration.name not in applied:
             db.executescript(migration.read_text())
             asyncio.run(db.prepare("INSERT INTO local_migrations (name) VALUES (?)").bind(migration.name).run())
-    canvases, errors = load_canvases(BACKEND.parent / "canvas")
-    if errors:
-        sys.exit("\n".join(f"error: {e}" for e in errors))
-    now = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-    db.executescript(import_script(canvases, "local", now, owner))
+    asyncio.run(seed(db, fixture_canvases(), owner, iso(time.time())))
     return db
+
+
+def fixture_canvases() -> dict[str, dict]:
+    """``{slug: canvas}`` for each ``test/fixtures/<slug>.canvas``."""
+    return {path.stem: json.loads(path.read_text(encoding="utf-8")) for path in sorted(FIXTURES.glob("*.canvas"))}
+
+
+async def seed(db, canvases: dict[str, dict], owner: str, when: str) -> None:
+    """Each canvas as ``owner``'s private graph at version 1, unless its slug is taken."""
+    for slug, canvas in canvases.items():
+        if await store.read_graph(db, slug) is None:
+            title = slug.replace("-", " ").title()
+            await store.create(db, slug, title, store.items_for(canvas, []), owner, when)
 
 
 def make_handler(db: SqliteD1, own_origin: str, frontends: frozenset[str], email: str, signed: bool):

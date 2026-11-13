@@ -21,10 +21,11 @@ A personal knowledge graph at **akshayprabhakant.com/graph**.
 > **v1.5 decision (2026-11-13).** This replaces the v1 rule that the `canvas/*.canvas` files in the
 > repo were the source of truth and D1 a mirror CI rebuilt on every push, never written by hand or
 > through any endpoint. Now D1 is the master copy and the web app writes to it through write routes
-> behind the Cloudflare Access login, each verifying the Access assertion itself. The two canvas
-> files in [`canvas/`](canvas/) are imported into D1 once by CI (never over a graph already in D1)
-> and are retired in a follow-up. The design is summarized here and in [docs/deploy.md](docs/deploy.md);
-> the full spec is kept locally, outside the repo.
+> behind the Cloudflare Access login, each verifying the Access assertion itself. The two v1 canvas
+> files were imported into D1 once, by the first v1.5 deploy, and then removed: graphs no longer
+> live in the repo (`backend/test/fixtures/` holds test data, which nothing publishes). The design
+> is summarized here and in [docs/deploy.md](docs/deploy.md); the full spec is kept locally,
+> outside the repo.
 
 ## Editing a graph
 
@@ -49,8 +50,8 @@ the history. Changes not saved yet live only in the open tab, which asks before 
 ## Owners and public graphs
 
 Every graph has an owner: the Access email of whoever made it, and for the two graphs imported from
-`canvas/`, the site owner (the one email the `/graph` Access policy allows; the deploy reads it from
-Cloudflare, it is never written into the repo). The picker lists your graphs first, then, apart,
+the v1 canvas files, the site owner (the one email the `/graph` Access policy allows; the deploy
+reads it from Cloudflare, it is never written into the repo). The picker lists your graphs first, then, apart,
 other people's public graphs.
 
 - **Private** (the default for new and imported graphs): only you see it, anywhere — list, graph,
@@ -107,9 +108,8 @@ Edits made in Obsidian are not sent back: edit in the web app, then download aga
 
 ```
 backend/     Python Worker: /graph/api/* over D1 (reads, Access-verified writes, history, export),
-             migrations, ingest.py (the one-time canvas import and its check)
+             migrations, local_server.py; test/fixtures/ holds the canvases the tests and the local server use
 frontend/    Next.js static export (basePath /graph), React Flow viewer and editor, PWA service worker
-canvas/      the v1 canvas files, imported into D1 once; retired once that import is verified in production
 akshay-docs/superpowers/   spec and phased plan (local only; not tracked)
 docs/deploy.md             one-time Cloudflare setup, deploy order, recovery
 docs/adr/                  decisions (0001: owners, public graphs and the Access Bypass)
@@ -119,13 +119,13 @@ docs/adr/                  decisions (0001: owners, public graphs and the Access
 ## Local development
 
 ```sh
-cd backend && DB=/tmp/graph-notes.db python3 local_server.py   # API on :8787, seeded from ../canvas
+cd backend && DB=/tmp/graph-notes.db python3 local_server.py   # API on :8787, seeded from test/fixtures
 cd frontend && npm ci && NEXT_PUBLIC_API_BASE=http://127.0.0.1:8787 npm run dev
 ```
 
 The local server runs the real API over SQLite (`DB` keeps edits across restarts; without it they
 live in memory) and stands in for Cloudflare Access: it signs each request's assertion with a key
-made at start-up, naming `LOCAL_EMAIL` (default `you@localhost`, who also owns the imported graphs),
+made at start-up, naming `LOCAL_EMAIL` (default `you@localhost`, who also owns the seeded graphs),
 so the Worker's verification runs locally too. Restart it with another `LOCAL_EMAIL` on the same
 `DB` to be a second user, or with `LOCAL_ACCESS=off` to be a signed-out visitor: then only
 `/graph/api/public/*` answers, as on the public page once the Bypass is in place.
@@ -175,4 +175,3 @@ work, run the export behind both Workers:
 The service worker opens the page network-first, so a site-shell release reaches the
 installed app on its next online launch; offline it serves the cached page as before,
 site path included (its links to the other apps need the network).
-Validate the canvas files still waiting to be imported: `cd backend && python3 ingest.py --check ../canvas`.

@@ -10,7 +10,7 @@ import json
 import unittest
 import zipfile
 
-from support import EMAIL, call, fresh_db, imported_db, repo_canvases, run
+from support import EMAIL, call, fixture_canvases, fresh_db, run, seeded_db
 
 from graph_notes import api, store  # noqa: E402
 
@@ -21,27 +21,24 @@ def note(id: str, x: int = 0, **extra) -> dict:
 
 class ReadTest(unittest.TestCase):
     def setUp(self):
-        self.db = imported_db()
+        self.db = seeded_db()
 
-    def test_list_names_each_imported_graph_at_version_1(self):
+    def test_list_names_each_graph_at_version_1(self):
         reply = call(self.db, "GET", "/graph/api/graphs")
         self.assertEqual(reply.status, 200)
         graphs = {g["slug"]: g for g in reply.body["graphs"]}
-        self.assertEqual(set(graphs), set(repo_canvases()))
+        self.assertEqual(set(graphs), set(fixture_canvases()))
         self.assertEqual(graphs["example"]["version"]["n"], 1)
-        self.assertEqual(graphs["example"]["version"]["saved_by"], "import")
+        self.assertEqual(graphs["example"]["version"]["saved_by"], EMAIL)
         self.assertEqual(graphs["example"]["title"], "Example")
 
-    def test_a_graph_carries_its_canvas_and_the_v1_viewer_fields(self):
+    def test_a_graph_is_its_summary_and_canvas_only(self):
         body = call(self.db, "GET", "/graph/api/graphs/example").body
-        self.assertEqual(body["canvas"], repo_canvases()["example"])
-        clusters = {c["name"]: c["members"] for c in body["clusters"]}
-        self.assertIn("d1", clusters["pipeline"])
-        self.assertIn("d1", clusters["backend"])
-        e3 = next(e for e in body["edges"] if e["id"] == "e3")
-        self.assertEqual(e3["style"], {"path": "dashed"})
-        self.assertEqual(body["version"]["commit_sha"], "v1", "the v1 app's change check still works")
-        self.assertEqual(body["version"]["committed_at"], "2026-11-01T10:00:00Z")
+        self.assertEqual(body["canvas"], fixture_canvases()["example"])
+        self.assertEqual(set(body), {"slug", "title", "mine", "visibility", "version", "deleted_at", "canvas"},
+                         "none of the v1 app's nodes, edges or clusters")
+        self.assertEqual(body["version"], {"n": 1, "saved_at": "2026-11-01T10:00:00Z", "saved_by": EMAIL,
+                                           "action": "create"})
 
     def test_unknown_paths_and_graphs_are_404(self):
         self.assertEqual(call(self.db, "GET", "/graph/api/nope").status, 404)
@@ -135,8 +132,8 @@ class EditTest(unittest.TestCase):
 
 class HistoryAndTrashTest(unittest.TestCase):
     def setUp(self):
-        self.db = imported_db()
-        self.original = repo_canvases()["example"]
+        self.db = seeded_db()
+        self.original = fixture_canvases()["example"]
         edited = json.loads(json.dumps(self.original))
         edited["nodes"] = [n for n in edited["nodes"] if n["id"] != "plugin"]
         edited["nodes"][0]["x"] += 100
@@ -145,7 +142,7 @@ class HistoryAndTrashTest(unittest.TestCase):
 
     def test_versions_list_newest_first_and_page_back(self):
         versions = call(self.db, "GET", "/graph/api/graphs/example/versions").body["versions"]
-        self.assertEqual([(v["n"], v["action"]) for v in versions], [(2, "save"), (1, "import")])
+        self.assertEqual([(v["n"], v["action"]) for v in versions], [(2, "save"), (1, "create")])
         page = call(self.db, "GET", "/graph/api/graphs/example/versions?before=2&limit=1").body["versions"]
         self.assertEqual([v["n"] for v in page], [1])
         self.assertEqual(call(self.db, "GET", "/graph/api/graphs/example/versions?limit=x").status, 400)
@@ -186,7 +183,7 @@ class HistoryAndTrashTest(unittest.TestCase):
 
 class ExportTest(unittest.TestCase):
     def setUp(self):
-        self.db = imported_db()
+        self.db = seeded_db()
 
     def unzip(self) -> dict[str, str]:
         reply = call(self.db, "GET", "/graph/api/export")
@@ -198,7 +195,7 @@ class ExportTest(unittest.TestCase):
 
     def test_the_zip_is_a_vault_folder_with_every_live_graph_unchanged(self):
         files = self.unzip()
-        canvases = repo_canvases()
+        canvases = fixture_canvases()
         self.assertEqual(set(files), {"graph-notes/README.md", *(f"graph-notes/{s}.canvas" for s in canvases)})
         for slug, canvas in canvases.items():
             self.assertEqual(json.loads(files[f"graph-notes/{slug}.canvas"]), canvas)

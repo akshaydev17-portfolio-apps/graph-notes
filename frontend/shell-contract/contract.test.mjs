@@ -216,15 +216,12 @@ test('bound to site-shell, in a browser: every page hydrates with no console err
   }
 });
 
-// The API Worker's two answers, for a graph with one note in one cluster: the raw canvas the
-// app draws from, beside the fields (and version spelling) the v1 app still reads.
-const VERSION = { n: 3, saved_at: '2026-11-01T00:00:00Z', saved_by: 'owner@example.com', action: 'save',
-  commit_sha: 'v3', committed_at: '2026-11-01T00:00:00Z' };
-const NOTE = { id: 'n1', type: 'text', text: '# A note', file: null, url: null, label: null, x: 0, y: 0, width: 260,
-  height: 120, color: null, collapsed: false, style: {} };
+// The API Worker's two answers, for a graph with one note in one cluster: its summary and the
+// raw canvas the app draws from.
+const VERSION = { n: 3, saved_at: '2026-11-01T00:00:00Z', saved_by: 'owner@example.com', action: 'save' };
 const CANVAS = { nodes: [{ id: 'n1', type: 'text', text: '# A note\n#ideas', x: 0, y: 0, width: 260, height: 120 }], edges: [] };
-const GRAPH = { slug: 'notes', title: 'Notes', version: VERSION, deleted_at: null, canvas: CANVAS, nodes: [NOTE], edges: [],
-  clusters: [{ name: 'ideas', color: null, source: 'tag', members: ['n1'] }] };
+const GRAPH = { slug: 'notes', title: 'Notes', mine: true, visibility: 'private', version: VERSION, deleted_at: null,
+  canvas: CANVAS };
 
 async function answerApi(context) {
   await context.route(/\/graph\/api\/graphs$/, (r) => r.fulfill({ json: { graphs: [{ slug: 'notes', title: 'Notes', version: VERSION }] } }));

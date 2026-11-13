@@ -34,13 +34,13 @@ import {
 } from '@/lib/api';
 import { addEdge, addNode, freeSpot, newId, patchEdge, patchNode, placeNodes, removeItems, type CanvasNode, type Patch } from '@/lib/canvas';
 import { isDirty } from '@/lib/editor';
-import { clusterColor, clustersByNode, hiddenNodeIds, savedAt, type GraphSummary, type Side } from '@/lib/graph';
+import { clusterColor, clustersByNode, hiddenNodeIds, type GraphSummary, type Side } from '@/lib/graph';
 import {
   cacheGraph,
   fetchFresh,
   graphUrl,
   loadGraphList,
-  readCached,
+  readCachedGraph,
   saveGraphsForOffline,
   toGraph,
   type Fresh,
@@ -221,8 +221,8 @@ export default function Page() {
       }
     };
     (async () => {
-      const cached = await readCached<GraphResponse>(graphUrl(slug));
-      if (cached && cached.slug === slug) show(cached);
+      const cached = await readCachedGraph(slug);
+      if (cached) show(cached);
       const fresh = await fetchFresh<GraphResponse>(graphUrl(slug));
       if (!live) return;
       if (fresh.kind === 'ok') {
@@ -247,8 +247,7 @@ export default function Page() {
     setSync('gone');
   }
 
-  // Another owner's public graph is listed and drawn, but only its owner edits it. A copy cached
-  // by the v1 app has no `mine` and is the reader's own.
+  // Another owner's public graph is listed and drawn, but only its owner edits it.
   const mine = data?.slug !== slug || data?.mine !== false;
   const canEdit = online && sync === 'fresh' && editor !== null && preview === null && mine;
   // A graph just made opens in edit mode once it has loaded.
@@ -525,7 +524,7 @@ export default function Page() {
   const othersGraphs = list.filter((g) => g.mine === false);
   const trashed = notice?.trashed;
   const version = data?.slug === slug ? data?.version : null;
-  const date = formatDate(savedAt(version));
+  const date = formatDate(version?.saved_at);
   const status = editor?.status;
   const writable = online && sync === 'fresh';
   const title = editor?.title ?? data?.title ?? '';
@@ -649,7 +648,7 @@ export default function Page() {
         {status?.kind === 'conflict' && (
           <div className="banner warn" role="alert">
             <span>
-              Version {status.head.version?.n} was saved {when(savedAt(status.head.version))} by {status.head.version?.saved_by ?? 'someone'} in another tab
+              Version {status.head.version?.n} was saved {when(status.head.version?.saved_at)} by {status.head.version?.saved_by ?? 'someone'} in another tab
               or device. Your latest change is not saved.
             </span>
             <span className="banner-actions">

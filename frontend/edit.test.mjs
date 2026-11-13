@@ -5,7 +5,7 @@
 //
 // Each test starts the frontend Worker over the export (`wrangler dev`, without
 // site-shell) and the API over an in-memory SQLite database seeded from
-// ../canvas (backend/local_server.py, which also stands in for Cloudflare
+// backend/test/fixtures (backend/local_server.py, which also stands in for Cloudflare
 // Access), then drives the installed Google Chrome with real mouse input. The
 // browser's /graph/api/* requests are passed on to that API, as the zone's
 // routes do in production. What the library tests cannot see is covered here:

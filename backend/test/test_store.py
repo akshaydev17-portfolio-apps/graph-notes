@@ -12,10 +12,10 @@ from support import (  # noqa: F401  (support puts the backend on sys.path)
     D1_STATEMENT_BYTES,
     FREE_PLAN_QUERIES,
     call,
+    fixture_canvases,
     fresh_db,
-    imported_db,
-    repo_canvases,
     run,
+    seeded_db,
 )
 
 from graph_notes import store  # noqa: E402
@@ -35,9 +35,9 @@ def big_canvas(nodes: int = 600) -> dict:
 
 
 class RoundTripTest(unittest.TestCase):
-    def test_both_repo_canvases_export_json_equivalent_with_key_order(self):
-        db = imported_db()
-        for slug, canvas in repo_canvases().items():
+    def test_both_fixture_canvases_export_json_equivalent_with_key_order(self):
+        db = seeded_db()
+        for slug, canvas in fixture_canvases().items():
             with self.subTest(slug=slug):
                 exported = json.loads(canvas_text(store.canvas_of(run(store.read_items(db, slug)))))
                 self.assertEqual(exported, canvas)
