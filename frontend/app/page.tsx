@@ -453,6 +453,8 @@ export default function Page() {
       setData(fresh.data);
       showInList(fresh.data);
       ed.reset(fresh.data);
+      // An earlier "could not load their copy" is no longer true; an Undo offer for a trashed graph still stands.
+      setNotice((n) => (n?.trashed ? n : null));
     } else
       setNotice({
         text:

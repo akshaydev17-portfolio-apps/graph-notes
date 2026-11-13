@@ -176,6 +176,87 @@ test('a relationship drawn from a card that is still selected is drawn, selected
   );
 });
 
+/** The heading of the inspector, or null while it is closed. */
+const inspectorTitle = async (page) => {
+  const heading = page.locator('.inspector .panel-head h2');
+  return (await heading.count()) ? heading.textContent() : null;
+};
+const selectedEdges = (page) => page.locator('.react-flow__edge.selected').evaluateAll((es) => es.map((e) => e.dataset.id));
+const selectionOf = async (page) => ({ edges: await selectedEdges(page), cards: await selectedCards(page), inspector: await inspectorTitle(page) });
+
+/** A point the pointer can reach `what` at, once the view has stopped moving: a relationship's line, or the empty canvas. */
+async function pointOn(page, what) {
+  const find = () =>
+    page.evaluate((what) => {
+      const hits = (x, y) => {
+        const top = document.elementFromPoint(x, y);
+        return what.edge ? top?.closest('.react-flow__edge')?.dataset.id === what.edge : Boolean(top?.classList.contains('react-flow__pane'));
+      };
+      if (what.edge) {
+        const path = document.querySelector(`.react-flow__edge[data-id="${what.edge}"] .react-flow__edge-path`);
+        if (!path) return null; // not drawn yet
+        const length = path.getTotalLength();
+        for (let i = 1; i < 20; i++) {
+          const at = path.getPointAtLength((length * i) / 20).matrixTransform(path.getScreenCTM());
+          if (hits(at.x, at.y)) return { x: Math.round(at.x), y: Math.round(at.y) };
+        }
+        return null;
+      }
+      const pane = document.querySelector('.react-flow__pane').getBoundingClientRect();
+      for (let y = pane.top + 100; y < pane.bottom - 150; y += 40) {
+        for (let x = pane.left + 60; x < pane.right - 400; x += 40) if (hits(x, y)) return { x, y };
+      }
+      return null;
+    }, what);
+  let at = await find();
+  for (let i = 0; i < 20; i++) {
+    await page.waitForTimeout(150);
+    const next = await find();
+    const still = JSON.stringify(next) === JSON.stringify(at);
+    at = next;
+    if (still && at) break;
+  }
+  assert.ok(at, `the pointer can reach ${what.edge ? `relationship ${what.edge}` : 'the empty canvas'}`);
+  return at;
+}
+
+test('a relationship that is clicked becomes the selection, and Delete removes it', async (t) => {
+  const { page, errors, stored } = await openApp(t);
+  const before = await stored('example');
+  const edge = before.canvas.edges[0];
+  const click = async (what) => {
+    const at = await pointOn(page, what);
+    await page.mouse.click(at.x, at.y);
+  };
+  const only = { edges: [edge.id], cards: [], inspector: 'Edge' };
+  const nothing = { edges: [], cards: [], inspector: null };
+  const settlesAs = async (want) => eventually(() => selectionOf(page), (now) => JSON.stringify(now) === JSON.stringify(want));
+
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await click({ edge: edge.id });
+  assert.deepEqual(await settlesAs(only), only, 'the relationship is the selection and its panel is open');
+
+  await click({ empty: true });
+  assert.deepEqual(await settlesAs(nothing), nothing, 'a click on the empty canvas clears the selection');
+
+  // From a relationship to a card: the card alone is selected, not both.
+  await click({ edge: edge.id });
+  assert.deepEqual(await settlesAs(only), only);
+  await page.locator(`.react-flow__node[data-id="${edge.toNode}"]`).click();
+  const card = await eventually(() => selectionOf(page), (now) => now.cards.length === 1 && now.edges.length === 0);
+  assert.deepEqual([card.edges, card.cards], [[], [edge.toNode]], 'the card replaces the relationship as the selection');
+
+  await click({ edge: edge.id });
+  assert.deepEqual(await settlesAs(only), only);
+  await page.keyboard.press('Delete');
+  const ids = (doc) => (doc.canvas.edges ?? []).map((e) => e.id);
+  const left = before.canvas.edges.slice(1).map((e) => e.id);
+  assert.deepEqual(ids(await eventually(() => stored('example'), (doc) => ids(doc).length === left.length)), left, 'the API no longer holds it');
+  assert.equal(await page.locator(`.react-flow__edge[data-id="${edge.id}"]`).count(), 0, 'it is gone from the canvas');
+  assert.deepEqual(await settlesAs(nothing), nothing);
+  assert.deepEqual(errors, [], 'the page raised no error');
+});
+
 test('a notice about one graph is gone once another graph is opened', async (t) => {
   const { page, errors } = await openApp(t);
   const notice = page.locator('.status .badge', { has: page.locator('.badge-close') });
@@ -293,6 +374,7 @@ test('Load theirs says why when it cannot, and the picker takes their title when
   net.instead = null;
   await loadTheirs.click();
   await loadTheirs.waitFor({ state: 'detached' });
+  assert.equal(await noticeOf(page).count(), 0, 'the notice that it could not load is gone once it has');
   await pickerOf(page).selectOption(other);
   await page.waitForFunction((slug) => new URLSearchParams(location.search).get('g') === slug, other);
   assert.equal(await listedAs(page, 'example'), 'Theirs');

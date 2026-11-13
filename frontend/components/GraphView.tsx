@@ -25,10 +25,12 @@ import {
   Position,
   ReactFlow,
   ViewportPortal,
+  applyEdgeChanges,
   applyNodeChanges,
   useReactFlow,
   type Connection,
   type Edge,
+  type EdgeChange,
   type Node,
   type NodeChange,
   type NodeProps,
@@ -313,11 +315,20 @@ export function GraphView(props: {
     setShown(built);
     setNodes(built);
   }
-  const edges = useMemo(() => flowEdges(graph, editing ? selectedEdges : new Set()), [graph, editing, selectedEdges]);
+  // The same for relationships. React Flow reports a click on one, and the deselection a click
+  // elsewhere causes, only as changes to this copy; without it neither ever reaches the page.
+  const builtEdges = useMemo(() => flowEdges(graph, editing ? selectedEdges : new Set()), [graph, editing, selectedEdges]);
+  const [edges, setEdges] = useState<Edge[]>(builtEdges);
+  const [shownEdges, setShownEdges] = useState(builtEdges);
+  if (shownEdges !== builtEdges) {
+    setShownEdges(builtEdges);
+    setEdges(builtEdges);
+  }
 
   const carry = useRef<Carry | null>(null);
 
   const onNodesChange = useCallback((changes: NodeChange[]) => setNodes((ns) => applyNodeChanges(changes, ns)), []);
+  const onEdgesChange = useCallback((changes: EdgeChange[]) => setEdges((es) => applyEdgeChanges(changes, es)), []);
 
   const onNodeDragStart = useCallback(
     (_: MouseEvent, __: Node, dragged: Node[]) => {
@@ -406,6 +417,7 @@ export function GraphView(props: {
       nodeTypes={nodeTypes}
       connectionMode={ConnectionMode.Loose}
       onNodesChange={onNodesChange}
+      onEdgesChange={onEdgesChange}
       nodesDraggable={editing}
       nodesConnectable={editing}
       elementsSelectable={editing}
