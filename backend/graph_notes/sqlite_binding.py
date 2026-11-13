@@ -11,6 +11,9 @@ what ships. It models the slice of the D1 API the repositories use:
 
 Differences worth knowing: ``sqlite3.IntegrityError`` propagates unchanged, and
 ``PRAGMA foreign_keys = ON`` is set on connect, matching D1's default.
+
+``log`` records every statement run through the binding as ``(sql, params)``, so
+tests can hold the code to D1's limits (statement size, queries per request).
 """
 
 from __future__ import annotations
@@ -21,15 +24,17 @@ from types import SimpleNamespace
 
 
 class _Statement:
-    def __init__(self, conn: sqlite3.Connection, sql: str, params: tuple = ()):
+    def __init__(self, conn: sqlite3.Connection, sql: str, params: tuple = (), log: list | None = None):
         self._conn = conn
         self._sql = sql
         self._params = params
+        self._log = log if log is not None else []
 
     def bind(self, *params) -> "_Statement":
-        return _Statement(self._conn, self._sql, params)
+        return _Statement(self._conn, self._sql, params, self._log)
 
     def _execute(self) -> list[dict]:
+        self._log.append((self._sql, self._params))
         # Always drain the cursor: an INSERT ... RETURNING is not finished (and,
         # in autocommit, not committed) until its rows have been fetched.
         cursor = self._conn.execute(self._sql, self._params)
@@ -63,9 +68,10 @@ class SqliteD1:
         self._conn.isolation_level = None
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys = ON")
+        self.log: list[tuple[str, tuple]] = []
 
     def prepare(self, sql: str) -> _Statement:
-        return _Statement(self._conn, sql)
+        return _Statement(self._conn, sql, (), self.log)
 
     async def batch(self, statements) -> list[SimpleNamespace]:
         """Run every statement in one transaction; any error rolls all back."""

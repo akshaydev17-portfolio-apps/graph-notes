@@ -1,7 +1,9 @@
-"""JSON Canvas (+ Advanced Canvas) -> flat rows for the D1 mirror.
+"""JSON Canvas (+ Advanced Canvas): validation, and the v1 viewer's derived rows.
 
-Pure functions over parsed JSON: no I/O, no SQL. ``canvas_rows`` is the one entry
-point; the rest are its steps, exported so each rule is testable on its own.
+Pure functions over parsed JSON: no I/O, no SQL. ``validate_canvas`` guards every
+write. ``canvas_rows`` derives the nodes/edges/clusters the v1 app reads from
+``GET /graph/api/graphs/<slug>``; the v1.5 app derives them itself
+(frontend/lib/canvas.ts) and these go once no installed app is still on v1.
 
 Cluster rules (spec section 3):
 * A node's clusters are the ``#tags`` on the last non-empty line of its text, when
@@ -61,8 +63,15 @@ def group_memberships(nodes: list[dict]) -> list[tuple[str, str, str | None]]:
     ]
 
 
+_REQUIRED_TEXT = {"text": "text", "file": "file", "link": "url"}
+
+
+def _is_number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 def validate_canvas(canvas: object) -> list[str]:
-    """Every problem that would make ingest wrong, as readable messages. Empty means valid."""
+    """Every problem that would make storing or drawing it wrong, as readable messages. Empty means valid."""
     if not isinstance(canvas, dict):
         return ["top level must be a JSON object"]
     errors: list[str] = []
@@ -73,7 +82,7 @@ def validate_canvas(canvas: object) -> list[str]:
     ids: set[str] = set()
     for i, n in enumerate(nodes):
         where = f"node #{i} ({n.get('id', '?') if isinstance(n, dict) else '?'})"
-        if not isinstance(n, dict) or not isinstance(n.get("id"), str):
+        if not isinstance(n, dict) or not isinstance(n.get("id"), str) or not n["id"]:
             errors.append(f"{where}: missing string 'id'")
             continue
         if n["id"] in ids:
@@ -81,14 +90,30 @@ def validate_canvas(canvas: object) -> list[str]:
         ids.add(n["id"])
         if n.get("type") not in _TYPES:
             errors.append(f"{where}: type must be one of {sorted(_TYPES)}")
+        elif n["type"] in _REQUIRED_TEXT and not isinstance(n.get(_REQUIRED_TEXT[n["type"]]), str):
+            errors.append(f"{where}: a {n['type']} node needs a string '{_REQUIRED_TEXT[n['type']]}'")
         for key in ("x", "y", "width", "height"):
-            if not isinstance(n.get(key), (int, float)):
+            if not _is_number(n.get(key)):
                 errors.append(f"{where}: '{key}' must be a number")
+        for key in ("label", "color"):
+            if n.get(key) is not None and not isinstance(n[key], str):
+                errors.append(f"{where}: '{key}' must be a string")
+        if n.get("styleAttributes") is not None and not isinstance(n["styleAttributes"], dict):
+            errors.append(f"{where}: 'styleAttributes' must be an object")
+    edge_ids: set[str] = set()
     for i, e in enumerate(edges):
         where = f"edge #{i} ({e.get('id', '?') if isinstance(e, dict) else '?'})"
-        if not isinstance(e, dict) or not isinstance(e.get("id"), str):
+        if not isinstance(e, dict) or not isinstance(e.get("id"), str) or not e["id"]:
             errors.append(f"{where}: missing string 'id'")
             continue
+        if e["id"] in edge_ids:
+            errors.append(f"{where}: duplicate id")
+        edge_ids.add(e["id"])
+        for key in ("label", "color"):
+            if e.get(key) is not None and not isinstance(e[key], str):
+                errors.append(f"{where}: '{key}' must be a string")
+        if e.get("styleAttributes") is not None and not isinstance(e["styleAttributes"], dict):
+            errors.append(f"{where}: 'styleAttributes' must be an object")
         for key in ("fromNode", "toNode"):
             if e.get(key) not in ids:
                 errors.append(f"{where}: '{key}' does not name a node")

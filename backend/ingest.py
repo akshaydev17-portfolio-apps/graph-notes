@@ -1,11 +1,20 @@
-"""Canvas files -> SQL script for D1. Run by CI on every push to main.
+"""Canvas files -> the D1 master copy, once. Run by CI on every push to main.
+
+Since v1.5 D1 holds the graphs and the web app edits them; the files in
+``canvas/`` are only imported, never re-published (see graph_notes/ingest_sql.py).
 
     python3 ingest.py --check ../canvas
         Validate every .canvas file; exit 1 listing each problem.
 
-    python3 ingest.py ../canvas --sha <commit> --date <iso8601> > ingest.sql
-        Print the SQL that makes D1 mirror the files at that commit.
-        CI then runs:  wrangler d1 execute graph-notes --remote --file ingest.sql
+    python3 ingest.py --import ../canvas --sha <commit> --date <iso8601> > import.sql
+        Print the SQL that adds each canvas D1 does not have yet.
+        CI then runs:  wrangler d1 execute graph-notes --remote --file import.sql
+
+    python3 ingest.py --verify-query
+        Print the query whose `wrangler d1 execute --json` output --verify reads.
+
+    python3 ingest.py --verify ../canvas --d1 d1.json
+        Exit 1 unless D1's import of every canvas file equals the file.
 
 The file name minus ``.canvas`` is the graph slug, so it must be URL-safe.
 """
@@ -18,10 +27,10 @@ import re
 import sys
 from pathlib import Path
 
-from graph_notes.canvas import canvas_rows, title_of, validate_canvas
-from graph_notes.ingest_sql import graph_sql, prune_sql
+from graph_notes.canvas import title_of, validate_canvas
+from graph_notes.ingest_sql import VERIFY_QUERY, d1_rows, import_sql, verify_problems
 
-_SLUG = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+_SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 
 
 def load_canvases(folder: Path) -> tuple[dict[str, dict], list[str]]:
@@ -45,23 +54,31 @@ def load_canvases(folder: Path) -> tuple[dict[str, dict], list[str]]:
     return canvases, errors
 
 
-def ingest_script(canvases: dict[str, dict], commit_sha: str, committed_at: str) -> str:
+def import_script(canvases: dict[str, dict], commit_sha: str, committed_at: str) -> str:
     statements: list[str] = []
     for slug, canvas in canvases.items():
-        rows = canvas_rows(slug, canvas)
-        statements += graph_sql(slug, title_of(slug), canvas, rows, commit_sha, committed_at)
-    statements += prune_sql(list(canvases))
+        statements += import_sql(slug, title_of(slug), canvas, commit_sha, committed_at)
     return "\n".join(statements) + "\n"
 
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("folder", type=Path)
-    parser.add_argument("--check", action="store_true")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--check", action="store_true")
+    mode.add_argument("--import", dest="import_", action="store_true")
+    mode.add_argument("--verify", action="store_true")
+    mode.add_argument("--verify-query", action="store_true")
+    parser.add_argument("folder", type=Path, nargs="?")
     parser.add_argument("--sha")
     parser.add_argument("--date")
+    parser.add_argument("--d1", type=Path, help="wrangler d1 execute --json output of --verify-query")
     args = parser.parse_args(argv)
 
+    if args.verify_query:
+        print(VERIFY_QUERY)
+        return 0
+    if args.folder is None:
+        parser.error("the canvas folder is required")
     canvases, errors = load_canvases(args.folder)
     for e in errors:
         print(f"error: {e}", file=sys.stderr)
@@ -73,9 +90,28 @@ def main(argv: list[str]) -> int:
     if args.check:
         print(f"ok: {len(canvases)} canvas file(s) valid: {', '.join(canvases)}")
         return 0
-    if not (args.sha and args.date):
-        parser.error("--sha and --date are required unless --check is given")
-    sys.stdout.write(ingest_script(canvases, args.sha, args.date))
+    if args.import_:
+        if not (args.sha and args.date):
+            parser.error("--import needs --sha and --date")
+        try:
+            sys.stdout.write(import_script(canvases, args.sha, args.date))
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        return 0
+    if args.d1 is None:
+        parser.error("--verify needs --d1")
+    try:
+        rows = d1_rows(args.d1.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        print(f"error: could not read {args.d1}: {exc}", file=sys.stderr)
+        return 1
+    problems = verify_problems(canvases, rows)
+    for p in problems:
+        print(f"error: {p}", file=sys.stderr)
+    if problems:
+        return 1
+    print(f"ok: D1 holds {len(canvases)} canvas file(s) exactly as imported: {', '.join(canvases)}")
     return 0
 
 

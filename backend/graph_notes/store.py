@@ -1,0 +1,229 @@
+"""The master copy: canvas documents <-> revision rows in D1.
+
+A canvas is stored as one row per node, per edge and one ``doc`` row for the rest
+of its top-level object (see migrations/0002_master_copy.sql). The pure functions
+here turn a document into rows and back, and work out which rows a save adds or
+retires; the async ones are the only SQL that touches the canvas_* tables.
+
+What a save writes stays small whatever the graph's size: only changed rows, as
+JSON arrays bound to ``json_each``, at most ``CHUNK_BYTES`` per statement (D1
+refuses statements over 100 KB), all in one ``db.batch`` (one transaction).
+"""
+
+from __future__ import annotations
+
+import json
+from typing import NamedTuple
+
+# Largest bound JSON array per statement. D1's cap is 100 KB per statement; the
+# SQL around the array is a few hundred bytes.
+CHUNK_BYTES = 90_000
+
+KINDS = ("doc", "node", "edge")
+_ARRAYS = {"node": "nodes", "edge": "edges"}
+
+
+class Item(NamedTuple):
+    kind: str        # doc | node | edge
+    id: str          # node or edge id; '' for doc
+    ord: int         # position among its kind
+    json: str        # the object as written, compact
+
+
+class TooLarge(ValueError):
+    """One card or edge is too big to write in a single statement."""
+
+
+def dumps(value: object) -> str:
+    """The stored form: compact, key order kept, non-ASCII as is."""
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def doc_json(canvas: dict) -> str:
+    """The top-level object with its nodes/edges arrays as null placeholders."""
+    return dumps({key: (None if key in ("nodes", "edges") else value) for key, value in canvas.items()})
+
+
+def row_json(item: Item) -> str:
+    """How one item travels inside a bound json_each array."""
+    return dumps([item.kind, item.id, item.ord, item.json])
+
+
+def items_for(canvas: dict, current: list[Item]) -> list[Item]:
+    """The rows that represent ``canvas``, reusing ``current`` positions where it can.
+
+    Kept items keep their ``ord`` and new ones take the next free one, as long as
+    the document keeps the current items in their order and adds new ones after
+    them (all the editor does). Otherwise every item is renumbered by position.
+    Raises ``TooLarge`` for an item no statement could hold.
+    """
+    items = [Item("doc", "", 0, doc_json(canvas))]
+    for kind, key in _ARRAYS.items():
+        objects = canvas.get(key) or []
+        ords = {it.id: it.ord for it in current if it.kind == kind}
+        ids = [o["id"] for o in objects]
+        kept = [ords[i] for i in ids if i in ords]
+        first_new = next((k for k, i in enumerate(ids) if i not in ords), len(ids))
+        last_kept = max((k for k, i in enumerate(ids) if i in ords), default=-1)
+        if all(a < b for a, b in zip(kept, kept[1:])) and first_new > last_kept:
+            free = max(ords.values(), default=-1) + 1
+            positions = [ords[i] if i in ords else free + (k - first_new) for k, i in enumerate(ids)]
+        else:
+            positions = list(range(len(ids)))
+        items += [Item(kind, o["id"], p, dumps(o)) for o, p in zip(objects, positions)]
+    for item in items:
+        size = len(row_json(item).encode())
+        if size > CHUNK_BYTES:
+            what = "the canvas's top-level properties" if item.kind == "doc" else f"{item.kind} '{item.id}'"
+            raise TooLarge(f"{what} is {size // 1000} KB; one card or edge can be at most {CHUNK_BYTES // 1000} KB")
+    return items
+
+
+def canvas_of(items: list[Item]) -> dict:
+    """The document the rows describe: the inverse of ``items_for``."""
+    doc = next((json.loads(it.json) for it in items if it.kind == "doc"), {"nodes": None, "edges": None})
+    arrays = {
+        key: [json.loads(it.json) for it in sorted((i for i in items if i.kind == kind), key=lambda i: i.ord)]
+        for kind, key in _ARRAYS.items()
+    }
+    canvas = {key: (arrays[key] if key in arrays else value) for key, value in doc.items()}
+    for key, values in arrays.items():
+        if key not in canvas and values:
+            canvas[key] = values
+    return canvas
+
+
+def diff(current: list[Item], wanted: list[Item]) -> tuple[list[Item], list[Item]]:
+    """``(retire, add)``: the current rows to close and the new rows to write."""
+    now = {(it.kind, it.id): it for it in current}
+    then = {(it.kind, it.id): it for it in wanted}
+    retire = [it for key, it in now.items() if then.get(key) != it]
+    add = [it for key, it in then.items() if now.get(key) != it]
+    return retire, add
+
+
+def chunks(rows: list[str], limit: int = CHUNK_BYTES) -> list[str]:
+    """JSON arrays of the already-encoded ``rows``, each at most ``limit`` bytes."""
+    out: list[str] = []
+    batch: list[str] = []
+    size = 2
+    for row in rows:
+        length = len(row.encode()) + 1
+        if batch and size + length > limit:
+            out.append("[" + ",".join(batch) + "]")
+            batch, size = [], 2
+        batch.append(row)
+        size += length
+    if batch:
+        out.append("[" + ",".join(batch) + "]")
+    return out
+
+
+# ── D1 ─────────────────────────────────────────────────────────────────────
+
+_CURRENT = "SELECT kind, item_id, ord, json FROM canvas_items WHERE graph_slug = ? AND until IS NULL"
+_AT = ("SELECT kind, item_id, ord, json FROM canvas_items "
+       "WHERE graph_slug = ? AND since <= ? AND (until IS NULL OR until > ?)")
+_GRAPH = """
+SELECT g.slug, g.title, g.head, g.created_at, g.updated_at, g.deleted_at,
+       v.saved_at, v.saved_by, v.action
+  FROM canvas_graphs g JOIN canvas_versions v ON v.graph_slug = g.slug AND v.n = g.head"""
+
+
+def _item(row: dict) -> Item:
+    return Item(row["kind"], row["item_id"], int(row["ord"]), row["json"])
+
+
+async def read_items(db, slug: str, at: int | None = None) -> list[Item]:
+    """The rows of ``slug`` now, or as they were at version ``at``."""
+    statement = db.prepare(_CURRENT).bind(slug) if at is None else db.prepare(_AT).bind(slug, at, at)
+    return [_item(r) for r in (await statement.all()).results]
+
+
+async def read_graph(db, slug: str) -> dict | None:
+    """The graph's row with its head version's details, trashed or not."""
+    return await db.prepare(f"{_GRAPH} WHERE g.slug = ?").bind(slug).first()
+
+
+async def read_graphs(db, trashed: bool) -> list[dict]:
+    where = "g.deleted_at IS NOT NULL" if trashed else "g.deleted_at IS NULL"
+    order = "g.deleted_at DESC" if trashed else "lower(g.title), g.slug"
+    return list((await db.prepare(f"{_GRAPH} WHERE {where} ORDER BY {order}").all()).results)
+
+
+async def read_versions(db, slug: str, before: int | None, limit: int) -> list[dict]:
+    """Newest first; ``before`` pages back past versions already shown."""
+    columns = "SELECT n, saved_at, saved_by, title, action, note FROM canvas_versions WHERE graph_slug = ?"
+    if before is None:
+        statement = db.prepare(f"{columns} ORDER BY n DESC LIMIT ?").bind(slug, limit)
+    else:
+        statement = db.prepare(f"{columns} AND n < ? ORDER BY n DESC LIMIT ?").bind(slug, before, limit)
+    return list((await statement.all()).results)
+
+
+async def read_version(db, slug: str, n: int) -> dict | None:
+    sql = "SELECT n, saved_at, saved_by, title, action, note FROM canvas_versions WHERE graph_slug = ? AND n = ?"
+    return await db.prepare(sql).bind(slug, n).first()
+
+
+def _write_items(db, slug: str, n: int, retire: list[Item], add: list[Item]) -> list:
+    """Statements that retire then add rows at version ``n`` (retire first: added rows are current too)."""
+    statements = []
+    for kind in KINDS:
+        ids = [dumps(it.id) for it in retire if it.kind == kind]
+        for chunk in chunks(ids):
+            statements.append(db.prepare(
+                "UPDATE canvas_items SET until = ?1 WHERE graph_slug = ?2 AND kind = ?3 AND until IS NULL "
+                "AND item_id IN (SELECT value FROM json_each(?4))"
+            ).bind(n, slug, kind, chunk))
+    for chunk in chunks([row_json(it) for it in add]):
+        statements.append(db.prepare(
+            "INSERT INTO canvas_items (graph_slug, kind, item_id, since, until, ord, json) "
+            "SELECT ?1, json_extract(value, '$[0]'), json_extract(value, '$[1]'), ?2, NULL, "
+            "json_extract(value, '$[2]'), json_extract(value, '$[3]') FROM json_each(?3)"
+        ).bind(slug, n, chunk))
+    return statements
+
+
+def _version(db, slug: str, n: int, title: str, action: str, note: str | None, who: str, when: str):
+    return db.prepare(
+        "INSERT INTO canvas_versions (graph_slug, n, saved_at, saved_by, title, action, note) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)"
+    ).bind(slug, n, when, who, title, action, note)
+
+
+async def create(db, slug: str, title: str, items: list[Item], who: str, when: str, action: str = "create") -> None:
+    """A new graph at version 1. Fails with a constraint error if the slug was ever used."""
+    await db.batch([
+        _version(db, slug, 1, title, action, None, who, when),
+        *_write_items(db, slug, 1, [], items),
+        db.prepare(
+            "INSERT INTO canvas_graphs (slug, title, head, created_at, updated_at, deleted_at) "
+            "VALUES (?, ?, 1, ?, ?, NULL)"
+        ).bind(slug, title, when, when),
+    ])
+
+
+async def advance(db, slug: str, base: int, *, title: str, action: str, who: str, when: str,
+                  retire: list[Item] = (), add: list[Item] = (), note: str | None = None,
+                  deleted_at: str | None = None) -> int:
+    """Write version ``base + 1`` and make it the head, atomically; returns its number.
+
+    Two writers from the same ``base`` both try to insert version ``base + 1``:
+    the primary key lets one through and fails the other's whole batch with a
+    constraint error, which callers turn into a conflict.
+    """
+    n = base + 1
+    await db.batch([
+        _version(db, slug, n, title, action, note, who, when),
+        *_write_items(db, slug, n, list(retire), list(add)),
+        db.prepare(
+            "UPDATE canvas_graphs SET head = ?, title = ?, updated_at = ?, deleted_at = ? WHERE slug = ? AND head = ?"
+        ).bind(n, title, when, deleted_at, slug, base),
+    ])
+    return n
+
+
+def is_constraint_error(error: BaseException) -> bool:
+    """A UNIQUE/PRIMARY KEY failure, from sqlite3 locally or D1 in the Worker."""
+    return "constraint" in str(error).lower()
