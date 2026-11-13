@@ -57,7 +57,7 @@ async function start(t, command, args, options, ready) {
 
 /** The app as an owner sees it: the page, the API behind it, and the errors the page raised.
  *  `phone` opens it on a phone, 390px wide unless it gives another width. */
-async function openApp(t, { phone = false } = {}) {
+async function openApp(t, { phone = false, cameFrom = null } = {}) {
   const [port, inspector, apiPort] = [await freePort(), await freePort(), await freePort()];
   const base = `http://127.0.0.1:${port}`;
   const api = `http://127.0.0.1:${apiPort}`;
@@ -92,6 +92,8 @@ async function openApp(t, { phone = false } = {}) {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (err) => errors.push(String(err)));
+  // A page of this site the tab showed before the app, one entry back in its history.
+  if (cameFrom) await page.goto(base + cameFrom);
   await page.goto(`${base}/graph/?g=example`);
   await page.waitForSelector('.react-flow__node');
   const stored = async (slug) => (await fetch(`${api}/graph/api/graphs/${slug}`)).json();
@@ -562,7 +564,7 @@ const toLogin = (route) => route.fulfill({ status: 302, headers: { location: 'ht
 const signedOutApi = async (route, call) => !call.includes('/graph/api/public/') && (await toLogin(route), true);
 
 test('Sign out shows only when signed in, clears the saved graphs, ends the session and lands on the public graphs', async (t) => {
-  const { page, errors, net } = await openApp(t);
+  const { page, errors, net } = await openApp(t, { cameFrom: '/graph/public?from=before' });
   const signOut = page.getByRole('button', { name: 'Sign out' });
   await signOut.waitFor();
   assert.equal(await signOut.getAttribute('title'), 'Signed in as owner@example.test');
@@ -589,10 +591,14 @@ test('Sign out shows only when signed in, clears the saved graphs, ends the sess
   // Signed out, the public page's way back is Sign in, which goes through /graph/signin to /graph.
   assert.equal(await page.getByRole('link', { name: 'Sign in' }).getAttribute('href'), '/graph/signin');
 
-  // The logout replaced /graph in the tab's history: Back does not bring the graph back.
+  // The logout replaced /graph in the tab's history: Back skips the app and returns to the page
+  // the tab showed before it, signed out. (The reload of a page restored from the back/forward
+  // cache cannot be shown here: Playwright's Chromium turns that cache off.)
   const app = page.url().replace(/public$/, '');
   await page.goBack();
-  assert.equal(await page.locator('.react-flow__node').count(), 0);
+  assert.match(page.url(), /\/graph\/public\?from=before$/);
+  await page.getByRole('link', { name: 'Sign in' }).waitFor();
+  assert.equal(await page.getByRole('combobox', { name: 'Graph', exact: true }).count(), 0, 'not the app, whose picker lists the private graphs');
 
   // Back on the app with no session: no Sign out, and no graph from the saved copy.
   await page.goto(app);
