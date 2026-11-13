@@ -165,8 +165,9 @@ async def get_version(db, slug: str, n: int) -> Reply:
 
 
 async def export(db, now: float) -> Reply:
+    items = await store.read_live_items(db)
     graphs = [
-        (row["slug"], row["title"], store.canvas_of(await store.read_items(db, row["slug"])))
+        (row["slug"], row["title"], store.canvas_of(items.get(row["slug"], [])))
         for row in await store.read_graphs(db, trashed=False)
     ]
     day = iso(now)[:10]

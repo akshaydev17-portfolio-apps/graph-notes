@@ -232,6 +232,13 @@ class ExportTest(unittest.TestCase):
         for missing in ("img/chart.png", "../../etc/passwd.md", "/abs.md"):
             self.assertIn(missing, readme)
 
+    def test_many_graphs_export_in_a_fixed_number_of_queries(self):
+        for i in range(60):
+            call(self.db, "POST", "/graph/api/graphs", {"slug": f"g{i}", "title": f"G {i}"})
+        self.db.log.clear()
+        self.assertEqual(len([n for n in self.unzip() if n.endswith(".canvas")]), 62)
+        self.assertLess(len(self.db.log), 5, "queries for the export")
+
     def test_trashed_graphs_are_left_out(self):
         call(self.db, "DELETE", "/graph/api/graphs/example")
         self.assertNotIn("graph-notes/example.canvas", self.unzip())

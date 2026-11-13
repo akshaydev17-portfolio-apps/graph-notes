@@ -140,6 +140,19 @@ async def read_items(db, slug: str, at: int | None = None) -> list[Item]:
     return [_item(r) for r in (await statement.all()).results]
 
 
+async def read_live_items(db) -> dict[str, list[Item]]:
+    """Every live graph's current rows in one query (one per graph would run into D1's
+    50-queries-per-request cap on the Free plan once there are dozens of graphs)."""
+    rows = (await db.prepare(
+        "SELECT i.graph_slug, i.kind, i.item_id, i.ord, i.json FROM canvas_items i "
+        "JOIN canvas_graphs g ON g.slug = i.graph_slug WHERE i.until IS NULL AND g.deleted_at IS NULL"
+    ).all()).results
+    out: dict[str, list[Item]] = {}
+    for r in rows:
+        out.setdefault(r["graph_slug"], []).append(_item(r))
+    return out
+
+
 async def read_graph(db, slug: str) -> dict | None:
     """The graph's row with its head version's details, trashed or not."""
     return await db.prepare(f"{_GRAPH} WHERE g.slug = ?").bind(slug).first()
