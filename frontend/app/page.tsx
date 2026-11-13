@@ -64,7 +64,7 @@ const NEW_CARDS: Record<NewCard, { type: CanvasNode['type']; width: number; heig
 type Sync = 'loading' | 'fresh' | Exclude<Fresh<unknown>['kind'], 'ok'>;
 type Panel = 'clusters' | 'history' | 'trash' | null;
 type Dialog = 'new' | 'rename' | 'trash' | null;
-type Notice = { text: string; undo?: () => void } | null;
+type Notice = { text: string; trashed?: string } | null; // trashed: the slug Undo brings back
 
 function remembered(): string | null {
   try {
@@ -165,6 +165,7 @@ export default function Page() {
       if (fresh.kind === 'ok') {
         const graphs = fresh.data.graphs;
         setList(graphs);
+        if (graphs.length === 0) setSync('fresh');
         setSlug((s) => {
           if (s && graphs.some((g) => g.slug === s)) return s;
           const choice = chooseOnLoad(graphs);
@@ -384,7 +385,7 @@ export default function Page() {
     setData(null);
     if (rest[0]) openGraph(rest[0].slug);
     else setSlug(null);
-    setNotice({ text: `Moved “${title}” to the trash.`, undo: () => void restoreFromTrash(gone) });
+    setNotice({ text: `Moved “${title}” to the trash.`, trashed: gone });
     return null;
   };
 
@@ -444,6 +445,7 @@ export default function Page() {
   };
 
   const note = graph?.nodes.find((n) => n.id === openNote) ?? null;
+  const trashed = notice?.trashed;
   const version = data?.slug === slug ? data?.version : null;
   const date = formatDate(savedAt(version));
   const status = editor?.status;
@@ -528,10 +530,10 @@ export default function Page() {
           {notice && (
             <span className="badge">
               {notice.text}
-              {notice.undo && (
+              {trashed && (
                 <>
                   {' '}
-                  <button className="link" onClick={() => { notice.undo?.(); setNotice(null); }}>Undo</button>
+                  <button className="link" onClick={() => { void restoreFromTrash(trashed); setNotice(null); }}>Undo</button>
                 </>
               )}
               <button className="badge-close" aria-label="Dismiss" onClick={() => setNotice(null)}>×</button>
