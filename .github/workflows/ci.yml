@@ -67,15 +67,9 @@ jobs:
 
       # The deploy jobs' Access check (.github/scripts/access_check.py) against
       # fixture app lists: today's config and the planned public Bypass pass,
-      # every widening is refused, and the audience and owner it reports.
+      # every widening is refused, and the audience it reports.
       - name: Access check — fixtures
         run: python3 -B .github/scripts/test_access_check.py
-
-      # The canvas files still waiting to be imported (see "Import canvas files"
-      # below): one that would not import fails here, before anything reaches D1.
-      - name: Canvas — validate every .canvas file
-        working-directory: backend
-        run: python3 ingest.py --check ../canvas
 
       # ── frontend ─────────────────────────────────────────────────────────
       - uses: actions/setup-node@v4
@@ -171,8 +165,7 @@ jobs:
       # runners with a bare 403 instead of the login redirect. The token needs
       # "Access: Apps and Policies · Read" (docs/deploy.md §D). It also outputs
       # the /graph application's audience tag (the API Worker verifies assertions
-      # against it) and the one email its Allow policy includes, the site owner,
-      # who owns the imported canvases (masked in the log).
+      # against it).
       - uses: actions/checkout@v6
 
       - name: Check the path is behind Cloudflare Access
@@ -191,20 +184,6 @@ jobs:
             exit 1
           fi
           echo "The API Worker will verify signed-in requests for audience $ACCESS_AUD."
-
-      # The imported canvases belong to the site owner: the one email the /graph
-      # Access policy allows, as the check above read it (never committed here).
-      # With none, or several, there is nobody to own them, so refuse rather
-      # than guess (docs/deploy.md §E).
-      - name: Check the site owner's email is known
-        env:
-          SITE_OWNER: ${{ steps.access.outputs.owner }}
-        run: |
-          if [ -z "$SITE_OWNER" ]; then
-            echo "::error::The Allow policy on the /graph Access application does not include exactly one email, so the imported graphs would have no owner. Refusing to deploy (docs/deploy.md §E)."
-            exit 1
-          fi
-          echo "The imported graphs will be owned by the site owner's Access email (masked)."
 
       - uses: astral-sh/setup-uv@v6
 
@@ -271,7 +250,9 @@ jobs:
       # Migrations before the deploy: the new Worker may depend on a table the
       # old one never created. `migrations apply` is idempotent — it applies
       # only what the d1_migrations table says is outstanding — so this is safe
-      # to run on every push.
+      # to run on every push. 0003 drops the v1 tables only once every graph
+      # they hold is in the master copy, and otherwise fails here, before the
+      # Worker deploy (backend/migrations/0003_drop_v1_mirror.sql).
       #
       # Plain `wrangler`, not `pywrangler`: D1 has nothing to do with the
       # Worker's runtime, and pywrangler wraps wrangler for the Python build.
@@ -281,34 +262,6 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: ../frontend/node_modules/.bin/wrangler d1 migrations apply graph-notes --remote
-
-      # Since v1.5 D1 is the master copy and the web app edits it; the canvas files
-      # are only imported, once. Each canvas becomes a graph only when D1 has never
-      # had its slug, so a graph edited or trashed in the web app is never touched
-      # and every later run changes nothing (backend/graph_notes/ingest_sql.py).
-      - name: Import canvas files D1 does not have yet
-        working-directory: backend
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          SITE_OWNER: ${{ steps.access.outputs.owner }}
-        run: |
-          python3 ingest.py --import ../canvas --sha "$GITHUB_SHA" \
-            --date "$(git log -1 --format=%cI "$GITHUB_SHA")" --owner "$SITE_OWNER" > import.sql
-          ../frontend/node_modules/.bin/wrangler d1 execute graph-notes --remote --file import.sql --yes
-
-      # Refuses to deploy unless D1's imported copy of every canvas file equals the
-      # file, which is what lets the files be retired. A file edited after its import
-      # fails here with the reason: canvas files no longer publish.
-      - name: Verify D1 holds every canvas file as imported
-        working-directory: backend
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          ../frontend/node_modules/.bin/wrangler d1 execute graph-notes --remote --json \
-            --command "$(python3 ingest.py --verify-query)" > d1.json
-          python3 ingest.py --verify ../canvas --d1 d1.json
 
       - name: Deploy the Worker
         working-directory: backend

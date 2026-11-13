@@ -36,17 +36,12 @@ export type GraphEdge = {
 };
 
 export type Cluster = { name: string; color: string | null; source: 'tag' | 'group' | 'both'; members: string[] };
-/**
- * A saved version. A copy cached by the v1 app (before D1 became the master copy)
- * has only `commit_sha` and `committed_at`; the API still sends both for that app.
- */
+/** A saved version. Another owner's public graph has only `n` and `saved_at` (no email). */
 export type Version = {
   n?: number;
   saved_at?: string;
   saved_by?: string;
   action?: string;
-  commit_sha?: string;
-  committed_at?: string;
 };
 export type Graph = {
   slug: string;
@@ -69,11 +64,6 @@ export type GraphSummary = {
   mine?: boolean;
   visibility?: Visibility;
 };
-
-/** When a version was saved, from either shape. */
-export function savedAt(version: Version | null | undefined): string | undefined {
-  return version?.saved_at ?? version?.committed_at;
-}
 
 export type Rect = { x: number; y: number; width: number; height: number };
 

@@ -1,4 +1,4 @@
-"""Shared by the backend tests: a migrated SQLite D1, the repo's canvases, and requests
+"""Shared by the backend tests: a migrated SQLite D1, the fixture canvases, and requests
 signed the way Cloudflare Access signs them (dev_access.py), sent through ``serve``.
 """
 
@@ -16,13 +16,12 @@ from dev_access import claims_for, jwks, mint, shared_key  # noqa: E402
 from graph_notes.api import ApiRequest, Reply, serve  # noqa: E402
 from graph_notes.auth import AccessConfig, KeyCache  # noqa: E402
 from graph_notes.sqlite_binding import SqliteD1  # noqa: E402
-from ingest import import_script, load_canvases  # noqa: E402
+from local_server import fixture_canvases, seed  # noqa: E402
 
-CANVAS_DIR = BACKEND.parent / "canvas"
 TEAM = "shiny-moon-test.cloudflareaccess.com"
 AUD = "aud-graph-notes"
 ORIGIN = "https://akshayprabhakant.com"
-EMAIL = "owner@example.com"       # the site owner: owns the imported graphs
+EMAIL = "owner@example.com"       # the site owner: owns the seeded graphs
 OTHER = "someone.else@example.com"  # a second signed-in user
 NOW = 1_794_600_000.0  # 2026-11-13T20:00:00Z
 ACCESS = AccessConfig(TEAM, frozenset({AUD}), frozenset({ORIGIN}))
@@ -49,15 +48,10 @@ def fresh_db() -> SqliteD1:
     return db
 
 
-def repo_canvases() -> dict[str, dict]:
-    canvases, errors = load_canvases(CANVAS_DIR)
-    assert errors == [], errors
-    return canvases
-
-
-def imported_db(canvases: dict[str, dict] | None = None) -> SqliteD1:
+def seeded_db() -> SqliteD1:
+    """The fixture canvases as EMAIL's private graphs, each at version 1."""
     db = fresh_db()
-    db.executescript(import_script(canvases or repo_canvases(), "abc123", "2026-11-01T10:00:00Z", EMAIL))
+    run(seed(db, fixture_canvases(), EMAIL, "2026-11-01T10:00:00Z"))
     return db
 
 

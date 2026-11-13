@@ -1,7 +1,7 @@
 """Owners and visibility: a graph is its owner's alone unless they make it public,
 and a public graph is readable by anyone, signed in or not, without any email in it.
 
-Two signed-in users: EMAIL (the site owner, who owns the imported graphs) and
+Two signed-in users: EMAIL (the site owner, who owns the seeded graphs) and
 OTHER. "Signed out" is a request with no Access assertion, as the public pages
 make once the Access Bypass is in place.
 
@@ -15,9 +15,9 @@ import json
 import unittest
 import zipfile
 
-from support import OTHER, call, imported_db, repo_canvases
+from support import OTHER, call, fixture_canvases, seeded_db
 
-A_GRAPH = "example"  # imported, so EMAIL's
+A_GRAPH = "example"  # seeded, so EMAIL's
 OWNER_ROUTES = [
     ("GET", "/graph/api/graphs/{slug}", None),
     ("GET", "/graph/api/graphs/{slug}/versions", None),
@@ -36,15 +36,15 @@ def emails_in(value: object) -> bool:
 
 class TwoUsersTest(unittest.TestCase):
     def setUp(self):
-        self.db = imported_db()
+        self.db = seeded_db()
 
     def as_other(self, method, path, body=None):
         return call(self.db, method, path, body, as_user=OTHER)
 
-    def test_the_imported_graphs_belong_to_the_site_owner_and_are_private(self):
+    def test_the_seeded_graphs_belong_to_the_site_owner_and_are_private(self):
         graphs = call(self.db, "GET", "/graph/api/graphs").body["graphs"]
         self.assertEqual({(g["slug"], g["mine"], g["visibility"]) for g in graphs},
-                         {(slug, True, "private") for slug in repo_canvases()})
+                         {(slug, True, "private") for slug in fixture_canvases()})
         self.assertEqual(self.as_other("GET", "/graph/api/graphs").body["graphs"], [])
 
     def test_the_signed_in_list_names_its_caller_and_the_public_list_names_no_one(self):
@@ -94,7 +94,7 @@ class TwoUsersTest(unittest.TestCase):
 
 class VisibilityTest(unittest.TestCase):
     def setUp(self):
-        self.db = imported_db()
+        self.db = seeded_db()
 
     def publish(self, base=1, visibility="public", **kwargs):
         return call(self.db, "POST", f"/graph/api/graphs/{A_GRAPH}/visibility", {"base": base, "visibility": visibility}, **kwargs)
@@ -107,7 +107,7 @@ class VisibilityTest(unittest.TestCase):
                          ("private", 3, "unpublish"))
         history = call(self.db, "GET", f"/graph/api/graphs/{A_GRAPH}/versions").body["versions"]
         self.assertEqual([(v["n"], v["action"], v["note"]) for v in history],
-                         [(3, "unpublish", "made private"), (2, "publish", "made public"), (1, "import", f"canvas/{A_GRAPH}.canvas at abc123")])
+                         [(3, "unpublish", "made private"), (2, "publish", "made public"), (1, "create", None)])
 
     def test_only_the_owner_changes_visibility_and_stale_or_bad_requests_are_refused(self):
         self.assertEqual(self.publish(as_user=OTHER).status, 404)
@@ -126,7 +126,7 @@ class VisibilityTest(unittest.TestCase):
         self.assertEqual(list(listed), [A_GRAPH])
         self.assertEqual((listed[A_GRAPH]["mine"], listed[A_GRAPH]["visibility"]), (False, "public"))
         graph = call(self.db, "GET", f"/graph/api/graphs/{A_GRAPH}", as_user=OTHER).body
-        self.assertEqual(graph["canvas"], repo_canvases()[A_GRAPH])
+        self.assertEqual(graph["canvas"], fixture_canvases()[A_GRAPH])
         self.assertFalse(emails_in(graph), "no owner or saved_by email")
         self.assertNotIn("nodes", graph, "the v1 app's fields are the owner's only")
         for method, path, body in OWNER_ROUTES[1:]:
@@ -136,7 +136,7 @@ class VisibilityTest(unittest.TestCase):
 
 class SignedOutTest(unittest.TestCase):
     def setUp(self):
-        self.db = imported_db()
+        self.db = seeded_db()
         call(self.db, "POST", "/graph/api/graphs/example/visibility", {"base": 1, "visibility": "public"})
         call(self.db, "POST", "/graph/api/graphs", {"slug": "secret", "title": "Secret"}, as_user=OTHER)
 
@@ -148,7 +148,7 @@ class SignedOutTest(unittest.TestCase):
         self.assertEqual(listing.status, 200)
         self.assertEqual([(g["slug"], g["title"], g["visibility"]) for g in listing.body["graphs"]], [("example", "Example", "public")])
         graph = self.get("/graph/api/public/graphs/example")
-        self.assertEqual((graph.status, graph.body["canvas"]), (200, repo_canvases()["example"]))
+        self.assertEqual((graph.status, graph.body["canvas"]), (200, fixture_canvases()["example"]))
         self.assertFalse(emails_in(listing.body) or emails_in(graph.body))
         self.assertEqual(set(graph.body), {"slug", "title", "mine", "visibility", "version", "canvas"})
         self.assertEqual(set(graph.body["version"]), {"n", "saved_at"})
@@ -170,7 +170,7 @@ class SignedOutTest(unittest.TestCase):
         self.assertEqual(self.get("/graph/api/public/graphs/example").status, 404)
 
     def test_the_public_api_serves_only_the_current_version(self):
-        canvas = json.loads(json.dumps(repo_canvases()["example"]))
+        canvas = json.loads(json.dumps(fixture_canvases()["example"]))
         canvas["nodes"][0]["label"] = "Changed"
         call(self.db, "PUT", "/graph/api/graphs/example", {"base": 2, "canvas": canvas})
         self.assertEqual(self.get("/graph/api/public/graphs/example").body["canvas"]["nodes"][0]["label"], "Changed")

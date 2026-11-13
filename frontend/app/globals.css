@@ -271,9 +271,11 @@ textarea.input { resize: vertical; min-height: 120px; font-family: var(--font-mo
   .banner { margin: 0 12px 8px; font-size: 13px; }
   textarea.input { min-height: 96px; height: 110px; }
 }
-/* The narrowest phones (360px is common): tighter tools and gaps, so the edit toolbar still
-   fits the canvas whole. */
+/* The narrowest phones (320px to 380px): tighter tools, gaps and separators, so the edit
+   toolbar still fits the canvas whole, without scrolling, down to 320px. */
 @media (max-width: 380px) {
-  .edit-toolbar { gap: 2px; }
-  .tool { padding: 6px; }
+  .edit-toolbar { gap: 1px; padding: 3px; }
+  .tool { padding: 6px 5px; gap: 2px; }
+  .tool.icon { padding: 6px 5px; }
+  .tool-sep { margin: 4px 1px; }
 }

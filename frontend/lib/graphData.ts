@@ -15,16 +15,12 @@
  * before a fresh list has done that (loadGraphList).
  */
 import { drawn, type CanvasDoc } from './canvas.ts';
-import type { Cluster, Graph, GraphEdge, GraphNode, GraphSummary, Version, Visibility } from './graph.ts';
+import type { Graph, GraphSummary, Version, Visibility } from './graph.ts';
 
 export const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? '';
 const DATA_CACHE = 'graph-data-v1';
 
-/**
- * `GET /graph/api/graphs/<slug>`: the raw canvas, which this app draws from. The
- * nodes/edges/clusters beside it are for the v1 app, and are all a copy that app
- * cached has (no `canvas`), so such a copy is drawn from them.
- */
+/** `GET /graph/api/graphs/<slug>`: the graph's summary and its raw canvas, which this app draws from. */
 export type GraphResponse = {
   slug: string;
   title: string;
@@ -33,18 +29,14 @@ export type GraphResponse = {
   /** False for another owner's public graph, which this reader may only view. */
   mine?: boolean;
   visibility?: Visibility;
-  canvas?: CanvasDoc;
-  nodes?: GraphNode[];
-  edges?: GraphEdge[];
-  clusters?: Cluster[];
+  canvas: CanvasDoc;
 };
 
 /** `GET /graph/api/graphs`: the reader's own graphs, then others' public ones; `me` is the reader. */
 export type GraphList = { graphs: GraphSummary[]; me?: string };
 
 export function toGraph(res: GraphResponse): Graph {
-  const parts = res.canvas ? drawn(res.canvas) : { nodes: res.nodes ?? [], edges: res.edges ?? [], clusters: res.clusters ?? [] };
-  return { slug: res.slug, title: res.title, version: res.version, ...parts };
+  return { slug: res.slug, title: res.title, version: res.version, ...drawn(res.canvas) };
 }
 
 export type Fresh<T> =
@@ -116,6 +108,16 @@ export async function fetchFresh<T>(url: string): Promise<Fresh<T>> {
   const cache = await openCache();
   await cache?.put(url, new Response(text, { headers: { 'content-type': 'application/json' } }));
   return { kind: 'ok', data };
+}
+
+/**
+ * The saved copy of a graph, or null. A copy the v1 app saved (before D1 became the
+ * master copy) has no canvas, so there is nothing to draw it from: it reads as no
+ * copy, and the next fresh fetch replaces it.
+ */
+export async function readCachedGraph(slug: string): Promise<GraphResponse | null> {
+  const cached = await readCached<GraphResponse>(graphUrl(slug));
+  return cached && cached.slug === slug && cached.canvas ? cached : null;
 }
 
 /** Puts a graph the editor just saved into the offline copy, as if freshly fetched. */

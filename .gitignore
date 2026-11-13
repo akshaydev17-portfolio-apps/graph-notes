@@ -12,9 +12,6 @@ __pycache__/
 *.db
 .superpowers/
 
-# canvas import and its check (generated in CI)
-backend/import.sql
-backend/d1.json
 .claude/
 
 # written by pywrangler (dev, deploy)

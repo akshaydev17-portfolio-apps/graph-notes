@@ -24,7 +24,7 @@ import {
   type CanvasNode,
 } from './canvas.ts';
 
-const EXAMPLE = JSON.parse(readFileSync(new URL('../../canvas/example.canvas', import.meta.url), 'utf8')) as CanvasDoc;
+const EXAMPLE = JSON.parse(readFileSync(new URL('../../backend/test/fixtures/example.canvas', import.meta.url), 'utf8')) as CanvasDoc;
 
 const card = (id: string, x = 0, y = 0, extra: Record<string, unknown> = {}): CanvasNode => ({
   id, type: 'text', text: '', x, y, width: 100, height: 50, ...extra,

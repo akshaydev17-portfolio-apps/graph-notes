@@ -14,7 +14,7 @@ graph's existence is never revealed to anyone but its owner.
     GET    /graph/api/public/graphs                 {graphs: [public summary]}       anyone
     GET    /graph/api/public/graphs/<slug>          public summary + canvas          anyone; public graphs only
     GET    /graph/api/graphs                        {graphs: [summary], me}  mine, then others' public ones; me: the caller
-    GET    /graph/api/graphs/<slug>                 summary + canvas (+ the v1 viewer's fields, mine only)
+    GET    /graph/api/graphs/<slug>                 summary + canvas
     GET    /graph/api/graphs/<slug>/versions        {versions: [...]} newest first; ?before=&limit=   mine only
     GET    /graph/api/graphs/<slug>/versions/<n>    {slug, title, version, canvas}                     mine only
     GET    /graph/api/trash                         {graphs: [summary]}                                mine only
@@ -41,7 +41,7 @@ from datetime import datetime, timezone
 
 from . import store
 from .auth import AccessConfig, KeyCache, Refusal, authenticate, write_problem
-from .canvas import canvas_rows, validate_canvas
+from .canvas import validate_canvas
 from .export import export_zip
 
 PREFIX = "/graph/api"
@@ -80,17 +80,9 @@ def error(status: int, message: str, **extra) -> Reply:
 
 # ── shapes ─────────────────────────────────────────────────────────────────
 
-def version_json(row: dict, n: int | None = None) -> dict:
-    n = row["head"] if n is None else n
-    return {
-        "n": n,
-        "saved_at": row["saved_at"],
-        "saved_by": row["saved_by"],
-        "action": row["action"],
-        # The v1 app compares and shows these; they go once no installed app is on v1.
-        "commit_sha": f"v{n}",
-        "committed_at": row["saved_at"],
-    }
+def version_json(row: dict) -> dict:
+    """The head version of a graph row (read with its version's columns)."""
+    return {"n": row["head"], "saved_at": row["saved_at"], "saved_by": row["saved_by"], "action": row["action"]}
 
 
 def public_summary(row: dict) -> dict:
@@ -105,42 +97,6 @@ def summary(row: dict, who: str) -> dict:
         return public_summary(row)
     return {"slug": row["slug"], "title": row["title"], "mine": True, "visibility": row["visibility"],
             "version": version_json(row), "deleted_at": row["deleted_at"]}
-
-
-def node_json(row: dict) -> dict:
-    return {
-        "id": row["id"], "type": row["type"], "text": row["text"], "file": row["file"], "url": row["url"],
-        "label": row["label"], "x": row["x"], "y": row["y"], "width": row["width"], "height": row["height"],
-        "color": row["color"], "collapsed": bool(row["collapsed"]), "style": json.loads(row["style_json"] or "{}"),
-    }
-
-
-def edge_json(row: dict) -> dict:
-    return {
-        "id": row["id"], "from": row["from_node"], "to": row["to_node"], "from_side": row["from_side"],
-        "to_side": row["to_side"], "from_end": row["from_end"], "to_end": row["to_end"], "label": row["label"],
-        "color": row["color"], "style": json.loads(row["style_json"] or "{}"),
-    }
-
-
-def clusters_json(cluster_rows: list[dict], membership_rows: list[dict]) -> list[dict]:
-    members: dict[str, list[str]] = {}
-    for m in membership_rows:
-        members.setdefault(m["cluster_name"], []).append(m["node_id"])
-    return [
-        {"name": c["name"], "color": c["color"], "source": c["source"], "members": members.get(c["name"], [])}
-        for c in cluster_rows
-    ]
-
-
-def v1_fields(slug: str, canvas: dict) -> dict:
-    """What the v1 app draws from: nodes/edges/clusters derived server-side."""
-    rows = canvas_rows(slug, canvas)
-    return {
-        "nodes": [node_json(r) for r in sorted(rows["nodes"], key=lambda r: r["id"])],
-        "edges": [edge_json(r) for r in sorted(rows["edges"], key=lambda r: r["id"])],
-        "clusters": clusters_json(rows["clusters"], rows["node_clusters"]),
-    }
 
 
 # ── reads ──────────────────────────────────────────────────────────────────
@@ -176,10 +132,7 @@ async def get_graph(db, slug: str, who: str) -> Reply:
         if row is not None and row["owner"] == who:
             return error(404, f"'{slug}' is in the trash", deleted_at=row["deleted_at"])
         return not_found(slug)
-    canvas = store.canvas_of(await store.read_items(db, slug))
-    if row["owner"] != who:
-        return Reply(200, {**public_summary(row), "canvas": canvas})
-    return Reply(200, {**summary(row, who), "canvas": canvas, **v1_fields(slug, canvas)})
+    return Reply(200, {**summary(row, who), "canvas": store.canvas_of(await store.read_items(db, slug))})
 
 
 async def list_versions(db, slug: str, who: str, query: dict[str, str]) -> Reply:
