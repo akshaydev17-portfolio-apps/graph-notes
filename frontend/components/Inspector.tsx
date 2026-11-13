@@ -107,7 +107,13 @@ function NodeFields({ node, onChange }: { node: CanvasNode; onChange: (patch: Pa
       )}
       {node.type === 'link' && (
         <Field label="Link">
-          <input className="input" type="url" value={String(node.url ?? '')} onChange={(e) => onChange({ url: e.target.value }, `url:${node.id}`)} />
+          <input
+            className="input"
+            type="url"
+            value={String(node.url ?? '')}
+            autoFocus={node.url === 'https://'}
+            onChange={(e) => onChange({ url: e.target.value }, `url:${node.id}`)}
+          />
         </Field>
       )}
       {node.type === 'file' && (

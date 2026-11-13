@@ -245,21 +245,29 @@ function FocusCluster({ graph, focus, hidden }: { graph: Graph; focus: { name: s
 }
 
 /**
- * On a phone the inspector is a sheet over the lower part of the canvas: when a card
- * is selected there, pan so it sits in the strip above the sheet.
+ * Pans to a newly selected card that is out of sight: off screen (a card just added
+ * where there was room), or under the inspector, which covers the right of the canvas
+ * on wide screens and its lower part (a sheet) on phones.
  */
 function KeepSelectionInView({ graph, selected, editing }: { graph: Graph; selected: string | null; editing: boolean }) {
   const flow = useReactFlow();
   useEffect(() => {
-    if (!editing || !selected || !window.matchMedia('(max-width: 640px)').matches) return;
     const node = graph.nodes.find((n) => n.id === selected);
     const pane = document.querySelector('.react-flow')?.getBoundingClientRect();
-    if (!node || !pane) return;
+    if (!editing || !node || !pane) return;
+    const phone = window.matchMedia('(max-width: 640px)').matches;
+    // The part of the canvas the inspector and the edit toolbar leave visible, in pane pixels.
+    const view = phone
+      ? { left: 0, top: 64, right: pane.width, bottom: pane.height * 0.38 }
+      : { left: 0, top: 64, right: Math.max(pane.width - 344, pane.width / 2), bottom: pane.height };
     const zoom = flow.getZoom();
-    const top = flow.flowToScreenPosition({ x: node.x, y: node.y }).y - pane.top;
-    const visible = pane.height * 0.38; // above the sheet (60% of the canvas) with a margin
-    if (top > 8 && top + node.height * zoom < visible) return;
-    flow.setCenter(node.x + node.width / 2, node.y + node.height / 2 + (pane.height * 0.3) / zoom, { zoom, duration: 300 });
+    const at = flow.flowToScreenPosition({ x: node.x, y: node.y });
+    const box = { left: at.x - pane.left, top: at.y - pane.top, right: at.x - pane.left + node.width * zoom, bottom: at.y - pane.top + node.height * zoom };
+    if (box.left >= view.left && box.top >= view.top && box.right <= view.right && box.bottom <= view.bottom) return;
+    // Centre the card in the visible part: offset from the pane's centre, in flow units.
+    const dx = (pane.width / 2 - (view.left + view.right) / 2) / zoom;
+    const dy = (pane.height / 2 - (view.top + view.bottom) / 2) / zoom;
+    flow.setCenter(node.x + node.width / 2 + dx, node.y + node.height / 2 + dy, { zoom, duration: 300 });
     // Only a newly selected card moves the view.
   }, [selected, editing, flow]);
   return null;
@@ -409,6 +417,7 @@ export function GraphView(props: {
       onDoubleClick={onDoubleClick}
       onNodeClick={(_, node) => !editing && node.type === 'note' && props.onOpenNote(node.id)}
       fitView
+      fitViewOptions={{ maxZoom: 1 }}
       minZoom={0.05}
       maxZoom={3}
       proOptions={{ hideAttribution: true }}
