@@ -12,13 +12,21 @@
  * The copy only ever holds graphs the signed-in reader may read: a 404 drops the
  * copy it was asked about, and each fresh list drops every graph it no longer offers
  * (all of them when someone else filled the copy). Online, nothing saved is drawn
- * before a fresh list has done that (loadGraphList).
+ * before a fresh list has done that (loadGraphList). Once sign-out begins, nothing
+ * more is saved (setSavingForOffline), so a download still on its way cannot put a
+ * graph back into the copy sign-out cleared.
  */
 import { drawn, type CanvasDoc } from './canvas.ts';
 import type { Graph, GraphSummary, Version, Visibility } from './graph.ts';
 
 export const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? '';
 const DATA_CACHE = 'graph-data-v1';
+let saving = true;
+
+/** Whether the offline copy takes new graphs: off once sign-out begins, as it is clearing the copy. */
+export function setSavingForOffline(on: boolean): void {
+  saving = on;
+}
 
 /** `GET /graph/api/graphs/<slug>`: the graph's summary and its raw canvas, which this app draws from. */
 export type GraphResponse = {
@@ -66,6 +74,13 @@ async function openCache(): Promise<Cache | null> {
   }
 }
 
+/** Puts a JSON body into the offline copy under `url`, unless sign-out has begun. */
+async function saveCopy(url: string, json: string): Promise<void> {
+  const cache = saving ? await openCache() : null;
+  if (!saving) return;
+  await cache?.put(url, new Response(json, { headers: { 'content-type': 'application/json' } })).catch(() => undefined);
+}
+
 export async function readCached<T>(url: string): Promise<T | null> {
   const cache = await openCache();
   const hit = await cache?.match(url);
@@ -105,8 +120,7 @@ export async function fetchFresh<T>(url: string): Promise<Fresh<T>> {
       ? { kind: 'signin' }
       : { kind: 'error', message: 'unreadable response' };
   }
-  const cache = await openCache();
-  await cache?.put(url, new Response(text, { headers: { 'content-type': 'application/json' } }));
+  await saveCopy(url, text);
   return { kind: 'ok', data };
 }
 
@@ -122,10 +136,7 @@ export async function readCachedGraph(slug: string): Promise<GraphResponse | nul
 
 /** Puts a graph the editor just saved into the offline copy, as if freshly fetched. */
 export async function cacheGraph(res: GraphResponse): Promise<void> {
-  const cache = await openCache();
-  await cache
-    ?.put(graphUrl(res.slug), new Response(JSON.stringify(res), { headers: { 'content-type': 'application/json' } }))
-    .catch(() => undefined);
+  await saveCopy(graphUrl(res.slug), JSON.stringify(res));
 }
 
 /**

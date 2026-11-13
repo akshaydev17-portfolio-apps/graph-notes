@@ -11,16 +11,16 @@
  * /graph/api/ response one of them holds (none do today) goes too, apart from
  * the public routes'.
  *
- * Access's logout endpoint has no return target, so a top-level navigation to
- * it leaves the reader on Cloudflare's sign-in page. The page asks it in the
- * background instead (a same-origin fetch still has its Set-Cookie applied),
- * then checks the session really ended by asking for the reader's list: Access
- * answers a signed-out request with a redirect to its login. Only then does the
- * reader land on the public graphs. When the check cannot say (still signed
- * in, or no answer), it falls back to the full navigation to the logout URL,
- * which always ends the session.
+ * Then the page leaves for Access's logout URL. Cloudflare's session management
+ * docs ("Log out as a user", https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/session-management/,
+ * read 2026-11-13) say a visit to `<app-domain>/cdn-cgi/access/logout` revokes the
+ * session across all applications, and that a `returnTo` query parameter (an
+ * application domain in the same Access account, URL-encoded) is where it sends
+ * the reader after. So it is a top-level navigation, not a background call, and
+ * it returns to the public graphs, whose bar confirms the session is gone
+ * (checkSession) before offering Sign in.
  */
-import { API_BASE, classifyResponse, graphsUrl } from './graphData.ts';
+import { API_BASE, classifyResponse, graphsUrl, setSavingForOffline } from './graphData.ts';
 
 /** The page's own local-storage keys all start with this. */
 export const STORAGE_PREFIX = 'graph-notes:';
@@ -28,8 +28,11 @@ export const STORAGE_PREFIX = 'graph-notes:';
 const DATA_CACHE = 'graph-data-v1';
 const PRIVATE_API = /^\/graph\/api\/(?!public(?:\/|$))/;
 
-export const LOGOUT_URL = `${API_BASE}/cdn-cgi/access/logout`;
-export const SIGNED_OUT_URL = '/graph/public';
+const LOGOUT_URL = `${API_BASE}/cdn-cgi/access/logout`;
+const SIGNED_OUT_PATH = '/graph/public';
+
+/** The logout URL that comes back to the public graphs on `origin`. */
+const logoutUrl = (origin: string) => `${LOGOUT_URL}?returnTo=${encodeURIComponent(origin + SIGNED_OUT_PATH)}`;
 
 /**
  * Drops everything this browser holds of the signed-in reader: the offline copy,
@@ -77,16 +80,9 @@ export async function checkSession(): Promise<'signed-in' | 'signed-out' | 'unkn
   return (res.headers.get('content-type') ?? '').includes('application/json') ? 'signed-in' : 'signed-out';
 }
 
-/** Clears this browser's copy of the reader's graphs, ends the session, and leaves for the public graphs. */
+/** Clears this browser's copy of the reader's graphs, then ends the session at Access, which returns to the public graphs. */
 export async function signOut(navigate: (url: string) => void = (url) => window.location.assign(url)): Promise<void> {
+  setSavingForOffline(false);
   await clearPrivateData();
-  try {
-    await fetch(LOGOUT_URL, { credentials: 'include', redirect: 'manual', cache: 'no-store' });
-  } catch {
-    // Leaving is the reader's intent; a failed call must not keep them here.
-  }
-  const session = await checkSession();
-  // A download the page started before the click may have saved a graph since.
-  await clearPrivateData();
-  navigate(session === 'signed-out' ? SIGNED_OUT_URL : LOGOUT_URL);
+  navigate(logoutUrl(window.location.origin));
 }

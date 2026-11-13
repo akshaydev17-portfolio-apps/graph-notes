@@ -143,7 +143,7 @@ export default function Page() {
   const [preview, setPreview] = useState<VersionDoc | null>(null);
   const [notice, setNotice] = useState<Notice>(null);
   const [listToken, setListToken] = useState(0);
-  // Who the list says is reading: set while signed in (or offline, from the saved list), when Sign out shows.
+  // Who a fresh list says is reading: set only while the server confirms a session, when Sign out shows.
   const [reader, setReader] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [graphToken, setGraphToken] = useState(0);
@@ -179,7 +179,7 @@ export default function Page() {
     (async () => {
       const { fresh, saved, anotherReader } = await loadGraphList();
       if (anotherReader) forget();
-      setReader(fresh.kind === 'ok' ? (fresh.data.me ?? null) : (saved?.me ?? null));
+      setReader(fresh.kind === 'ok' ? (fresh.data.me ?? null) : null);
       if (fresh.kind === 'ok') {
         const graphs = fresh.data.graphs;
         setList(graphs);
@@ -517,6 +517,7 @@ export default function Page() {
 
   const leave = async () => {
     if (!mayDiscard('signing out discards them. Sign out anyway?')) return;
+    ed.allowLeaving();
     setSigningOut(true);
     await signOut();
   };

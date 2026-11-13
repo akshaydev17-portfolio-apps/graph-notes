@@ -573,15 +573,17 @@ test('Sign out shows only when signed in, clears the saved graphs, ends the sess
   }));
   assert.ok((await eventually(saved, (s) => s.data > 0 && s.storage.length > 0)).data > 0, 'the visit saved graphs for offline');
 
-  // Access's logout clears its cookie; from then on it turns the API's private routes away.
+  // Access's logout clears its cookie, then sends the reader to its returnTo; from then on it turns the API's private routes away.
   let loggedOut = false;
-  await page.context().route('**/cdn-cgi/access/logout', (route) => {
+  await page.context().route('**/cdn-cgi/access/logout*', (route) => {
     loggedOut = true;
     net.instead = signedOutApi;
-    return route.fulfill({ status: 200, contentType: 'text/html', body: '<p>logged out</p>' });
+    const returnTo = new URL(route.request().url()).searchParams.get('returnTo');
+    return route.fulfill({ status: 302, headers: { location: returnTo } });
   });
   await signOut.click();
   await page.waitForURL(/\/graph\/public$/);
+  await page.getByRole('link', { name: 'Sign in' }).waitFor();
   assert.ok(loggedOut, 'the session was ended at Access');
   assert.deepEqual(await saved(), { data: 0, storage: [] });
   // Signed out, the public page's way back is Sign in, which goes through /graph/signin to /graph.

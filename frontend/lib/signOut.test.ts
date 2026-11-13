@@ -2,24 +2,25 @@
 //
 // Signing out, with the network on and off: Node has no Cache API or local storage,
 // so both are in-memory stand-ins holding several named caches, and `fetch` is a
-// stand-in for Access and the API.
+// stand-in for the API.
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 
-import { fetchFresh, graphUrl, graphsUrl, loadGraphList, publicGraphsUrl, readCachedGraph } from './graphData.ts';
-import { checkSession, clearPrivateData, LOGOUT_URL, SIGNED_OUT_URL, signOut, STORAGE_PREFIX } from './signOut.ts';
+import { cacheGraph, fetchFresh, graphUrl, graphsUrl, loadGraphList, publicGraphsUrl, readCachedGraph, setSavingForOffline, type GraphResponse } from './graphData.ts';
+import { checkSession, clearPrivateData, signOut, STORAGE_PREFIX } from './signOut.ts';
 
 const ORIGIN = 'https://example.test';
+/** Access's logout, told to come back to the public graphs (the `returnTo` its docs describe). */
+const LOGOUT_TO_PUBLIC = '/cdn-cgi/access/logout?returnTo=https%3A%2F%2Fexample.test%2Fgraph%2Fpublic';
 let caches: Map<string, Map<string, string>>;
 let storage: Map<string, string>;
 let online: boolean;
 let signedIn: boolean;
-let logoutWorks: boolean;
 let calls: string[];
 
 const href = (url: string) => new URL(url, ORIGIN).href;
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
-const graph = (slug: string) => ({ slug, title: slug, version: { n: 1 }, canvas: { nodes: [], edges: [] } });
+const graph = (slug: string): GraphResponse => ({ slug, title: slug, version: { n: 1 }, canvas: { nodes: [], edges: [] } });
 
 function cacheNamed(name: string) {
   if (!caches.has(name)) caches.set(name, new Map());
@@ -38,8 +39,9 @@ beforeEach(() => {
   storage = new Map();
   online = true;
   signedIn = true;
-  logoutWorks = true;
   calls = [];
+  setSavingForOffline(true);
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { location: { origin: ORIGIN } } });
   globalThis.caches = {
     open: async (name: string) => cacheNamed(name),
     delete: async (name: string) => caches.delete(name),
@@ -58,10 +60,6 @@ beforeEach(() => {
   globalThis.fetch = (async (input: string) => {
     calls.push(input);
     if (!online) throw new TypeError('Failed to fetch');
-    if (input === LOGOUT_URL) {
-      if (logoutWorks) signedIn = false;
-      return new Response(null, { status: 200 });
-    }
     if (input === publicGraphsUrl()) return json({ graphs: [] });
     // Access turns a signed-out request away with a redirect to its login.
     if (!signedIn) return { type: 'opaqueredirect', status: 0, ok: false, headers: new Headers() } as Response;
@@ -99,11 +97,10 @@ test('signing out leaves no private graph, list or remembered graph on the brows
   assert.equal(await readCachedGraph('secret'), null);
   assert.deepEqual(cachedUrls().sort(), [href('/graph/'), href(publicGraphsUrl())].sort());
   assert.deepEqual([...storage.entries()], [['another-app', 'kept']]);
-  assert.deepEqual(went, [SIGNED_OUT_URL]);
-  assert.ok(calls.includes(LOGOUT_URL), 'Access was asked to end the session');
+  assert.deepEqual(went, [LOGOUT_TO_PUBLIC], 'one navigation: through Access\'s logout, back to the public graphs');
 });
 
-test('offline, signing out still clears everything, then hands over to the logout navigation', async () => {
+test('offline, signing out still clears everything before the logout navigation', async () => {
   await visitSignedIn();
   online = false;
   const went: string[] = [];
@@ -111,18 +108,26 @@ test('offline, signing out still clears everything, then hands over to the logou
 
   assert.deepEqual(cachedUrls(), []);
   assert.equal(storage.size, 0);
-  assert.deepEqual(went, [LOGOUT_URL], 'the session could not be confirmed ended, so the full logout navigation follows');
+  assert.deepEqual(went, [LOGOUT_TO_PUBLIC]);
+  assert.ok(!calls.some((c) => c.includes('/cdn-cgi/')), 'the logout is a navigation, not a background call');
   // Offline, the next reader finds no saved list to draw.
   assert.equal((await loadGraphList()).saved, null);
 });
 
-test('when the background logout did not end the session, the reader is sent through the logout page', async () => {
+test('a graph download, or an editor save, finishing after Sign out began puts nothing back in the copy', async () => {
   await visitSignedIn();
-  logoutWorks = false;
-  const went: string[] = [];
-  await signOut((url) => went.push(url));
+  let answer!: (res: Response) => void;
+  const answered = new Promise<Response>((resolve) => (answer = resolve));
+  const before = globalThis.fetch;
+  globalThis.fetch = (async (input: string) => (input === graphUrl('late') ? answered : before(input))) as typeof fetch;
+  const download = fetchFresh(graphUrl('late'));
+
+  await signOut(() => undefined);
+  answer(json(graph('late')));
+  assert.equal((await download).kind, 'ok', 'the download itself went through');
+  await cacheGraph(graph('saved-late'));
+
   assert.deepEqual(cachedUrls(), []);
-  assert.deepEqual(went, [LOGOUT_URL]);
 });
 
 test('clearing works with no Cache API and with storage that throws', async () => {

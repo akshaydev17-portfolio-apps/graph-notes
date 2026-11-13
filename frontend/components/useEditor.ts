@@ -38,6 +38,7 @@ export function useEditor(source: GraphResponse | null, onSaved: (res: GraphResp
   current.current = editor;
   const saved = useRef(onSaved);
   saved.current = onSaved;
+  const leavingAllowed = useRef(false);
 
   // Take the server's copy for a new graph, or a newer version while nothing here is unsaved.
   useEffect(() => {
@@ -87,7 +88,7 @@ export function useEditor(source: GraphResponse | null, onSaved: (res: GraphResp
     const online = () => setEditor((e) => (e && e.status.kind === 'offline' ? retry(e) : e));
     const leaving = (event: BeforeUnloadEvent) => {
       const e = current.current;
-      if (e && (isDirty(e) || e.sending)) event.preventDefault();
+      if (!leavingAllowed.current && e && (isDirty(e) || e.sending)) event.preventDefault();
     };
     window.addEventListener('online', online);
     window.addEventListener('beforeunload', leaving);
@@ -108,6 +109,10 @@ export function useEditor(source: GraphResponse | null, onSaved: (res: GraphResp
     rename: (title: string) => update((e) => renamed(e, title)),
     retry: () => update(retry),
     keepMine: () => update(keptMine),
+    /** The reader already agreed to drop unsaved edits: leaving the page asks nothing more. */
+    allowLeaving: () => {
+      leavingAllowed.current = true;
+    },
     /** Conflict, "load theirs" (or any reload that should drop local edits). */
     reset: (res: GraphResponse) => {
       const n = versionNumber(res.version);
