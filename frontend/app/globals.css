@@ -271,3 +271,9 @@ textarea.input { resize: vertical; min-height: 120px; font-family: var(--font-mo
   .banner { margin: 0 12px 8px; font-size: 13px; }
   textarea.input { min-height: 96px; height: 110px; }
 }
+/* The narrowest phones (360px is common): tighter tools and gaps, so the edit toolbar still
+   fits the canvas whole. */
+@media (max-width: 380px) {
+  .edit-toolbar { gap: 2px; }
+  .tool { padding: 6px; }
+}

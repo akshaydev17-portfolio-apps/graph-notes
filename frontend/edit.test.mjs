@@ -55,7 +55,8 @@ async function start(t, command, args, options, ready) {
   if (!ready.test(log)) throw new Error(`${command} did not start:\n${log}`);
 }
 
-/** The app as an owner sees it: the page, the API behind it, and the errors the page raised. */
+/** The app as an owner sees it: the page, the API behind it, and the errors the page raised.
+ *  `phone` opens it on a phone, 390px wide unless it gives another width. */
 async function openApp(t, { phone = false } = {}) {
   const [port, inspector, apiPort] = [await freePort(), await freePort(), await freePort()];
   const base = `http://127.0.0.1:${port}`;
@@ -74,7 +75,7 @@ async function openApp(t, { phone = false } = {}) {
   const browser = await chromium.launch({ channel: 'chrome' });
   t.after(() => browser.close());
   const context = await browser.newContext(
-    phone ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true } : { viewport: { width: 1440, height: 900 } },
+    phone ? { viewport: { width: phone === true ? 390 : phone, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true } : { viewport: { width: 1440, height: 900 } },
   );
   // `requests` is every API call the page made; a test sets `net.instead` to answer some itself.
   const requests = [];
@@ -533,5 +534,23 @@ test('on a phone, a relationship tapped in edit mode is moved into view above th
   }));
   assert.ok(where.y > paneTop && where.y < sheetTop, `the relationship (middle at y=${where.y}) is between the top of the canvas (${paneTop}) and the sheet (${sheetTop})`);
   assert.ok(where.x > 0 && where.x < 390, `and on screen sideways (x=${where.x})`);
+  assert.deepEqual(errors, []);
+});
+
+test('on phones from 360px to 640px wide, the edit toolbar fits the canvas without scrolling sideways', async (t) => {
+  const { page, errors } = await openApp(t, { phone: 360 });
+  await page.getByRole('button', { name: 'Edit' }).click();
+  for (const width of [360, 375, 390, 412, 640]) {
+    await page.setViewportSize({ width, height: 844 });
+    const fit = await page.evaluate(() => {
+      const bar = document.querySelector('.edit-toolbar').getBoundingClientRect();
+      const pane = document.querySelector('.react-flow').getBoundingClientRect();
+      const toolbar = document.querySelector('.edit-toolbar');
+      const last = toolbar.lastElementChild.getBoundingClientRect();
+      return { scroll: toolbar.scrollWidth, client: toolbar.clientWidth, barRight: bar.right, paneRight: pane.right, lastRight: last.right };
+    });
+    assert.ok(fit.scroll <= fit.client, `at ${width}px the toolbar's tools (${fit.scroll}px) fit inside it (${fit.client}px)`);
+    assert.ok(fit.barRight <= fit.paneRight && fit.lastRight <= fit.barRight, `at ${width}px the toolbar and its last tool end inside the canvas (${JSON.stringify(fit)})`);
+  }
   assert.deepEqual(errors, []);
 });
