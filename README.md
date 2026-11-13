@@ -117,6 +117,12 @@ request whose host is `127.0.0.1` or `localhost`. `--local-upstream` is what mak
 it `wrangler dev` presents each request as the route's host, akshayprabhakant.com, and every write
 is refused. A request on the deployed route never has such a host, and the var is not set there.
 
+`backend/pylock.toml` pins `workers-runtime-sdk`, the runtime SDK pywrangler ships with the Worker.
+That SDK is what hands D1 to the Python code (`None` bound as NULL, a list of statements to
+`batch`, rows back as dicts), and the pinned version is the one the check above was run against.
+To upgrade it deliberately: `uv run pywrangler sync --upgrade`, repeat that check (create, save,
+trash and restore against the local D1), then commit the new lock.
+
 Tests: `cd backend && uv run pytest`, `cd frontend && npm run test:lib && npm run test:worker && npm run test:sw`;
 after `npm run build`, `npm run test:export` checks the export is installable, carries no
 theme of its own (only the `<site-theme-picker>` element, an empty site path slot and the

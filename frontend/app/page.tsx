@@ -180,10 +180,11 @@ export default function Page() {
     // slug is read through the updater; the list reloads only when asked to.
   }, [listToken]);
 
-  // The chosen graph: cached first, then fresh.
+  // The chosen graph: cached first, then fresh. Until the fresh copy arrives it is not editable.
   useEffect(() => {
     if (!slug) return;
     let live = true;
+    setSync('loading');
     const show = (g: GraphResponse) => {
       if (!live) return;
       setData(g);
@@ -338,8 +339,10 @@ export default function Page() {
   // ── graph actions (the ⋯ menu) ─────────────────────────────────────────────
   const dirty = editor !== null && (isDirty(editor) || editor.sending !== null);
 
-  const pick = (next: string) => {
-    if (dirty && !window.confirm('This graph has changes that are not saved yet, and switching discards them. Switch anyway?')) return;
+  /** Asked before anything that drops this graph's unsaved changes; true when there are none or the reader agrees. */
+  const mayDiscard = (ending: string) => !dirty || window.confirm(`This graph has changes that are not saved yet, and ${ending}`);
+
+  const openGraph = (next: string) => {
     remember(next);
     showInUrl(next);
     setPreview(null);
@@ -347,13 +350,18 @@ export default function Page() {
     setSlug(next);
   };
 
+  const pick = (next: string) => {
+    if (mayDiscard('switching discards them. Switch anyway?')) openGraph(next);
+  };
+
   const create = async (newSlug: string, title: string) => {
+    if (!mayDiscard('opening a new graph discards them. Create it anyway?')) return null;
     const res = await createGraph(newSlug, title);
     if (res.kind !== 'ok') return res.kind === 'conflict' ? res.message : res.kind === 'error' ? res.message : res.kind === 'offline' ? 'Offline: try again when connected.' : 'Sign in again first.';
     setList((prev) => [...prev, res.data].sort((a, b) => a.title.localeCompare(b.title)));
     setListToken((t) => t + 1);
     editWhenReady.current = res.data.slug;
-    pick(res.data.slug);
+    openGraph(res.data.slug);
     return null;
   };
 
@@ -365,6 +373,7 @@ export default function Page() {
   const trash = async () => {
     if (!slug || !data) return null;
     const title = editor?.title ?? data.title;
+    if (!mayDiscard('moving it to the trash discards them. Move it anyway?')) return null;
     const res = await trashGraph(slug);
     if (res.kind !== 'ok') return res.kind === 'error' || res.kind === 'conflict' ? res.message : 'Could not reach the server.';
     const gone = slug;
@@ -373,19 +382,20 @@ export default function Page() {
     setEditing(false);
     shownSlug.current = null;
     setData(null);
-    if (rest[0]) pick(rest[0].slug);
+    if (rest[0]) openGraph(rest[0].slug);
     else setSlug(null);
     setNotice({ text: `Moved “${title}” to the trash.`, undo: () => void restoreFromTrash(gone) });
     return null;
   };
 
   const restoreFromTrash = async (gone: string) => {
+    if (!mayDiscard('opening the restored graph discards them. Restore it anyway?')) return null;
     const res = await undeleteGraph(gone);
     if (res.kind !== 'ok') return res.kind === 'error' || res.kind === 'conflict' ? res.message : 'Could not reach the server.';
     setNotice({ text: `“${res.data.title}” is back.` });
     setListToken((t) => t + 1);
     setList((prev) => [...prev.filter((g) => g.slug !== gone), res.data].sort((a, b) => a.title.localeCompare(b.title)));
-    pick(gone);
+    openGraph(gone);
     return null;
   };
 
@@ -470,7 +480,7 @@ export default function Page() {
             </button>
             {menuOpen && (
               <div className="menu" role="menu" onClick={() => setMenuOpen(false)}>
-                {!writable && <p className="menu-note">Offline: these need a connection.</p>}
+                {!writable && sync !== 'loading' && <p className="menu-note">Offline: these need a connection.</p>}
                 <button role="menuitem" disabled={!writable} onClick={() => setDialog('new')}>New graph…</button>
                 <button role="menuitem" disabled={!writable || !editor} onClick={() => setDialog('rename')}>Rename…</button>
                 <button role="menuitem" disabled={!writable || !slug} onClick={() => setPanel('history')}>History</button>

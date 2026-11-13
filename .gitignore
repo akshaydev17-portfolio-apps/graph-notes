@@ -18,7 +18,6 @@ backend/d1.json
 .claude/
 
 # written by pywrangler (dev, deploy)
-backend/pylock.toml
 backend/python_modules/
 .venv-workers/
 
