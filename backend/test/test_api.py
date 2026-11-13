@@ -10,10 +10,9 @@ import json
 import unittest
 import zipfile
 
-from support import EMAIL, NOW, call, fresh_db, imported_db, repo_canvases, run
+from support import EMAIL, call, fresh_db, imported_db, repo_canvases, run
 
 from graph_notes import api, store  # noqa: E402
-from graph_notes.sqlite_binding import SqliteD1  # noqa: E402
 
 
 def note(id: str, x: int = 0, **extra) -> dict:
