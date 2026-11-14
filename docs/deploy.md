@@ -269,11 +269,9 @@ starts a purge. The 30 days count from when the graph last entered the trash.
   Delete forever).
 - **What a run did.** Each run prints one line, for example
   `trash purge: removed 1 graph after 30 days in the trash: old-notes (in the trash since 2026-10-05T19:27:09Z, 4 versions)`,
-  with slugs and dates only. `observability` is on in `backend/wrangler.jsonc`, so
-  the line is kept in Workers Logs (dashboard → Workers & Pages →
-  graph-notes-backend → Logs; 3 days on the Free plan). The dashboard also
-  lists the trigger's past runs and whether each succeeded
-  ([Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/)).
+  with slugs and dates only. The dashboard lists the trigger's past runs and
+  whether each succeeded (Workers & Pages → graph-notes-backend → Settings →
+  Trigger Events, [Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/)).
 - **A run that fails** changes nothing (the removal is one transaction) and the
   next day's run tries again.
 - **Trying it locally.** `uv run pywrangler dev` with a local D1 (README, Local

@@ -28,11 +28,6 @@
 			"17 3 * * *"
 		]
 	},
-	// Keeps the Worker's logs (Workers Logs: 3 days on the Free plan), so the line each
-	// purge prints about what it removed can be read afterwards.
-	"observability": {
-		"enabled": true
-	},
 	"d1_databases": [
 		{
 			"binding": "DB",
