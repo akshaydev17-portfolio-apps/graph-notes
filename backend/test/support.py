@@ -63,13 +63,36 @@ def write_headers(**extra) -> dict[str, str]:
     return {"origin": ORIGIN, "x-graph-notes": "1", "content-type": "application/json", **extra}
 
 
-def call(db, method: str, path: str, body: object = None, *, headers: dict | None = None,
-         signed: bool = True, now: float = NOW, keys: KeyCache | None = None, as_user: str = EMAIL) -> Reply:
-    """A request as ``as_user`` (signed by the stand-in Access), or signed out with ``signed=False``."""
+def answer(db, method: str, path: str, body: object = None, *, headers: dict | None = None,
+           signed: bool = True, now: float = NOW, keys: KeyCache | None = None, as_user: str = EMAIL):
+    """The coroutine answering a request as ``as_user`` (signed by the stand-in Access), or signed out with ``signed=False``."""
     sent = dict(headers if headers is not None else (write_headers() if method in ("POST", "PUT", "DELETE") else {}))
     if signed:
         sent.setdefault("cf-access-jwt-assertion", token(now, email=as_user))
     path, _, query = path.partition("?")
     params = dict(p.split("=", 1) for p in query.split("&") if p)
     text = body if isinstance(body, str) else ("" if body is None else json.dumps(body))
-    return run(serve(ApiRequest(method, path, params, sent, text), db, ACCESS, keys or key_cache(), now))
+    return serve(ApiRequest(method, path, params, sent, text), db, ACCESS, keys or key_cache(), now)
+
+
+def call(db, method: str, path: str, body: object = None, **how) -> Reply:
+    """``answer``, run to its reply."""
+    return run(answer(db, method, path, body, **how))
+
+
+class Interleaved:
+    """``db`` with another request landing just before its next batch: ``first`` (a
+    function returning a coroutine) runs once there, between what the code under test
+    read and what it is about to write."""
+
+    def __init__(self, db, first):
+        self._db, self._first = db, first
+
+    def prepare(self, sql: str):
+        return self._db.prepare(sql)
+
+    async def batch(self, statements):
+        if self._first is not None:
+            first, self._first = self._first, None
+            await first()
+        return await self._db.batch(statements)

@@ -7,8 +7,9 @@
  * reading, then the fresh one.
  *
  * Online, the graph can be edited (Edit), and the ⋯ menu makes, renames and
- * deletes graphs, shows a graph's history and the trash, and downloads every
- * graph for Obsidian. Offline, it is the read-only viewer it always was.
+ * deletes graphs, shows a graph's history and the trash (restore a graph, or
+ * delete it forever), and downloads every graph for Obsidian. Offline, it is the
+ * read-only viewer it always was.
  */
 import { ReactFlowProvider } from '@xyflow/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -23,6 +24,7 @@ import { HistoryPanel, TrashPanel, when } from '@/components/Panels';
 import { useEditor } from '@/components/useEditor';
 import {
   createGraph,
+  deleteGraphForever,
   downloadExport,
   getVersion,
   restoreVersion,
@@ -37,6 +39,7 @@ import { isDirty } from '@/lib/editor';
 import { clusterColor, clustersByNode, hiddenNodeIds, type GraphSummary, type Side } from '@/lib/graph';
 import {
   cacheGraph,
+  dropCachedGraph,
   fetchFresh,
   graphUrl,
   loadGraphList,
@@ -451,6 +454,19 @@ export default function Page() {
     return null;
   };
 
+  /** The trash's Delete forever, already confirmed. Nothing of the graph stays on this browser either. */
+  const deleteForever = async (gone: GraphSummary) => {
+    const res = await deleteGraphForever(gone.slug);
+    // A 404 is a graph already removed (the daily purge, or another tab): what was asked for.
+    const removed = res.kind === 'ok' || (res.kind === 'error' && res.status === 404);
+    if (!removed) return res.kind === 'error' || res.kind === 'conflict' ? res.message : 'Could not reach the server.';
+    forget(gone.slug);
+    await dropCachedGraph(gone.slug);
+    // This also replaces an Undo offer for the graph: there is nothing left to bring back.
+    setNotice({ text: `Deleted “${gone.title}” forever.` });
+    return null;
+  };
+
   const viewVersion = async (n: number) => {
     if (!slug) return;
     if (n === versionNumber(data?.version) && !dirty) {
@@ -737,7 +753,7 @@ export default function Page() {
               {sync === 'loading'
                 ? 'Loading…'
                 : sync === 'gone'
-                  ? 'This graph is not available: it was moved to the trash, made private, or never existed.'
+                  ? 'This graph is not available: it was moved to the trash, deleted, made private, or never existed.'
                   : sync === 'signin'
                     ? (
                         <>
@@ -795,7 +811,7 @@ export default function Page() {
               }}
             />
           )}
-          {panel === 'trash' && <TrashPanel onRestore={restoreFromTrash} onClose={() => setPanel(null)} />}
+          {panel === 'trash' && <TrashPanel onRestore={restoreFromTrash} onDeleteForever={deleteForever} onClose={() => setPanel(null)} />}
           {showInspector && editor && (
             <Inspector
               doc={editor.doc}

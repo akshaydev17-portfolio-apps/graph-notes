@@ -25,6 +25,7 @@ OWNER_ROUTES = [
     ("PUT", "/graph/api/graphs/{slug}", {"base": 1, "title": "Taken over"}),
     ("DELETE", "/graph/api/graphs/{slug}", None),
     ("POST", "/graph/api/graphs/{slug}/undelete", {}),
+    ("DELETE", "/graph/api/trash/{slug}", None),
     ("POST", "/graph/api/graphs/{slug}/restore", {"base": 1, "version": 1}),
     ("POST", "/graph/api/graphs/{slug}/visibility", {"base": 1, "visibility": "public"}),
 ]

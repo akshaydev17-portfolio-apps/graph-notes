@@ -10,8 +10,9 @@
  * A 503 (the server cannot check sign-ins) counts as offline.
  *
  * The copy only ever holds graphs the signed-in reader may read: a 404 drops the
- * copy it was asked about, and each fresh list drops every graph it no longer offers
- * (all of them when someone else filled the copy). Online, nothing saved is drawn
+ * copy it was asked about, each fresh list drops every graph it no longer offers
+ * (all of them when someone else filled the copy), and a graph deleted for good is
+ * dropped as it goes (dropCachedGraph). Online, nothing saved is drawn
  * before a fresh list has done that (loadGraphList). Once sign-out begins, nothing
  * more is saved (setSavingForOffline), so a download still on its way cannot put a
  * graph back into the copy sign-out cleared.
@@ -137,6 +138,12 @@ export async function readCachedGraph(slug: string): Promise<GraphResponse | nul
 /** Puts a graph the editor just saved into the offline copy, as if freshly fetched. */
 export async function cacheGraph(res: GraphResponse): Promise<void> {
   await saveCopy(graphUrl(res.slug), JSON.stringify(res));
+}
+
+/** Drops a graph's saved copy: the graph was deleted for good, so nothing may draw it again. */
+export async function dropCachedGraph(slug: string): Promise<void> {
+  const cache = await openCache();
+  await cache?.delete(graphUrl(slug)).catch(() => false);
 }
 
 /**

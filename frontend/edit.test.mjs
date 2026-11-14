@@ -104,7 +104,7 @@ async function openApp(t, { phone = false, cameFrom = null } = {}) {
       headers: { origin: base, 'x-graph-notes': '1', 'content-type': 'application/json' },
       body: JSON.stringify(change),
     });
-  return { page, errors, stored, requests, net, saveElsewhere };
+  return { page, errors, stored, requests, net, saveElsewhere, api, base };
 }
 
 const GRAPH_MENU = { name: 'Graph menu' };
@@ -340,6 +340,78 @@ test('an Undo that fails says so and keeps its offer', async (t) => {
   await notice.getByRole('button', { name: 'Undo' }).click();
   await notice.getByText('“Example” is back.').waitFor();
   assert.equal(await pickerOf(page).inputValue(), 'example');
+  assert.deepEqual(errors, []);
+});
+
+test('Delete forever asks first: Cancel keeps the graph in the trash, confirming removes it and its saved copy', async (t) => {
+  const { page, errors, api } = await openApp(t);
+  const notice = noticeOf(page);
+  const inTrash = async () => (await (await fetch(`${api}/graph/api/trash`)).json()).graphs.map((g) => g.slug);
+  /** Whether this browser's offline copy still holds the graph. */
+  const savedCopy = (slug) => page.evaluate(async (path) => Boolean(await (await caches.open('graph-data-v1')).match(path)), `/graph/api/graphs/${slug}`);
+
+  await page.getByRole('button', GRAPH_MENU).click();
+  await page.getByRole('menuitem', { name: 'Move to trash…' }).click();
+  await page.getByRole('button', { name: 'Move to trash', exact: true }).click();
+  await notice.getByText('Moved “Example” to the trash.').waitFor();
+  assert.equal(await savedCopy('example'), true, 'the copy saved while it was open is still on this browser');
+
+  await page.getByRole('button', GRAPH_MENU).click();
+  await page.getByRole('menuitem', { name: 'Trash', exact: true }).click();
+  const trash = page.getByRole('complementary', { name: 'Trash' });
+  await trash.getByText('Graphs are removed automatically after 30 days in the trash.').waitFor();
+  const row = trash.getByRole('listitem').filter({ hasText: 'Example' });
+  await row.getByRole('button', { name: 'Restore' }).waitFor();
+
+  // The confirmation names the graph and says it cannot be undone; Cancel changes nothing.
+  await row.getByRole('button', { name: 'Delete forever' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Delete forever' });
+  await dialog.getByText('This cannot be undone.').waitFor();
+  assert.match(await dialog.innerText(), /Example/);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.equal(await row.count(), 1, 'still listed');
+  assert.deepEqual(await inTrash(), ['example'], 'still in the trash');
+
+  // Escape is a Cancel too.
+  await row.getByRole('button', { name: 'Delete forever' }).click();
+  await dialog.waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  assert.deepEqual(await inTrash(), ['example']);
+
+  await row.getByRole('button', { name: 'Delete forever' }).click();
+  await dialog.getByRole('button', { name: 'Delete forever' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  await trash.getByText('The trash is empty.').waitFor();
+  await notice.getByText('Deleted “Example” forever.').waitFor();
+  assert.equal(await notice.getByRole('button', { name: 'Undo' }).count(), 0, 'nothing is left for Undo to bring back');
+  assert.deepEqual(await inTrash(), []);
+  assert.equal((await fetch(`${api}/graph/api/graphs/example`)).status, 404, 'the API no longer has it');
+  assert.equal((await fetch(`${api}/graph/api/graphs/example/versions`)).status, 404, 'nor its history');
+  assert.equal(await savedCopy('example'), false, 'and this browser no longer holds a copy');
+  assert.deepEqual(errors, [], 'the page raised no error');
+});
+
+test('a graph the daily purge already removed leaves the trash list when Delete forever is confirmed', async (t) => {
+  const { page, errors, api, base } = await openApp(t);
+  await page.getByRole('button', GRAPH_MENU).click();
+  await page.getByRole('menuitem', { name: 'Move to trash…' }).click();
+  await page.getByRole('button', { name: 'Move to trash', exact: true }).click();
+  await noticeOf(page).getByText('Moved “Example” to the trash.').waitFor();
+  await page.getByRole('button', GRAPH_MENU).click();
+  await page.getByRole('menuitem', { name: 'Trash', exact: true }).click();
+  const trash = page.getByRole('complementary', { name: 'Trash' });
+  await trash.getByRole('button', { name: 'Delete forever' }).waitFor();
+
+  // Removed elsewhere while this panel still lists it.
+  const elsewhere = await fetch(`${api}/graph/api/trash/example`, { method: 'DELETE', headers: { origin: base, 'x-graph-notes': '1', 'content-type': 'application/json' } });
+  assert.equal(elsewhere.status, 200);
+
+  await trash.getByRole('button', { name: 'Delete forever' }).click();
+  await page.getByRole('dialog', { name: 'Delete forever' }).getByRole('button', { name: 'Delete forever' }).click();
+  await trash.getByText('The trash is empty.').waitFor();
+  assert.equal(await trash.locator('.form-error').count(), 0, 'gone is what was asked for: no error');
   assert.deepEqual(errors, []);
 });
 

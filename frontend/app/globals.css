@@ -91,6 +91,8 @@ a.badge.public:hover { background: color-mix(in srgb, var(--accent) 8%, var(--ca
 .button:disabled { opacity: .5; cursor: not-allowed; }
 .button.primary { background: var(--accent); border-color: var(--accent); color: var(--card); font-weight: 600; }
 .button.danger { background: var(--danger); border-color: var(--danger); color: var(--card); font-weight: 600; }
+.button.danger-outline { border-color: var(--danger); color: var(--danger); }
+.button.danger-outline:hover:not(:disabled) { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, transparent); }
 
 .canvas { position: relative; flex: 1; min-height: 0; }
 .empty { padding: 24px 16px; color: var(--muted); }
@@ -217,8 +219,9 @@ textarea.input { resize: vertical; min-height: 120px; font-family: var(--font-mo
 .version-what { font-size: 14px; overflow-wrap: anywhere; }
 .version-when { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pill { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 11px; color: var(--ok); border: 1px solid currentColor; vertical-align: 1px; }
-.trash li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--border); }
+.trash li { display: flex; flex-direction: column; gap: 8px; padding: 10px 0; border-top: 1px solid var(--border); }
 .trash-what { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.trash-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 /* Dialogs. */
 .modal {
@@ -228,6 +231,7 @@ textarea.input { resize: vertical; min-height: 120px; font-family: var(--font-mo
 .modal::backdrop { background: color-mix(in srgb, var(--text) 35%, transparent); }
 .modal h2 { margin: 0 0 4px; font-size: 18px; }
 .modal p { margin: 12px 0 0; line-height: 1.5; }
+.modal code { font-family: var(--font-mono); font-size: .92em; overflow-wrap: anywhere; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
 .form-error { color: var(--danger); font-size: 13px; margin: 10px 0 0; }
 .muted { color: var(--muted); }

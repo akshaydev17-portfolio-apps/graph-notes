@@ -1,18 +1,21 @@
 """The Worker entry point (graph_notes/entry.py) with a stand-in for the ``workers`` SDK:
-when it reads the request body, and what it answers after reading it.
+when it reads the request body, what it answers after reading it, and what its
+daily run removes from the trash.
 
 Run:  python3 test/test_entry.py
 """
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import sys
 import time
 import types
 import unittest
 
-from support import AUD, ORIGIN, TEAM, fresh_db, key_cache, run, seeded_db, token, write_headers
+from support import AUD, ORIGIN, TEAM, call, fresh_db, key_cache, run, seeded_db, token, write_headers
 
 from graph_notes import api  # noqa: E402
 
@@ -88,6 +91,43 @@ class BodyTest(unittest.TestCase):
         reply = send(request)
         self.assertEqual((reply.status, request.reads), (200, 0))
         self.assertEqual(json.loads(reply.body), {"graphs": []})
+
+
+class ScheduledTest(unittest.TestCase):
+    """The cron trigger's run (wrangler.jsonc ``triggers``): the purge, by the Worker's own clock."""
+
+    DAY = 86_400
+
+    def run_scheduled(self, db) -> str:
+        worker = entry.Default()
+        worker.env = types.SimpleNamespace(DB=db, ACCESS_TEAM_DOMAIN=TEAM, ACCESS_AUD=AUD)
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            run(worker.scheduled(types.SimpleNamespace(cron="17 3 * * *", scheduledTime=time.time() * 1000), None, None))
+        return printed.getvalue()
+
+    def test_it_removes_graphs_trashed_30_days_ago_and_logs_each(self):
+        db = seeded_db()
+        long_ago, recently = time.time() - 31 * self.DAY, time.time() - 29 * self.DAY
+        self.assertEqual(call(db, "DELETE", "/graph/api/graphs/example", now=long_ago).status, 200)
+        self.assertEqual(call(db, "DELETE", "/graph/api/graphs/kmeans-in-production", now=recently).status, 200)
+        trashed_at = call(db, "GET", "/graph/api/trash").body["graphs"][-1]["deleted_at"]
+
+        printed = self.run_scheduled(db)
+        self.assertEqual([g["slug"] for g in call(db, "GET", "/graph/api/trash").body["graphs"]], ["kmeans-in-production"])
+        self.assertEqual(call(db, "POST", "/graph/api/graphs", {"slug": "example", "title": "Free again"}).status, 201)
+        self.assertIn("removed 1 graph", printed)
+        self.assertIn(f"example (in the trash since {trashed_at}, 2 versions)", printed)
+        self.assertNotIn("kmeans-in-production", printed)
+        self.assertNotIn("@", printed, "no email in the log")
+
+    def test_a_run_with_nothing_to_remove_says_so_and_removes_nothing(self):
+        db = seeded_db()
+        self.assertEqual(call(db, "DELETE", "/graph/api/graphs/example", now=time.time()).status, 200)
+        printed = self.run_scheduled(db)
+        self.assertIn("removed 0 graphs", printed)
+        self.assertEqual(len(call(db, "GET", "/graph/api/trash").body["graphs"]), 1)
+        self.assertEqual(len(call(db, "GET", "/graph/api/graphs").body["graphs"]), 1)
 
 
 if __name__ == "__main__":

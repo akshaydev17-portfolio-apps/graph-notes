@@ -1,4 +1,6 @@
-"""Cloudflare Workers (Python) entrypoint over :func:`graph_notes.api.serve`.
+"""Cloudflare Workers (Python) entrypoint: requests go to :func:`graph_notes.api.serve`,
+and the daily cron trigger (wrangler.jsonc ``triggers``) empties the trash of graphs
+that have been in it for 30 days (:func:`graph_notes.store.purge_trash`).
 
 Cloudflare Access sits in front of /graph/* and adds its signed assertion to
 every request it lets through; ``serve`` verifies that assertion on every route
@@ -24,6 +26,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 from workers import Response, WorkerEntrypoint, fetch
 
+from . import store
 from .api import WRITES, ApiRequest, Reply, is_public_path, serve
 from .auth import CERTS_PATH, AccessConfig, KeyCache
 
@@ -82,3 +85,14 @@ class Default(WorkerEntrypoint):
             origins=frozenset({f"{url.scheme}://{url.netloc}"}),
         )
         return to_response(await serve(req, self.env.DB, access, keys_for(team), time.time()))
+
+    async def scheduled(self, controller, env, ctx):
+        """The cron trigger's run. No route reaches this; only Cloudflare's scheduler calls it.
+
+        ``self.env``, not the ``env`` argument: it is the one the SDK wraps (see the module docstring).
+        The log line is what records a run: slugs and dates, no titles or emails.
+        """
+        removed = await store.purge_trash(self.env.DB, time.time())
+        listed = "; ".join(f"{g['slug']} (in the trash since {g['deleted_at']}, {g['head']} versions)" for g in removed)
+        print(f"trash purge: removed {len(removed)} graph{'' if len(removed) == 1 else 's'} "
+              f"after {store.TRASH_DAYS} days in the trash{': ' + listed if removed else ''}")

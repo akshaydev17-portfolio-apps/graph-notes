@@ -23,6 +23,8 @@ graph's existence is never revealed to anyone but its owner.
     PUT    /graph/api/graphs/<slug>                 {base, canvas?, title?}     -> summary | 409
     DELETE /graph/api/graphs/<slug>                 to the trash                -> summary
     POST   /graph/api/graphs/<slug>/undelete        out of the trash            -> summary
+    DELETE /graph/api/trash/<slug>                  delete forever: a trashed graph and its whole
+                                                    history, freeing the slug   -> {slug, deleted} | 409
     POST   /graph/api/graphs/<slug>/restore         {base, version}             -> summary | 409
     POST   /graph/api/graphs/<slug>/visibility      {base, visibility}          -> summary | 409
 
@@ -291,9 +293,13 @@ async def write(db, row: dict, slug: str, **changes) -> Reply:
     except store.TooLarge as exc:
         return error(413, str(exc))
     except Exception as exc:
-        if store.is_constraint_error(exc):
-            return conflict(await store.read_graph(db, slug), changes["who"])
-        raise
+        if not store.is_constraint_error(exc):
+            raise
+        # Saved elsewhere since it was read; or removed for good since, and the slug perhaps someone else's by now.
+        head = await store.read_graph(db, slug)
+        if head is None or head["owner"] != changes["who"]:
+            return not_found(slug)
+        return conflict(head, changes["who"])
     return await after_write(db, slug, changes["who"])
 
 
@@ -350,6 +356,16 @@ async def trash_graph(db, slug: str, who: str, now: float, deleting: bool) -> Re
                        now=now, deleted_at=iso(now) if deleting else None)
 
 
+async def delete_forever(db, slug: str, who: str) -> Reply:
+    """Removes ``who``'s graph for good, if it is in the trash; the one write here that cannot be undone."""
+    if await store.remove_trashed(db, slug=slug, owner=who, trashed_by=None):
+        return Reply(200, {"slug": slug, "deleted": True})
+    row = await own_graph(db, slug, who, live=False)
+    if isinstance(row, Reply):
+        return row
+    return error(409, f"'{slug}' is not in the trash", head=summary(row, who))
+
+
 # ── routing ────────────────────────────────────────────────────────────────
 
 PUBLIC = f"{PREFIX}/public"
@@ -357,6 +373,7 @@ _GRAPH = re.compile(rf"^{PREFIX}/graphs/([a-z0-9][a-z0-9-]*)$")
 _ACTION = re.compile(rf"^{PREFIX}/graphs/([a-z0-9][a-z0-9-]*)/(undelete|restore|visibility)$")
 _VERSIONS = re.compile(rf"^{PREFIX}/graphs/([a-z0-9][a-z0-9-]*)/versions$")
 _VERSION = re.compile(rf"^{PREFIX}/graphs/([a-z0-9][a-z0-9-]*)/versions/([0-9]{{1,12}})$")
+_TRASHED = re.compile(rf"^{PREFIX}/trash/([a-z0-9][a-z0-9-]*)$")
 _PUBLIC_GRAPH = re.compile(rf"^{PUBLIC}/graphs/([a-z0-9][a-z0-9-]*)$")
 
 
@@ -401,6 +418,8 @@ async def route(req: ApiRequest, db, who: str, now: float) -> Reply:
         if m[2] == "visibility":
             return await set_visibility(db, req, m[1], who, now)
         return await restore_version(db, req, m[1], who, now)
+    if m := _TRASHED.match(path):
+        return await delete_forever(db, m[1], who) if method == "DELETE" else error(405, "use DELETE")
     if m := _VERSIONS.match(path):
         return await list_versions(db, m[1], who, req.query) if method == "GET" else error(405, "use GET")
     if m := _VERSION.match(path):

@@ -8,6 +8,7 @@ import { beforeEach, test } from 'node:test';
 import type { CanvasNode } from './canvas.ts';
 import { hiddenNodeIds } from './graph.ts';
 import {
+  dropCachedGraph,
   fetchFresh,
   graphUrl,
   graphsUrl,
@@ -149,6 +150,21 @@ test('a graph that answers 404 loses its offline copy and reads as gone, not as 
   assert.deepEqual(await fetchFresh(graphUrl('reading-list')), { kind: 'gone' });
   assert.equal(await readCached(graphUrl('reading-list')), null);
   assert.ok(await readCached(graphUrl('example')), 'the other copies stay');
+});
+
+test('a graph deleted for good loses its offline copy at once, and the other copies stay', async () => {
+  await visitOnline('example');
+  assert.ok(await readCached(graphUrl('reading-list')));
+  await dropCachedGraph('reading-list');
+  assert.equal(await readCachedGraph('reading-list'), null);
+  assert.ok(await readCached(graphUrl('example')));
+  assert.ok(await readCached(graphUrl('third')));
+  assert.ok(await readCached(graphsUrl()), 'the saved list stays');
+});
+
+test('dropping a copy where storage is blocked does not reject', async () => {
+  globalThis.caches = { open: async () => { throw new Error('blocked'); } } as unknown as CacheStorage;
+  await dropCachedGraph('example');
 });
 
 test('the same reader online keeps every graph the fresh list offers and loses the ones it no longer does', async () => {
