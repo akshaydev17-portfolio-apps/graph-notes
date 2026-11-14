@@ -90,7 +90,8 @@ class Default(WorkerEntrypoint):
         """The cron trigger's run. No route reaches this; only Cloudflare's scheduler calls it.
 
         ``self.env``, not the ``env`` argument: it is the one the SDK wraps (see the module docstring).
-        The log line is what records a run: slugs and dates, no titles or emails.
+        The log line says what a run removed: slugs and dates, no titles or emails. It is not
+        kept (no Workers Logs); ``wrangler tail`` shows it live.
         """
         removed = await store.purge_trash(self.env.DB, time.time())
         listed = "; ".join(f"{g['slug']} (in the trash since {g['deleted_at']}, {g['head']} versions)" for g in removed)
