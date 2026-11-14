@@ -65,6 +65,20 @@ jobs:
         working-directory: backend
         run: uv run pytest -q
 
+      # ── MCP server ───────────────────────────────────────────────────────
+      # Its own uv project (mcp-server/), apart from the Worker: FastMCP and what it
+      # depends on never reach backend/ or a deploy. Offline tests only: the app is
+      # the backend's own API code over SQLite behind a stand-in for Cloudflare, and
+      # `cloudflared` is a stand-in too. The run against the live app
+      # (tests/test_live.py) is opt-in and skipped here.
+      - name: MCP server — sync the locked environment
+        working-directory: mcp-server
+        run: uv sync --locked
+
+      - name: MCP server — tests
+        working-directory: mcp-server
+        run: uv run pytest -q
+
       # The deploy jobs' Access check (.github/scripts/access_check.py) against
       # fixture app lists: today's config and the planned public Bypass pass,
       # every widening is refused, and the audience it reports.
