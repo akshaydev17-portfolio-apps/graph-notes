@@ -120,8 +120,8 @@ def call(api: Api, method: str, path: str, body: dict | None = None) -> dict:
         response = api.send(method, url, headers_for(method, api.app_url, token), data)
         if signed_out(response):
             raise ApiError(response.status, (
-                "the app refused the sign-in twice. Run "
-                f"`cloudflared access login {api.app_url}` in a terminal and try again."))
+                "the app refused a fresh sign-in as well. Try again to sign in once more; if it keeps "
+                f"refusing, open {api.app_url} in a browser to check that this account may use it."))
     try:
         answer = json.loads(response.body)
     except ValueError:

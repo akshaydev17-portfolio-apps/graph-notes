@@ -129,8 +129,32 @@ def test_a_sign_in_that_is_refused_again_is_reported_not_retried_in_a_loop():
     sent = len(app.edge.requests)
     with pytest.raises(ToolError) as refused:
         app.call("list_graphs")
-    assert "refused the sign-in twice" in str(refused.value) and f"cloudflared access login {APP_URL}" in str(refused.value)
+    assert "refused a fresh sign-in as well" in str(refused.value) and APP_URL in str(refused.value)
     assert app.cloudflared.logins == 1 and len(app.edge.requests) == sent + 2
+
+
+def test_a_refused_session_that_has_not_expired_is_removed_so_signing_in_gives_a_new_one():
+    app = App()
+    app.call("list_graphs")
+    app.edge.sessions.clear()  # Access refuses a session cloudflared still counts as valid
+    app.call("list_graphs")
+    assert commands(app) == [TOKEN, TOKEN, LOGIN, TOKEN] and app.cloudflared.logins == 1
+    assert app.cloudflared.saved not in (None, app.session_value)
+    assert app.edge.requests[-1][2]["cf-access-token"] == app.cloudflared.saved
+
+
+def test_a_refused_session_cloudflared_keeps_handing_back_is_reported_once_without_it():
+    app = App()
+    app.call("list_graphs")
+    app.api.session.store = app.api.session.store / "elsewhere"  # cloudflared keeps its copy where it cannot be removed
+    app.edge.sessions.clear()
+    sent = len(app.edge.requests)
+    with pytest.raises(ToolError) as refused:
+        app.call("list_graphs")
+    message = str(refused.value)
+    assert "handed back that same session" in message and "Wait a minute" in message
+    assert app.session_value not in message and app.session_value.split(".")[2] not in message
+    assert app.cloudflared.logins == 1 and len(app.edge.requests) == sent + 1
 
 
 def test_cloudflared_gets_no_terminal_and_only_the_token_command_is_read():

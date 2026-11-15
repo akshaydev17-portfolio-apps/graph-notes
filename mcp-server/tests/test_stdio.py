@@ -25,11 +25,12 @@ from support import FakeEdge, fake_session
 PROJECT = Path(__file__).resolve().parents[1]
 
 # `cloudflared`, as far as the server uses it: `token` prints the saved session or fails;
-# `login` "opens a browser", saves a session, and prints it, as the real one does.
+# `login` hands back the saved session if there is one, or "opens a browser", saves a
+# session and prints it, as the real one does.
 CLOUDFLARED = """#!{python}
 import pathlib, sys
 here = pathlib.Path(__file__).parent
-saved = here / "saved-session"
+saved = here / ".cloudflared" / "graph-aud-token"
 with open(here / "calls", "a") as calls:
     calls.write(" ".join(sys.argv[1:]) + "\\n")
 if sys.argv[1:3] == ["access", "token"]:
@@ -37,8 +38,11 @@ if sys.argv[1:3] == ["access", "token"]:
         sys.stderr.write("Unable to find token for provided application. Please run login command to generate token.\\n")
         sys.exit(1)
     sys.stdout.write(saved.read_text())
+elif sys.argv[1:3] == ["access", "login"] and saved.exists():
+    sys.stdout.write("Successfully fetched your token:\\n\\n" + saved.read_text() + "\\n")
 elif sys.argv[1:3] == ["access", "login"]:
     session = (here / "login-gives").read_text()
+    saved.parent.mkdir(exist_ok=True)
     sys.stderr.write("A browser window should have opened at the following URL:\\nhttps://team.example/cdn-cgi/access/cli?noise\\n")
     saved.write_text(session)
     sys.stdout.write("Successfully fetched your token:\\n\\n" + session + "\\n")

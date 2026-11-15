@@ -22,6 +22,7 @@ import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Callable
 
 log = logging.getLogger("graph_notes_mcp")
@@ -56,11 +57,13 @@ def expired(token: str, now: float, leeway: float = 0) -> bool:
 class Session:
     """The session for the Access application at ``app_url``.
 
-    ``run`` is ``subprocess.run`` (tests pass a stand-in for ``cloudflared``).
+    ``run`` is ``subprocess.run`` (tests pass a stand-in for ``cloudflared``); ``store`` is
+    where ``cloudflared`` saves its sessions.
     """
 
     app_url: str
     run: Callable[..., subprocess.CompletedProcess] = subprocess.run
+    store: Path = field(default_factory=lambda: Path.home() / ".cloudflared")
     clock: Callable[[], float] = time.time
     _token: str | None = field(default=None, init=False, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
@@ -74,11 +77,22 @@ class Session:
 
     def renew(self, refused: str) -> str:
         """A session to use after the app refused ``refused``: one another call has
-        already fetched, one saved since, or a fresh sign-in."""
+        already fetched, one saved since, or a fresh sign-in. ``cloudflared login`` hands
+        back a saved session that has not expired, so the refused one is removed first."""
         with self._lock:
             if self._token in (None, refused) or expired(self._token, self.clock(), EXPIRY_LEEWAY):
                 saved = self._saved()
-                self._token = saved if saved not in (None, refused) else self._signed_in()
+                if saved == refused:
+                    self._forget(refused)
+                    saved = None
+                fresh = saved or self._signed_in()
+                if fresh == refused:
+                    raise SignInError(
+                        f"{self.app_url} refused the session cloudflared has saved, and signing in again handed "
+                        "back that same session. Wait a minute if it is about to expire; otherwise remove "
+                        f"cloudflared's saved token for this app from {self.store} and try again."
+                    )
+                self._token = fresh
             return self._token
 
     def redacted(self, text: str) -> str:
@@ -94,6 +108,19 @@ class Session:
             raise SignInError(INSTALL) from None
         except subprocess.TimeoutExpired:
             return None  # the exception holds the captured output: dropped here, never raised on
+
+    def _forget(self, refused: str) -> None:
+        """Removes ``cloudflared``'s saved copy of ``refused``, found by its content."""
+        try:
+            files = [path for path in self.store.iterdir() if path.is_file()]
+        except OSError:
+            return
+        for path in files:
+            try:
+                if path.read_text().strip() == refused:
+                    path.unlink()
+            except (OSError, UnicodeDecodeError):
+                continue
 
     def _saved(self) -> str | None:
         """The session ``cloudflared`` has on disk, if it has one that has not expired."""

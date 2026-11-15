@@ -18,6 +18,7 @@ import json
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -36,7 +37,7 @@ from graph_notes.sqlite_binding import SqliteD1  # noqa: E402
 
 from graph_notes_mcp.client import Api, Response  # noqa: E402
 from graph_notes_mcp.server import build_server  # noqa: E402
-from graph_notes_mcp.session import Session  # noqa: E402
+from graph_notes_mcp.session import Session, expired  # noqa: E402
 
 APP_URL = "https://graph.test/graph"
 ORIGIN = "https://graph.test"
@@ -123,17 +124,31 @@ class FakeEdge:
 class FakeCloudflared:
     """``cloudflared access token`` and ``access login`` as ``subprocess.run`` would run them.
 
-    ``saved`` is the session on disk; ``login`` makes a new one and has ``edge`` accept
-    it, unless ``login_works`` is False (the person never finished) or ``installed`` is.
+    ``saved`` is the session on disk, a file in ``store``. ``login`` hands back a saved
+    session that has not expired, as the real one does; otherwise it makes a new one and
+    has ``edge`` accept it, unless ``login_works`` is False (the person never finished)
+    or ``installed`` is.
     """
 
-    def __init__(self, edge: FakeEdge, saved: str | None = None):
+    def __init__(self, edge: FakeEdge, store: Path, saved: str | None = None):
         self.edge = edge
+        self.file = store / "graph.test-graph-aud-graph-notes-token"
         self.saved = saved
         self.installed = True
         self.login_works = True
         self.calls: list[tuple[list[str], dict]] = []
         self.logins = 0
+
+    @property
+    def saved(self) -> str | None:
+        return self.file.read_text() if self.file.exists() else None
+
+    @saved.setter
+    def saved(self, value: str | None) -> None:
+        if value is None:
+            self.file.unlink(missing_ok=True)
+        else:
+            self.file.write_text(value)
 
     def __call__(self, argv: list[str], **kwargs) -> subprocess.CompletedProcess:
         self.calls.append((argv, kwargs))
@@ -146,6 +161,8 @@ class FakeCloudflared:
         self.logins += 1
         if not self.login_works:
             raise subprocess.TimeoutExpired(argv, kwargs["timeout"], output="Please open the following URL")
+        if self.saved and not expired(self.saved, time.time()):
+            return subprocess.CompletedProcess(argv, 0)
         self.saved = fake_session(f"login{self.logins}")
         self.edge.sessions.add(self.saved)
         return subprocess.CompletedProcess(argv, 0)
@@ -159,8 +176,10 @@ class App:
         self.session_value = fake_session("first")
         if signed_in:
             self.edge.sessions.add(self.session_value)
-        self.cloudflared = FakeCloudflared(self.edge, self.session_value if signed_in else None)
-        self.api = Api(APP_URL, Session(APP_URL, run=self.cloudflared), send=self.edge.send)
+        self._store = tempfile.TemporaryDirectory()
+        store = Path(self._store.name)
+        self.cloudflared = FakeCloudflared(self.edge, store, self.session_value if signed_in else None)
+        self.api = Api(APP_URL, Session(APP_URL, run=self.cloudflared, store=store), send=self.edge.send)
         self.server = build_server(self.api)
 
     def call(self, tool: str, **arguments) -> dict | str:
