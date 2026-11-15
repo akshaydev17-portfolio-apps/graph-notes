@@ -90,21 +90,11 @@ def test_a_new_box_is_the_group_node_the_web_app_writes():
     doc, ids = chain(2)
     after, _, _, _ = canvas.add_group_boxes(doc, [{"label": "  Open questions ", "notes": ids}])
     g = after["nodes"][-1]
-    # app/page.tsx: addNode(doc, { ...NEW_CARDS.group, id, ...at }), NEW_CARDS.group = { type, label, width, height }
+    # frontend/lib/canvas.ts newCard('group', id, at); frontend/lib/canvas.test.ts checks the shared fixture against it
     assert list(g) == ["type", "label", "width", "height", "id", "x", "y"]
     assert g["type"] == "group" and g["label"] == "Open questions" and re.fullmatch(r"[0-9a-f]{16}", g["id"])
     assert all(isinstance(g[k], int) for k in ("x", "y", "width", "height"))
     assert "color" not in g and "collapsed" not in g
-
-
-def test_the_web_app_still_writes_a_group_node_that_way():
-    """What the parity above stands on, read from the app's source, so a change there fails here."""
-    page = (REPO / "frontend" / "app" / "page.tsx").read_text(encoding="utf-8")
-    inspector = (REPO / "frontend" / "components" / "Inspector.tsx").read_text(encoding="utf-8")
-    assert re.search(r"group: \{ type: 'group', label: 'Group', width: \d+, height: \d+ \},", page)
-    assert "addNode(doc, { ...shape, id, ...at } as CanvasNode)" in page
-    assert "onChange({ label: e.target.value || undefined }" in inspector
-    assert "onChange({ collapsed: e.target.checked || undefined })" in inspector
 
 
 def test_a_box_that_starts_collapsed_carries_collapsed_true_last_as_the_app_writes_it():

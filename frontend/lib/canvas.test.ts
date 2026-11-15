@@ -14,6 +14,7 @@ import {
   freeSpot,
   insideGroup,
   joinTags,
+  newCard,
   newId,
   patchNode,
   placeNodes,
@@ -131,9 +132,9 @@ const SERVER_BOXES = JSON.parse(
 test('group boxes the MCP server draws are the group nodes this app writes, and hold what the server says', () => {
   const groups = (SERVER_BOXES.nodes ?? []).filter((n) => n.type === 'group');
   const steps = (SERVER_BOXES.nodes ?? []).filter((n) => n.type === 'text').map((n) => n.id);
-  // What the app writes for a new group (app/page.tsx: { ...NEW_CARDS.group, id, ...at }), then
-  // the Inspector's label and "Starts collapsed": the same fields, in the same order.
-  let made = addNode({ nodes: [] }, { type: 'group', label: 'Group', width: 480, height: 320, id: 'g', x: 0, y: 0 } as CanvasNode);
+  // What the editor writes for a new group (newCard), then the Inspector's label and
+  // "Starts collapsed" patches: the same fields, in the same order.
+  let made = addNode({ nodes: [] }, newCard('group', 'g', { x: 0, y: 0 }));
   made = patchNode(made, 'g', { label: 'Inference' });
   const open = Object.keys(made.nodes![0]);
   made = patchNode(made, 'g', { collapsed: true });

@@ -171,6 +171,24 @@ export function stylePatch(item: { [key: string]: unknown }, attributes: Patch):
   return { styleAttributes: Object.keys(next).length ? next : undefined };
 }
 
+/** The kinds of card the editor's toolbar adds. */
+export type NewCard = 'text' | 'group' | 'link';
+
+/** What a new card of each kind starts as, before it has an id and a place. */
+export const NEW_CARDS: Record<NewCard, { type: CanvasNode['type']; width: number; height: number; [key: string]: unknown }> = {
+  text: { type: 'text', text: '', width: 260, height: 120 },
+  group: { type: 'group', label: 'Group', width: 480, height: 320 },
+  link: { type: 'link', url: 'https://', width: 400, height: 240 },
+};
+
+/**
+ * A new card of `type` with `id`, its top-left at `at`: the node the editor adds. Its fields
+ * and their order are what other writers match (the MCP server's group boxes, for one).
+ */
+export function newCard(type: NewCard, id: string, at: { x: number; y: number }): CanvasNode {
+  return { ...NEW_CARDS[type], id, ...at } as CanvasNode;
+}
+
 export function addNode(doc: CanvasDoc, node: CanvasNode): CanvasDoc {
   return { ...doc, nodes: [...(doc.nodes ?? []), node] };
 }
