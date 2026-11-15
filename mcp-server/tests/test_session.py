@@ -54,10 +54,20 @@ def test_a_session_that_expires_while_the_server_runs_is_renewed_before_the_next
     app.cloudflared.saved = first
     app.edge.sessions.add(first)
     app.call("list_graphs")
-    now[0] += 3600  # the hour passes; cloudflared's copy is the same expired one
+    now[0] += 3601  # the hour passes; cloudflared's copy is the same expired one
     app.call("list_graphs")
     assert commands(app) == [TOKEN, TOKEN, LOGIN, TOKEN]
     assert app.edge.requests[-1][2]["cf-access-token"] == app.cloudflared.saved != first
+
+
+def test_a_saved_session_in_its_last_seconds_is_still_used_without_a_browser():
+    app = App(signed_in=False)
+    last_seconds = fake_session("last-seconds", expires_in=10)  # cloudflared's `login` would hand back this same one
+    app.cloudflared.saved = last_seconds
+    app.edge.sessions.add(last_seconds)
+    app.call("list_graphs")
+    assert commands(app) == [TOKEN] and app.cloudflared.logins == 0
+    assert app.edge.requests[-1][2]["cf-access-token"] == last_seconds
 
 
 def test_cloudflared_missing_says_how_to_install_it():
@@ -144,6 +154,8 @@ def test_output_that_is_not_a_session_is_never_sent_as_one():
 def test_expired_reads_the_sessions_own_expiry():
     assert expired(fake_session("old", expires_in=-1), now=time.time())
     assert not expired(fake_session("new", expires_in=600), now=time.time())
+    assert not expired(fake_session("ending", expires_in=10), now=time.time())
+    assert expired(fake_session("ending", expires_in=10), now=time.time(), leeway=30)
     assert not expired("not.a.jwt", now=0) and not expired("opaque", now=0)  # unreadable: the app decides
 
 

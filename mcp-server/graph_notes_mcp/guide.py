@@ -1,5 +1,4 @@
-"""What a graph is, for a model that has never seen the app (the ``about_graphs`` tool
-and the ``graph-notes://guide`` resource)."""
+"""What a graph is, for a model that has never seen the app (the ``about_graphs`` tool)."""
 
 INSTRUCTIONS = (
     "Reads and edits the person's graphs in the graph-notes app: a graph is a set of notes, "

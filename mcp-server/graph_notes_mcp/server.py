@@ -150,11 +150,6 @@ def build_server(api: Api) -> FastMCP:
 
     # ── learning what there is ─────────────────────────────────────────────
 
-    @mcp.resource("graph-notes://guide", name="What a graph is", mime_type="text/markdown")
-    def guide() -> str:
-        """What a graph is in graph-notes: notes, links, clusters, group boxes, history, the trash, public and private."""
-        return GUIDE
-
     @tool(READS)
     def about_graphs() -> str:
         """Explains what a graph is (notes, links, clusters, group boxes, versions, the trash, public and

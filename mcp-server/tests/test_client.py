@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 
 from graph_notes_mcp import client
-from graph_notes_mcp.client import ROUTES, USER_AGENT, ApiError, urllib_send
+from graph_notes_mcp.client import USER_AGENT, ApiError, urllib_send
 from support import ORIGIN, App, tour
 
 
@@ -65,11 +65,12 @@ def test_a_whole_tour_of_the_tools_deletes_only_to_the_trash(toured):
     assert not any("/api/trash/" in url for _, url, *_ in toured.edge.requests)
 
 
-def test_no_route_of_the_client_reaches_delete_forever():
-    forever = "/trash/some-graph"  # DELETE /graph/api/trash/<slug>, should the app have it
-    assert not any(pattern.fullmatch(forever) for _, pattern in ROUTES)
-    assert [pattern.pattern for method, pattern in ROUTES if method == "DELETE"] == [r"/graphs/[a-z0-9][a-z0-9-]{0,62}"]
-    assert not any(name for name in dir(client) if "forever" in name or "purge" in name or "permanent" in name)
+@pytest.mark.parametrize("path", ["/trash/some-graph", "/graphs/x/../trash/x", "/graphs/x?forever=1", "/trash"])
+def test_no_route_of_the_client_reaches_delete_forever(path):
+    app = App()
+    with pytest.raises(ApiError):
+        client.call(app.api, "DELETE", path)
+    assert app.edge.requests == []
 
 
 def test_an_answer_that_is_not_json_is_an_error_without_its_body():

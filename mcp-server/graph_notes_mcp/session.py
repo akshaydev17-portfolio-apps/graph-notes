@@ -42,12 +42,12 @@ class SignInError(Exception):
     """No usable session; the message tells the person what to do and holds no secret."""
 
 
-def expired(token: str, now: float) -> bool:
-    """Whether the session's own ``exp`` has passed. Unreadable means "ask the app"."""
+def expired(token: str, now: float, leeway: float = 0) -> bool:
+    """Whether the session's own ``exp`` has passed, or is within ``leeway`` seconds. Unreadable means "ask the app"."""
     try:
         payload = token.split(".")[1]
         exp = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))["exp"]
-        return now > float(exp) - EXPIRY_LEEWAY
+        return now > float(exp) - leeway
     except (ValueError, KeyError, TypeError, IndexError):
         return False
 
@@ -68,7 +68,7 @@ class Session:
     def token(self) -> str:
         """The session, signing in through the browser first when none is saved."""
         with self._lock:
-            if self._token is None or expired(self._token, self.clock()):
+            if self._token is None or expired(self._token, self.clock(), EXPIRY_LEEWAY):
                 self._token = self._saved() or self._signed_in()
             return self._token
 
@@ -76,7 +76,7 @@ class Session:
         """A session to use after the app refused ``refused``: one another call has
         already fetched, one saved since, or a fresh sign-in."""
         with self._lock:
-            if self._token in (None, refused) or expired(self._token, self.clock()):
+            if self._token in (None, refused) or expired(self._token, self.clock(), EXPIRY_LEEWAY):
                 saved = self._saved()
                 self._token = saved if saved not in (None, refused) else self._signed_in()
             return self._token

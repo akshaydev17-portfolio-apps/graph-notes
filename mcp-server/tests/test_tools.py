@@ -11,7 +11,6 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
 from graph_notes_mcp import client
-from graph_notes_mcp.guide import GUIDE
 from support import OTHER, App, fixture
 
 TOOLS = {
@@ -43,16 +42,14 @@ def test_the_tools_are_the_graph_features_and_none_deletes_forever(app):
     assert not any(word in schemas for word in ("fromnode", "tonode", "width", "height", '"x"', "canvas json"))
 
 
-def test_the_guide_explains_a_graph_as_a_tool_and_as_a_resource(app):
+def test_the_about_graphs_tool_explains_a_graph(app):
     async def read():
         async with Client(app.server) as mcp_client:
-            resources = await mcp_client.list_resources()
-            return resources, await mcp_client.read_resource("graph-notes://guide"), mcp_client.instructions
-    resources, contents, instructions = asyncio.run(read())
-    assert [str(r.uri) for r in resources] == ["graph-notes://guide"]
-    assert contents[0].text == GUIDE == app.call("about_graphs")
+            return mcp_client.instructions
+    instructions = asyncio.run(read())
+    guide = app.call("about_graphs")
     for word in ("note", "link", "cluster", "group box", "version", "history", "trash", "public", "private", "forever"):
-        assert word in GUIDE.lower()
+        assert word in guide.lower()
     assert "about_graphs" in instructions
 
 
