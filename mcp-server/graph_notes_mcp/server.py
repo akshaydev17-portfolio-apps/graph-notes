@@ -193,12 +193,19 @@ def save_new_file(folder: Path, name: str, data: bytes) -> Path:
     for n in range(1000):
         path = folder / (name if n == 0 else f"{stem} ({n}){suffix}")
         try:
-            with open(path, "xb") as out:
-                out.write(data)
-            return path
+            out = open(path, "xb")
         except FileExistsError:
             continue
-    raise ApiError(0, f"{folder} already has a thousand files named like {name}; choose another folder")
+        except OSError as failure:
+            raise ToolError(f"could not save the zip in '{folder}': {failure.strerror or failure}") from None
+        try:
+            with out:
+                out.write(data)
+        except OSError as failure:
+            path.unlink(missing_ok=True)
+            raise ToolError(f"could not save the zip in '{folder}': {failure.strerror or failure}") from None
+        return path
+    raise ToolError(f"'{folder}' already has a thousand files named like {name}; choose another folder")
 
 
 def build_server(api: Api) -> FastMCP:
@@ -349,9 +356,12 @@ def build_server(api: Api) -> FastMCP:
         version: Version,
         restore_to: Annotated[int, Field(description="The older version number to bring back (from list_history).")],
     ) -> dict:
-        """Makes an older version of a graph its newest version again (content and title). The versions in
-        between stay in the history, so this can itself be undone. This is undo and redo here: to undo the
-        last change, restore the version before it; to redo, restore the version the undo replaced."""
+        """Brings back an older version's content and title as the graph's newest version. The versions in
+        between stay in the history, so this can itself be undone. A version holds content and title only:
+        restoring one whose content and title equal the current ones saves no new version, and who can see
+        the graph is not restored (change that with set_visibility). This is undo and redo for content and
+        title changes: to undo one, restore the version before it; to redo, restore the version the undo
+        replaced."""
         return saved(slug, version, lambda: client.restore_version(api, slug, version, restore_to))
 
     @tool(REPLACES)
@@ -377,7 +387,10 @@ def build_server(api: Api) -> FastMCP:
         if not place.is_dir():
             raise ToolError(f"'{place}' is not a folder on this computer; name one that exists, or leave folder out")
         data = client.export_zip(api)
-        names = zipfile.ZipFile(io.BytesIO(data)).namelist()
+        try:
+            names = zipfile.ZipFile(io.BytesIO(data)).namelist()
+        except zipfile.BadZipFile:
+            raise ToolError("the app's download came back cut short or damaged; nothing was saved. Try again.") from None
         day = datetime.datetime.now(datetime.timezone.utc).date().isoformat()  # the app's own name for it
         saved = save_new_file(place.resolve(), f"graph-notes-{day}.zip", data)
         return {"path": str(saved), "bytes": len(data),

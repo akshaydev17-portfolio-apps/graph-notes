@@ -128,7 +128,7 @@ place (label, arrows, colour, line, path, the sides it attaches to), set the col
 and text alignment of notes and cards and the colour of group boxes, draw labelled group boxes
 around notes and around other boxes (rename them, change what they hold, have them start
 collapsed, remove them), move and resize notes, cards and boxes by hand, history and restore
-(which is also undo and redo: the web app's own undo lives only in its browser tab),
+(which is also undo and redo of content and title changes: the web app's own undo lives only in its browser tab),
 public/private, trash and restore from trash, and the Obsidian download (saved to a new file
 on your computer). Each look is written as the
 web app's own editor writes it. Neither you nor the
