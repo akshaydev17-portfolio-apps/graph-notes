@@ -3,7 +3,6 @@ boxes inside boxes: a box drawn around boxes, and a box drawn inside another."""
 
 from __future__ import annotations
 
-import copy
 import json
 import random
 import pytest
