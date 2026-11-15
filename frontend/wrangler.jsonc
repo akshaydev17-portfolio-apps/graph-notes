@@ -8,9 +8,11 @@
   // more specific route wins) and the rest of the site is untouched.
   "workers_dev": false,
   "routes": [
-    // The bare path needs its own entry: `graph/*` does not match /graph itself.
-    { "pattern": "akshayprabhakant.com/graph", "zone_name": "akshayprabhakant.com" },
-    { "pattern": "akshayprabhakant.com/graph/*", "zone_name": "akshayprabhakant.com" }
+    // `graph*`, not `graph`: a route is matched against the whole URL, query string
+    // included, so only a trailing `*` matches /graph?g=rag (`graph` alone sent it to
+    // the GitHub Pages 404). It also catches /graphfoo and the like, which worker.js
+    // hands on to the origin untouched. It covers /graph/* too.
+    { "pattern": "akshayprabhakant.com/graph*", "zone_name": "akshayprabhakant.com" }
     // No /_next/* route: basePath keeps the chunks under /graph/_next/.
   ],
 

@@ -33,10 +33,45 @@ test('/graph and /graph/ both map to the asset root', async () => {
   assert.deepEqual(env.ASSETS.seen.map((u) => u.pathname), ['/', '/']);
 });
 
-test('does not strip a path that merely starts with the letters graph', async () => {
+// ── the `graph*` route ────────────────────────────────────────────────────
+// A route pattern without a trailing `*` never matches a URL with a query string, so the
+// Worker's route is `graph*`, which also catches paths such as /graphfoo that are not ours.
+
+test('/graph?<query> redirects to /graph/?<query>, the query kept as sent', async () => {
   const env = { ASSETS: assets(() => new Response('ok')) };
-  await call(env, 'https://akshayprabhakant.com/graphzes');
-  assert.equal(env.ASSETS.seen[0].pathname, '/graphzes');
+  for (const [from, to] of [
+    ['/graph?g=rag', '/graph/?g=rag'],
+    ['/graph?g=a%20b&x=1', '/graph/?g=a%20b&x=1'],
+  ]) {
+    const res = await call(env, `https://akshayprabhakant.com${from}`);
+    assert.equal(res.status, 308, from);
+    assert.equal(res.headers.get('location'), to, from);
+  }
+  assert.deepEqual(env.ASSETS.seen, []);
+});
+
+test('/graph with no query (or an empty one) is served in place, as before', async () => {
+  const env = { ASSETS: assets(() => new Response('ok')) };
+  for (const path of ['/graph', '/graph?']) {
+    const res = await call(env, `https://akshayprabhakant.com${path}`);
+    assert.equal(res.status, 200, path);
+  }
+  assert.deepEqual(env.ASSETS.seen.map((u) => u.pathname), ['/', '/']);
+});
+
+test('a path that merely starts with the letters graph goes on to the origin untouched', async (t) => {
+  const origin = t.mock.method(globalThis, 'fetch', async () => new Response('gh-pages 404', { status: 404 }));
+  const env = { ASSETS: assets(() => new Response('ok')), SHELL: shell() };
+  for (const path of ['/graphzes', '/graphfoo?x=1', '/graph.html', '/graph-x/y?x=1']) {
+    const req = new Request(`https://akshayprabhakant.com${path}`, { method: 'POST', body: 'b' });
+    const res = await worker.fetch(req, env);
+    assert.equal(res.status, 404, path);
+    assert.equal(await res.text(), 'gh-pages 404', path);
+    assert.equal(origin.mock.calls.at(-1).arguments[0], req, `${path}: the very request, unchanged`);
+  }
+  assert.equal(origin.mock.callCount(), 4);
+  assert.deepEqual(env.ASSETS.seen, []);
+  assert.deepEqual(env.SHELL.calls, { compose: [], fetch: [] });
 });
 
 test('re-prefixes a relative redirect Location', async () => {

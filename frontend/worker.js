@@ -22,14 +22,30 @@
  * `/_site/*` to site-shell directly (and Access answers `/graph/*` first), so
  * this Worker sees `/_site/*` only under `wrangler dev`, where it stands in for
  * that route.
+ *
+ * The route is `graph*`, not just `graph`: Cloudflare matches a route against the
+ * whole URL, query string included, and a pattern cannot name a query, so only a
+ * trailing `*` matches /graph?g=rag. Without it that link fell through to the
+ * GitHub Pages 404. `graph*` also catches paths that are not ours (/graphfoo,
+ * /graph.html), so those go on to the origin as the very request that came in,
+ * exactly as when no Worker ran. /graph?<query> redirects to /graph/?<query>, the
+ * app's canonical URL (its service worker's scope); Access guards /graph and
+ * /graph/* alike, so the redirect never adds a sign-in. /graph alone is still
+ * served in place.
  */
 const PREFIX = /^\/graph(?=\/|$)/;
 
 export default {
   async fetch(req, env) {
     const u = new URL(req.url);
+    if (u.pathname === '/graph' && u.search) {
+      return new Response(null, { status: 308, headers: { location: `/graph/${u.search}` } });
+    }
+    const ours = PREFIX.test(u.pathname);
     u.pathname = u.pathname.replace(PREFIX, '') || '/';
     if (u.pathname.startsWith('/_site/') && env.SHELL) return env.SHELL.fetch(new Request(u, req));
+    // Caught by `graph*` but not the app's (/graphfoo): on to the origin, unchanged.
+    if (!ours) return fetch(req);
     const page = () => env.ASSETS.fetch(new Request(u, req));
     const res = await withShell(reprefixRedirect(await page(), u), env, page, 'graph', '/graph/_site/');
     return markNoCache(res, u.pathname);
