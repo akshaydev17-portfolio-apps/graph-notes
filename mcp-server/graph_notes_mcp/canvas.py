@@ -499,8 +499,9 @@ def add_notes(canvas: dict, notes: list[dict], links: list[dict] = ()) -> tuple[
 
 def update_notes(canvas: dict, changes: list[dict]) -> tuple[dict, list[str]]:
     """``canvas`` with each ``{id, text?, clusters?}`` applied to its note, and a notice
-    for each cluster a note keeps because it comes from a group box (which only moving
-    the card can change). ``clusters`` replaces the note's tags; ``text`` its body."""
+    for each cluster a note keeps because it comes from a group box (which only the box
+    no longer holding the card can change: update_group_boxes, or moving the card in the
+    web app). ``clusters`` replaces the note's tags; ``text`` its body."""
     nodes = canvas.get("nodes") or []
     replaced: dict[str, dict] = {}
     for change in changes:
