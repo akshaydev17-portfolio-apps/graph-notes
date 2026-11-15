@@ -125,8 +125,9 @@ gives a model in any harness your graphs as **notes, links and clusters**: list 
 create, copy and rename them, add, change and remove notes, link and unlink them, change a link in
 place (label, arrows, colour, line, path, the sides it attaches to), set the colour, border, shape
 and text alignment of notes and cards and the colour of group boxes, draw labelled group boxes
-around notes (rename them, change what they hold, have them start collapsed, remove them),
-history and restore, public/private, trash and restore from trash. Each look is written as the
+around notes and around other boxes (rename them, change what they hold, have them start
+collapsed, remove them), move and resize notes, cards and boxes by hand, history and restore,
+public/private, trash and restore from trash. Each look is written as the
 web app's own editor writes it. Neither you nor the
 model needs to know the canvas format: the server places new notes (notes that arrive with their
 links are laid out along them), sizes each group box to the notes it names and moves notes only

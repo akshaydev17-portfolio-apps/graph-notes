@@ -18,8 +18,18 @@ TOOLS = {
     "create_graph", "copy_graph", "rename_graph", "set_visibility", "restore_version",
     "trash_graph", "restore_from_trash",
     "add_notes", "update_notes", "remove_notes", "link_notes", "unlink_notes", "update_links", "style_notes",
-    "add_group_boxes", "update_group_boxes", "remove_group_boxes",
+    "add_group_boxes", "update_group_boxes", "remove_group_boxes", "move_notes",
 }
+
+
+def properties(schema: object) -> set[str]:
+    """Every property name anywhere in a JSON schema."""
+    if isinstance(schema, dict):
+        names = set(schema.get("properties") or {}) if isinstance(schema.get("properties"), dict) else set()
+        return names | {name for value in schema.values() for name in properties(value)}
+    if isinstance(schema, list):
+        return {name for value in schema for name in properties(value)}
+    return set()
 
 
 @pytest.fixture
@@ -38,9 +48,11 @@ def test_the_tools_are_the_graph_features_and_none_deletes_forever(app):
     tools = asyncio.run(listed())
     assert {t.name for t in tools} == TOOLS
     assert all(t.description and len(t.description) > 40 for t in tools)
-    # Nothing a model must send is in canvas terms.
+    # Nothing a model must send is in canvas terms, and only moving things by hand takes a place or a size.
     schemas = json.dumps([t.input_schema for t in tools]).lower()
-    assert not any(word in schemas for word in ("fromnode", "tonode", "width", "height", '"x"', "canvas json"))
+    assert not any(word in schemas for word in ("fromnode", "tonode", "styleattributes", "canvas json"))
+    geometry = {"x", "y", "width", "height"}
+    assert {t.name for t in tools if properties(t.input_schema) & geometry} == {"move_notes"}
 
 
 def test_the_about_graphs_tool_explains_a_graph(app):
@@ -349,7 +361,36 @@ def test_notes_boxes_and_links_are_styled_and_links_changed_in_place_each_call_o
     assert app.call("read_graph", slug="plan")["version"] == 5
 
 
+def test_notes_and_boxes_are_moved_and_resized_by_hand_and_boxes_nest(app):
+    new_graph(app)
+    steps = app.call("add_notes", slug="plan", version=1, notes=[{"text": f"Step {i}", "key": f"s{i}"} for i in range(1, 5)],
+                     links=[{"from_note": f"s{i}", "to_note": f"s{i + 1}"} for i in range(1, 4)])
+    ids = [n["id"] for n in steps["added"]]
+    boxed = app.call("add_group_boxes", slug="plan", version=2, boxes=[
+        {"label": "Index", "notes": ids[:2], "key": "index"}, {"label": "Query", "notes": ids[2:], "key": "query"},
+        {"label": "RAG", "notes": ["index", "query"]}])
+    index, query, rag = boxed["added"]
+    assert rag["boxes"] == [index["id"], query["id"]] and rag["contains"] == ids and boxed["moved"] == []
+    laid = app.call("read_graph", slug="plan", layout=True)
+    where = {n["id"]: n for n in laid["notes"] + laid["group_boxes"]}
+    assert {"x", "y", "width", "height"} <= set(where[ids[0]]) and "x" not in app.call("read_graph", slug="plan")["notes"][0]
+
+    moved = app.call("move_notes", slug="plan", version=3, notes=[
+        {"id": rag["id"], "x": where[rag["id"]]["x"] + 100, "y": where[rag["id"]]["y"] + 50},
+        {"id": ids[3], "width": 300, "height": 160}])
+    assert moved["version"] == 4 and "notices" not in moved
+    placed = {p["id"]: p for p in moved["placed"]}
+    assert set(placed) == {rag["id"], index["id"], query["id"], *ids}  # the box carried both boxes and every note
+    assert placed[ids[0]]["x"] == where[ids[0]]["x"] + 100 and (placed[ids[3]]["width"], placed[ids[3]]["height"]) == (300, 160)
+    out = app.call("move_notes", slug="plan", version=4, notes=[{"id": ids[0], "x": placed[ids[0]]["x"], "y": placed[rag["id"]]["y"] - 400}])
+    assert out["notices"] == [f"'{ids[0]}' left a group box, so it is no longer in cluster '{c}'" for c in ("rag", "index")]  # in canvas order: RAG is written before the boxes it holds
+    with pytest.raises(ToolError, match="greater than or equal to 40"):
+        app.call("move_notes", slug="plan", version=5, notes=[{"id": ids[0], "width": 10}])
+    assert app.call("read_graph", slug="plan")["version"] == 5
+
+
 @pytest.mark.parametrize("tool, arguments", [
+    ("move_notes", {"notes": [{"id": "n", "x": 5}]}),
     ("style_notes", {"notes": [{"id": "n", "color": "red"}]}),
     ("update_links", {"links": [{"id": "e", "label": "late"}]}),
     ("add_group_boxes", {"boxes": [{"label": "Late", "notes": ["n"]}]}),

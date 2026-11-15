@@ -117,8 +117,13 @@ class NoteLook(BaseModel):
 class NewGroupBox(BaseModel):
     label: str = Field(description=(
         "The box's label, e.g. 'Training'. It is shown on the box and names the cluster of the notes inside it."))
-    notes: list[str] = Field(min_length=1, description=(
-        "The ids of the notes (or other cards) the box holds: exactly these, and no others."))
+    notes: list[str] = Field(default_factory=list, description=(
+        "The ids of the notes (or other cards) the box holds: exactly these, and no others. A group box's id "
+        "(or the key of a box earlier in this call) puts that box, with everything in it, inside this one. "
+        "Leave empty for an empty box of the web app's size for a new box, placed clear of everything "
+        "(as the web app's '+ Group' makes one); move_notes then puts it where you want."))
+    key: str | None = Field(default=None, description=(
+        "A short name of your choosing for this box, so that a later box in the same call can hold it (in its notes)."))
     collapsed: bool = Field(default=False, description=(
         "True to have the box start collapsed in the web app: only its label shows, and its notes and their "
         "links are hidden until the reader opens it."))
@@ -128,10 +133,18 @@ class GroupBoxChange(BaseModel):
     id: str = Field(description="The id of the group box to change, as read_graph lists it in group_boxes.")
     label: str | None = Field(default=None, description="Its new label (this renames its cluster); leave out to keep it.")
     notes: list[str] | None = Field(default=None, description=(
-        "The full set of notes (or other cards) it should hold from now on; the box is refitted around them. "
-        "Leave out to keep what it holds."))
+        "The full set of notes (or other cards, or group boxes, which come with everything in them) it should hold "
+        "from now on; the box is refitted around them. Leave out to keep what it holds."))
     collapsed: bool | None = Field(default=None, description=(
         "True to have it start collapsed in the web app, false to have it start open; leave out to keep it."))
+
+
+class Placement(BaseModel):
+    id: str = Field(description="The id of the note, other card or group box.")
+    x: int | None = Field(default=None, description="Its new left edge, in canvas pixels (read_graph with layout shows the current ones).")
+    y: int | None = Field(default=None, description="Its new top edge, in canvas pixels (y grows downwards).")
+    width: int | None = Field(default=None, ge=40, description="Its new width, at least 40 (a new note is 260).")
+    height: int | None = Field(default=None, ge=40, description="Its new height, at least 40 (a new note is 120).")
 
 
 class LinkOfNewNotes(NewLink):
@@ -234,16 +247,20 @@ def build_server(api: Api) -> FastMCP:
         at_version: Annotated[int | None, Field(description=(
             "Leave out for the current graph. An older version number (from list_history) shows the graph "
             "as it was then."))] = None,
+        layout: Annotated[bool, Field(description=(
+            "True to also get where each note, card and group box is on the canvas and its size (x, y, width, "
+            "height, in canvas pixels), which you need only to move or resize things with move_notes."))] = False,
     ) -> dict:
         """Returns what a graph contains: its notes (id, text, clusters), the links between them, its
-        clusters, its group boxes (id, label, the notes each holds, whether it starts collapsed) and its
-        current version number, with how each note, link and box looks wherever that is not the app's
-        default. Call this before changing a graph."""
+        clusters, its group boxes (id, label, the notes and boxes each holds, whether it starts collapsed)
+        and its current version number, with how each note, link and box looks wherever that is not the
+        app's default. Call this before changing a graph."""
         if at_version is None:
-            return shown(read(slug))
+            graph = read(slug)
+            return {**summary(api.app_url, graph), **canvas.plain(graph["canvas"], layout)}
         old = client.read_version(api, slug, at_version)
         return {"slug": old["slug"], "title": old["title"], "version": old["version"]["n"],
-                "saved_at": old["version"]["saved_at"], "is_current": False, **canvas.plain(old["canvas"])}
+                "saved_at": old["version"]["saved_at"], "is_current": False, **canvas.plain(old["canvas"], layout)}
 
     @tool(READS)
     def list_history(
@@ -418,6 +435,23 @@ def build_server(api: Api) -> FastMCP:
         starts collapsed. What you leave out stays as it is. The result lists every note that moved."""
         def change(doc: dict) -> tuple[dict, dict]:
             return boxed(*canvas.update_group_boxes(doc, [b.model_dump() for b in boxes]), "updated")
+        return edit(slug, version, change)
+
+    # ── moving and resizing ────────────────────────────────────────────────
+
+    @tool(REPLACES)
+    def move_notes(slug: Slug, version: Version, notes: Annotated[list[Placement], Field(min_length=1)]) -> dict:
+        """Moves and resizes notes, other cards and group boxes by hand, all in one saved version, as
+        dragging and resizing them in the web app does: an entry that changes only a group box's x/y
+        drags it, carrying everything wholly inside it; an entry that changes its width or height
+        (with or without x/y) resizes it, as the web app's resize handles do, and carries nothing. To
+        move a box and resize it, send a move entry then a resize entry. Read the graph with layout=true first for where things
+        are. A card moved into or out of a labelled box joins or leaves its cluster; the result says so,
+        and says when a card now overlaps another. Prefer add_group_boxes / update_group_boxes to
+        arrange notes in boxes: they place everything for you."""
+        def change(doc: dict) -> tuple[dict, dict]:
+            after, placed, notices = canvas.move_cards(doc, [n.model_dump() for n in notes])
+            return after, {"placed": placed, **({"notices": notices} if notices else {})}
         return edit(slug, version, change)
 
     @tool(REPLACES)
