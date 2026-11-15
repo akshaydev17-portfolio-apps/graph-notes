@@ -23,6 +23,7 @@ import {
   type CanvasDoc,
   type CanvasNode,
 } from './canvas.ts';
+import { hiddenNodeIds } from './graph.ts';
 
 const EXAMPLE = JSON.parse(readFileSync(new URL('../../backend/test/fixtures/example.canvas', import.meta.url), 'utf8')) as CanvasDoc;
 
@@ -119,4 +120,32 @@ test('a new card goes as near the centre as it can without covering another card
   assert.equal(overlaps, false);
   assert.ok(Math.hypot(spot.x, spot.y) <= 200, `near the centre: ${JSON.stringify(spot)}`);
   assert.deepEqual(freeSpot({ nodes: [] }, { x: 100, y: 50 }, { width: 200, height: 100 }), { x: 0, y: 0 }, 'an empty canvas: the centre');
+});
+
+// Written by the MCP server (mcp-server/tests/test_boxes.py makes this very file): an
+// eight-step pipeline in two group boxes, the second starting collapsed.
+const SERVER_BOXES = JSON.parse(
+  readFileSync(new URL('../../mcp-server/tests/fixtures/server-boxes.canvas', import.meta.url), 'utf8'),
+) as CanvasDoc;
+
+test('group boxes the MCP server draws are the group nodes this app writes, and hold what the server says', () => {
+  const groups = (SERVER_BOXES.nodes ?? []).filter((n) => n.type === 'group');
+  const steps = (SERVER_BOXES.nodes ?? []).filter((n) => n.type === 'text').map((n) => n.id);
+  // What the app writes for a new group (app/page.tsx: { ...NEW_CARDS.group, id, ...at }), then
+  // the Inspector's label and "Starts collapsed": the same fields, in the same order.
+  let made = addNode({ nodes: [] }, { type: 'group', label: 'Group', width: 480, height: 320, id: 'g', x: 0, y: 0 } as CanvasNode);
+  made = patchNode(made, 'g', { label: 'Inference' });
+  const open = Object.keys(made.nodes![0]);
+  made = patchNode(made, 'g', { collapsed: true });
+  assert.deepEqual(groups.map((g) => Object.keys(g)), [open, Object.keys(made.nodes![0])]);
+  assert.deepEqual(groups.map((g) => g.collapsed), [undefined, true]);
+
+  const { nodes, clusters } = drawn(SERVER_BOXES);
+  assert.deepEqual(
+    clusters.map((c) => [c.name, c.source, c.members]),
+    [['inference', 'group', steps.slice(4).sort()], ['training', 'group', steps.slice(0, 4).sort()]],
+  );
+  const startsCollapsed = new Set(nodes.filter((n) => n.type === 'group' && n.collapsed).map((n) => n.id));
+  assert.deepEqual([...hiddenNodeIds(nodes, startsCollapsed)].sort(), steps.slice(4).sort(), 'the collapsed box hides its own notes and no others');
+  for (const g of groups) assert.deepEqual(insideGroup(SERVER_BOXES, g.id).filter((id) => !steps.includes(id)), [], 'no box inside another');
 });

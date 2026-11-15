@@ -122,10 +122,14 @@ Edits made in Obsidian are not sent back: edit in the web app, then download aga
 
 `mcp-server/` is a local [MCP](https://modelcontextprotocol.io) server (Python, FastMCP, stdio) that
 gives a model in any harness your graphs as **notes, links and clusters**: list and read graphs,
-create, copy and rename them, add, change and remove notes, link and unlink them, history and
-restore, public/private, trash and restore from trash. Neither you nor the model needs to know the
-canvas format: the server places new notes (notes that arrive with their links are laid out along
-them) and leaves everything else on the canvas exactly as it was. Every change names the version it
+create, copy and rename them, add, change and remove notes, link and unlink them, draw labelled
+group boxes around notes (rename them, change what they hold, have them start collapsed, remove
+them), history and restore, public/private, trash and restore from trash. Neither you nor the
+model needs to know the canvas format: the server places new notes (notes that arrive with their
+links are laid out along them), sizes each group box to the notes it names and moves notes only
+where a box needs it to hold exactly its own notes without overlapping another (and says which),
+and leaves everything else on the canvas exactly as it was. A box it draws is the same group node
+the web app writes. Every change names the version it
 was made from, so a change made from an outdated copy saves nothing and never overwrites newer
 work. Deleting a graph forever is not a tool, and the server cannot send that request.
 
