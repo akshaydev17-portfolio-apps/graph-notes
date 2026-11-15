@@ -383,7 +383,7 @@ def test_notes_and_boxes_are_moved_and_resized_by_hand_and_boxes_nest(app):
     assert set(placed) == {rag["id"], index["id"], query["id"], *ids}  # the box carried both boxes and every note
     assert placed[ids[0]]["x"] == where[ids[0]]["x"] + 100 and (placed[ids[3]]["width"], placed[ids[3]]["height"]) == (300, 160)
     out = app.call("move_notes", slug="plan", version=4, notes=[{"id": ids[0], "x": placed[ids[0]]["x"], "y": placed[rag["id"]]["y"] - 400}])
-    assert out["notices"] == [f"'{ids[0]}' left a group box, so it is no longer in cluster '{c}'" for c in ("index", "rag")]
+    assert out["notices"] == [f"'{ids[0]}' left a group box, so it is no longer in cluster '{c}'" for c in ("rag", "index")]  # in canvas order: RAG is written before the boxes it holds
     with pytest.raises(ToolError, match="greater than or equal to 40"):
         app.call("move_notes", slug="plan", version=5, notes=[{"id": ids[0], "width": 10}])
     assert app.call("read_graph", slug="plan")["version"] == 5

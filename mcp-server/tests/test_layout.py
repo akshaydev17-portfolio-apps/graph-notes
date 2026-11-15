@@ -247,6 +247,51 @@ def test_a_box_renamed_inside_another_widens_and_the_outer_box_grows_with_it():
     assert roomy(by_id(after, "in"), by_id(after, "outer")) and notices == ["group box 'outer' grew to keep room around the box inside it"]
 
 
+def groups_in_order(doc: dict) -> list[str]:
+    return [n["id"] for n in doc["nodes"] if n["type"] == "group"]
+
+
+def test_a_box_drawn_around_boxes_is_written_before_them_so_the_app_draws_them_on_top():
+    # the app draws every box at the same depth, so a box later in the canvas covers one before it
+    doc = {"nodes": [card("x", 900, 0), box("inner", 0, 0, 340, 244, "Inner"), card("a", 40, 84)]}
+    after, added, _, _ = canvas.add_group_boxes(doc, [{"label": "Outer", "notes": ["inner"]}])
+    assert groups_in_order(after) == [added[0]["id"], "inner"]
+    chained, ids = chain(8)
+    after, added, _, _ = canvas.add_group_boxes(chained, [
+        {"label": "Index time", "notes": ids[:4], "key": "index"}, {"label": "Query time", "notes": ids[4:], "key": "query"},
+        {"label": "RAG", "notes": ["index", "query"]}, {"label": "First two", "notes": ids[:2]}])
+    index, query, rag, first = (a["id"] for a in added)
+    assert groups_in_order(after) == [rag, index, query, first]
+    doc = {"nodes": [box("inner", 0, 0, 340, 244, "Inner"), card("a", 40, 84), box("other", 860, -84, 340, 244, "Other"),
+                     card("x", 900, 0)]}
+    refit, updated, _, _ = canvas.update_group_boxes(doc, [{"id": "other", "notes": ["inner", "x"]}])
+    assert updated[0]["boxes"] == ["inner"] and groups_in_order(refit) == ["other", "inner"]
+
+
+def test_a_box_renamed_inside_nested_boxes_keeps_a_card_beside_it_in_its_boxes_and_they_grow():
+    doc = {"nodes": [box("outer", 0, 0, 840, 368, "Outer"), box("inner", 40, 84, 760, 244, "Inner"),
+                     box("core", 80, 168, 340, 120, "Core idea"), card("beta", 460, 168)]}
+    long = "A label far longer than this little box is wide, really"
+    after, _, moved, notices = canvas.update_group_boxes(doc, [{"id": "core", "label": long}])
+    core, inner, outer, beta = (by_id(after, i) for i in ("core", "inner", "outer", "beta"))
+    assert core["width"] == canvas._label_width(long) and moved == ["beta"]
+    assert canvas.is_inside(beta, inner) and canvas.is_inside(beta, outer) and not near(beta, core)
+    assert roomy(core, inner) and roomy(inner, outer)
+    assert {c["name"]: c["members"] for c in canvas.plain(after)["clusters"] if c["members"]} == {
+        "inner": ["beta"], "outer": ["beta"]}
+    assert notices == ["group box 'inner' grew to keep room around the box inside it",
+                       "group box 'outer' grew to keep room around the box inside it"]
+    boxes_nest_or_stay_apart(after)
+
+
+def test_a_box_moved_out_of_the_way_is_reported():
+    doc = {"nodes": [box("outer", 0, 0, 340, 244, "Outer"), card("a", 40, 84), box("empty", 0, 270, 480, 320, "Group")]}
+    after, added, moved, notices = canvas.add_group_boxes(doc, [{"label": "Inner", "notes": ["a"]}])
+    assert by_id(after, "empty") != by_id(doc, "empty") and moved == []
+    assert "group box 'empty' was moved out of the way, with everything inside it" in notices
+    boxes_nest_or_stay_apart(after)
+
+
 @pytest.mark.parametrize("seed", range(30))
 def test_whatever_the_layout_boxes_nest_or_stay_apart_and_hold_what_they_were_given(seed):
     rng = random.Random(seed)

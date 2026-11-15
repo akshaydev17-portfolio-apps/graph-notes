@@ -917,8 +917,9 @@ def widen_box(nodes: list[dict], box: dict, label: str) -> tuple[dict, dict[str,
     kept) when the new strip on the right would come within ``BOX_CLEAR`` of another box
     (other than one it is inside); when both sides would, the rename is refused. Every
     other card the new strip would cover or come within ``BOX_CLEAR`` of moves to the
-    nearest free spot, outside every box it was not in; a box it is inside grows to keep
-    room around it.
+    nearest free spot, outside every box it was not in; one in the box this box is inside
+    stays in it, as ``_make_room`` keeps it. A box it is inside grows to keep room around
+    what is in it.
     """
     need = _label_width(label)
     if box["width"] >= need:
@@ -931,7 +932,8 @@ def widen_box(nodes: list[dict], box: dict, label: str) -> tuple[dict, dict[str,
         if any(n.get("type") == "group" and _overlaps(n, strip) for n in others):
             continue
         rect = {"x": min(box["x"], strip_x), "width": need}
-        intruders = [n for n in others if n.get("type") != "group" and _overlaps(n, strip)]
+        intruders = [n for n in others if n.get("type") != "group" and _overlaps(n, strip)
+                     and not (holders and is_inside(n, holders[0]))]  # those _make_room keeps in their box
         moves = _moved_out(nodes, intruders, [n for n in nodes if n["id"] != box["id"] and n not in intruders]
                            + [{**box, **rect}], box["id"])
         inside = {n["id"] for n in _inside(nodes, box)}
@@ -958,6 +960,22 @@ def _moved(nodes: list[dict], moves: dict[str, tuple[int, int]], grown: dict[str
     grown = grown or {}
     return [_patched(n, grown[n["id"]]) if n["id"] in grown
             else _patched(n, {"x": moves[n["id"]][0], "y": moves[n["id"]][1]}) if n["id"] in moves else n for n in nodes]
+
+
+def _stacked(nodes: list[dict], box_id: str) -> list[dict]:
+    """``nodes`` with box ``box_id`` written before the first box it holds, or else after
+    the last box it is inside: the app draws every box at the same depth, so a box later
+    in the canvas covers one before it, and an inner box must stay on top to be clicked."""
+    box = next(n for n in nodes if n["id"] == box_id)
+    rest = [n for n in nodes if n is not box]
+    at = nodes.index(box)
+    held = [i for i, n in enumerate(rest) if n.get("type") == "group" and is_inside(n, box)]
+    holders = [i for i, n in enumerate(rest) if n.get("type") == "group" and is_inside(box, n) and not is_inside(n, box)]
+    if held and min(held) < at:
+        at = min(held)
+    elif holders and max(holders) >= at:
+        at = max(holders) + 1
+    return [*rest[:at], box, *rest[at:]]
 
 
 def _box_label(label: str | None) -> str:
@@ -1000,13 +1018,17 @@ def _box_report(nodes: list[dict], box: dict) -> dict:
 
 
 def _moves_report(before: list[dict], after: list[dict], boxes: set[str]) -> tuple[list[str], list[str]]:
-    """The cards whose place changed, and a notice for each box (other than ``boxes``,
-    the ones this call made or changed) that a moved card left, and so its cluster."""
+    """The cards whose place changed, and notices: for each box (other than ``boxes``,
+    the ones this call made or changed) that a moved card left, and so its cluster, and
+    for each box moved out of the way (an empty one has no card to show it moved)."""
     was = {n["id"]: n for n in before}
     now = {n["id"]: n for n in after}
     moved = [n["id"] for n in after if n["id"] in was and n.get("type") != "group"
              and (n["x"], n["y"]) != (was[n["id"]]["x"], was[n["id"]]["y"])]
-    notices = []
+    notices = [f"group box '{g['id']}' was moved out of the way, with everything inside it" for g in after
+               if g.get("type") == "group" and g["id"] in was and g["id"] not in boxes
+               and (g["x"], g["y"]) != (was[g["id"]]["x"], was[g["id"]]["y"])
+               and (g["width"], g["height"]) == (was[g["id"]]["width"], was[g["id"]]["height"])]  # a box that grew says so
     for card_id in moved:
         for g in before:
             if g.get("type") == "group" and g["id"] not in boxes and is_inside(was[card_id], g) and not is_inside(now[card_id], now[g["id"]]):
@@ -1031,7 +1053,8 @@ def add_group_boxes(canvas: dict, boxes: list[dict]) -> tuple[dict, list[dict], 
     A new box is the group node the web app makes ({type, label, width, height, id, x,
     y}, in that order, no colour), with ``collapsed: true`` last when it starts
     collapsed, as the app's "Starts collapsed" writes it. It goes last in the canvas,
-    as the app adds one.
+    as the app adds one, unless it holds boxes: then it goes just before the first of
+    them (``_stacked``), so that the app draws them over it and they can be clicked.
     """
     before = list(canvas.get("nodes") or [])
     nodes, edges = list(before), canvas.get("edges") or []
@@ -1054,6 +1077,7 @@ def add_group_boxes(canvas: dict, boxes: list[dict]) -> tuple[dict, list[dict], 
         grew |= set(grown)
         nodes.append({"type": "group", "label": label, "width": rect["width"], "height": rect["height"],
                       "id": box_id, "x": rect["x"], "y": rect["y"], **({"collapsed": True} if spec.get("collapsed") else {})})
+        nodes = _stacked(nodes, box_id)
         made.append(box_id)
         if key:
             keys[key] = box_id
@@ -1070,7 +1094,8 @@ def update_group_boxes(canvas: dict, changes: list[dict]) -> tuple[dict, list[di
     ``label`` renames it (and so its cluster; the box keeps its place, its size and the
     cards inside it, and only widens when it is too narrow to show the new label,
     ``widen_box``), ``notes`` is the full new set of cards and boxes it holds (the box is
-    refitted around them, ``fit_box``), ``collapsed`` sets whether it starts collapsed.
+    refitted around them, ``fit_box``, and written before the boxes it now holds,
+    ``_stacked``), ``collapsed`` sets whether it starts collapsed.
     What is left out stays, and so does every other field of the box (its colour,
     anything the app or Obsidian added). Returns the boxes as they are now, the cards
     that moved, and notices."""
@@ -1099,6 +1124,8 @@ def update_group_boxes(canvas: dict, changes: list[dict]) -> tuple[dict, list[di
         if change.get("collapsed") is not None:
             patch["collapsed"] = True if change["collapsed"] else None
         nodes = [_patched(n, patch) if n["id"] == box["id"] else n for n in nodes]
+        if change.get("notes") is not None:
+            nodes = _stacked(nodes, box["id"])
     changed = list(dict.fromkeys(c["id"] for c in changes))
     after = {**canvas, "nodes": nodes} if nodes != before else canvas
     moved, notices = _moves_report(before, nodes, set(changed))

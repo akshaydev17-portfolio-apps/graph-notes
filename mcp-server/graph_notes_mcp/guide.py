@@ -40,7 +40,8 @@ refitting a group box, which moves notes only where the box needs it, and says w
     ids). A box holds exactly the notes inside it, so the server sizes it to them and,
     when other notes or another box are in the way, moves notes until each box holds
     only its own notes and no two boxes overlap. Every note that moved is listed in the
-    result as `moved`. Draw boxes after adding the notes and their links.
+    result as `moved`, and a box moved out of the way is named in its `notices`. Draw
+    boxes after adding the notes and their links.
   - `update_group_boxes` renames a box (`label`, which renames its cluster; the box stays
     where it is and only widens when the new label needs more room), changes which notes
     it holds (`notes`: the full new set; the box is refitted around them), or sets
