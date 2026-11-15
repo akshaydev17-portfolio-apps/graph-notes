@@ -442,8 +442,10 @@ def build_server(api: Api) -> FastMCP:
     @tool(REPLACES)
     def move_notes(slug: Slug, version: Version, notes: Annotated[list[Placement], Field(min_length=1)]) -> dict:
         """Moves and resizes notes, other cards and group boxes by hand, all in one saved version, as
-        dragging and resizing them in the web app does: a moved group box carries everything wholly
-        inside it; resizing one carries nothing. Read the graph with layout=true first for where things
+        dragging and resizing them in the web app does: an entry that changes only a group box's x/y
+        drags it, carrying everything wholly inside it; an entry that changes its width or height
+        (with or without x/y) resizes it, as the web app's resize handles do, and carries nothing. To
+        move a box and resize it, send a move entry then a resize entry. Read the graph with layout=true first for where things
         are. A card moved into or out of a labelled box joins or leaves its cluster; the result says so,
         and says when a card now overlaps another. Prefer add_group_boxes / update_group_boxes to
         arrange notes in boxes: they place everything for you."""

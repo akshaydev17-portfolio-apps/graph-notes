@@ -67,7 +67,11 @@ The server places what it adds, and you rarely need more. When the person asks f
 note somewhere particular, or for a bigger card: `read_graph` with `layout: true` gives
 each note, card and box its `x`, `y` (top-left, in canvas pixels; `y` grows downwards),
 `width` and `height`, and `move_notes` sets new ones, as dragging and resizing in the web
-app does. Moving a group box carries everything inside it; resizing one carries nothing.
+app does. An entry that changes only a group box's `x`/`y` drags it, carrying everything
+inside it. An entry that changes its `width` or `height` (with or without `x`/`y`) resizes
+it, as the web app's resize handles do, and carries nothing: a box resized from its
+top-left takes the new `x`, `y`, `width` and `height` and its contents stay put. To move
+a box and resize it, send two entries: a move, then a resize.
 A card moved into or out of a labelled box joins or leaves its cluster, and the result
 says so (and says when a card now overlaps another). To put notes in a box, use the
 group-box tools instead: they place everything for you.

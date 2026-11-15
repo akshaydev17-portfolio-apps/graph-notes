@@ -1154,11 +1154,13 @@ def _js_round(value: float) -> int:
 
 def move_cards(canvas: dict, changes: list[dict]) -> tuple[dict, list[dict], list[str]]:
     """``canvas`` with each ``{id, x?, y?, width?, height?}`` applied as the web app applies
-    a drag or a resize, in the order given: a card or box moves to its new top-left (a
-    box carries every card and box wholly inside it, by the same distance) and takes its
-    new size (never below ``MIN_SIZE``; resizing a box carries nothing). What is left out
-    stays. Returns every card and box whose place or size changed (its id and new
-    geometry), and notices: a card that now enters or leaves a labelled box joins or
+    a drag or a resize, in the order given: a card or box takes its new top-left and size
+    (never below ``MIN_SIZE``). An entry that changes only a box's place is a drag: the box
+    carries every card and box wholly inside it, by the same distance. An entry that
+    changes a box's width or height, with or without its place, is a resize from a handle
+    and carries nothing, so moving a box and resizing it are two entries, a move then a
+    resize. What is left out stays. Returns every card and box whose place or size changed
+    (its id and new geometry), and notices: a card that now enters or leaves a labelled box joins or
     leaves its cluster, and a card that now overlaps another card."""
     before = canvas.get("nodes") or []
     nodes = list(before)
@@ -1171,8 +1173,9 @@ def move_cards(canvas: dict, changes: list[dict]) -> tuple[dict, list[dict], lis
                 raise EditError(f"{side} of '{node['id']}' must be at least {MIN_SIZE}, as in the web app")
         dx = change["x"] - node["x"] if change.get("x") is not None else 0
         dy = change["y"] - node["y"] if change.get("y") is not None else 0
-        carried = {n["id"] for n in _inside(nodes, node)} if node.get("type") == "group" and (dx or dy) else set()
         size = {k: _js_round(change[k]) for k in ("width", "height") if change.get(k) is not None}
+        resized = any(size[k] != node[k] for k in size)
+        carried = {n["id"] for n in _inside(nodes, node)} if node.get("type") == "group" and (dx or dy) and not resized else set()
         place = lambda n: {"x": _js_round(n["x"] + dx), "y": _js_round(n["y"] + dy)}  # noqa: E731
         nodes = [_patched(n, place(n)) if n["id"] in carried
                  else _patched(n, {**place(n), **size}) if n["id"] == node["id"] else n for n in nodes]

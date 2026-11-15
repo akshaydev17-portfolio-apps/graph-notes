@@ -76,6 +76,20 @@ def test_moving_a_box_carries_everything_inside_it_nested_boxes_too_and_resizing
     assert [p["id"] for p in placed] == ["outer"] and by_id(resized, "b") is doc["nodes"][3]
 
 
+def test_a_box_resized_from_its_top_left_carries_nothing_as_the_app_s_handle_writes_it():
+    # live: the web app's top-left handle turned Core idea (-170,-144 340x244) into
+    # -210,-174 380x274, and Alpha stayed at -130,-60
+    alpha = card("alpha", -130, -60, "Alpha")
+    doc = {"nodes": [box("core", -170, -144, 340, 244, "Core idea"), alpha]}
+    after, placed, notices = canvas.move_cards(doc, [{"id": "core", "x": -210, "y": -174, "width": 380, "height": 274}])
+    assert after["nodes"] == [box("core", -210, -174, 380, 274, "Core idea"), alpha] and after["nodes"][1] is alpha
+    assert placed == [{"id": "core", "x": -210, "y": -174, "width": 380, "height": 274}] and notices == []
+    # a move then a resize, as two entries: the move carries Alpha, the resize does not
+    after, _, _ = canvas.move_cards(doc, [{"id": "core", "x": -130, "y": -104}, {"id": "core", "width": 400}])
+    assert by_id(after, "core") == box("core", -130, -104, 400, 244, "Core idea")
+    assert (by_id(after, "alpha")["x"], by_id(after, "alpha")["y"]) == (-90, -20)
+
+
 def test_a_card_moved_into_or_out_of_a_box_joins_or_leaves_its_cluster_and_overlaps_are_said():
     doc = {"nodes": [box("g", 0, 0, 600, 400, "Training"), card("in", 40, 84), card("out", 1000, 0)]}
     after, _, notices = canvas.move_cards(doc, [{"id": "out", "x": 300, "y": 200}, {"id": "in", "x": 1000, "y": 400}])
