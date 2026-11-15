@@ -509,7 +509,8 @@ def _groups(members: list[str], pairs: list[tuple[str, str]]) -> list[list[str]]
 
 def add_notes(canvas: dict, notes: list[dict], links: list[dict] = ()) -> tuple[dict, list[dict], list[dict]]:
     """``canvas`` with a new text card per ``{text, clusters?, near?, key?}`` and a new
-    edge per ``{from_note, to_note, label?, direction?}``, whose ends are a new note's
+    edge per ``{from_note, to_note, label?, direction?, color?, line?, path?, from_side?,
+    to_side?}`` (as ``_edge`` writes it), whose ends are a new note's
     ``key`` or the id of a card already there; and the plain form of what was added.
 
     Where the new cards go:
@@ -642,8 +643,9 @@ def remove_cards(canvas: dict, ids: list[str]) -> tuple[dict, list[str]]:
 
 
 def add_links(canvas: dict, links: list[dict]) -> tuple[dict, list[dict]]:
-    """``canvas`` with a new edge per ``{from_note, to_note, label?, direction?}`` between
-    cards already there, and the plain form of the links added. Nothing moves."""
+    """``canvas`` with a new edge per ``{from_note, to_note, label?, direction?, color?,
+    line?, path?, from_side?, to_side?}`` (as ``_edge`` writes it) between cards already
+    there, and the plain form of the links added. Nothing moves."""
     if not links:
         return canvas, []
     nodes = canvas.get("nodes") or []

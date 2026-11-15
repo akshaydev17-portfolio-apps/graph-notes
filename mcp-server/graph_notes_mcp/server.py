@@ -237,7 +237,8 @@ def build_server(api: Api) -> FastMCP:
     ) -> dict:
         """Returns what a graph contains: its notes (id, text, clusters), the links between them, its
         clusters, its group boxes (id, label, the notes each holds, whether it starts collapsed) and its
-        current version number. Call this before changing a graph."""
+        current version number, with how each note, link and box looks wherever that is not the app's
+        default. Call this before changing a graph."""
         if at_version is None:
             return shown(read(slug))
         old = client.read_version(api, slug, at_version)
@@ -361,7 +362,7 @@ def build_server(api: Api) -> FastMCP:
     @tool(ADDS)
     def link_notes(slug: Slug, version: Version, links: Annotated[list[NewLink], Field(min_length=1)]) -> dict:
         """Links notes that are already in the graph: an arrow from one note to another, with an optional
-        label. All the links go in one saved version; their new ids are returned. No note moves."""
+        label and look. All the links go in one saved version; their new ids are returned. No note moves."""
         def change(doc: dict) -> tuple[dict, dict]:
             after, added = canvas.add_links(doc, [link.model_dump() for link in links])
             return after, {"added": added}
