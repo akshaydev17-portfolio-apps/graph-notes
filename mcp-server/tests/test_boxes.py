@@ -258,3 +258,24 @@ def fixture_canvas(monkeypatch) -> dict:
 
 def test_the_shared_fixture_is_what_the_server_writes(monkeypatch):
     assert json.loads(FIXTURE.read_text(encoding="utf-8")) == fixture_canvas(monkeypatch)
+
+
+def test_a_box_renamed_to_a_label_too_long_for_it_is_refitted_around_what_it_holds():
+    doc = {"nodes": [card("a", 0, 0), card("far", 2000, 0)]}
+    made, added, _, _ = canvas.add_group_boxes(doc, [{"label": "X", "notes": ["a"]}])
+    box_id = added[0]["id"]
+    label = "A label much longer than the one card in this box is wide"
+    after, updated, moved, _ = canvas.update_group_boxes(made, [{"id": box_id, "label": label}])
+    g = by_id(after, box_id)
+    assert g["width"] >= 40 + 9 * len(label) and updated[0]["contains"] == ["a"] and moved == []
+    holds_only(after, box_id, {"a"})
+    short, _, _, _ = canvas.update_group_boxes(made, [{"id": box_id, "label": "Y"}])
+    assert {k: v for k, v in by_id(short, box_id).items() if k != "label"} == {k: v for k, v in by_id(made, box_id).items() if k != "label"}
+
+
+def test_the_padding_is_even_on_every_side_with_the_label_bar_above():
+    doc = {"nodes": [card("a", 0, 0), card("b", 400, 200)]}
+    after, added, _, _ = canvas.add_group_boxes(doc, [{"label": "Pair", "notes": ["a", "b"]}])
+    g = by_id(after, added[0]["id"])
+    left, top, right, bottom = 0 - g["x"], 0 - g["y"], g["x"] + g["width"] - 660, g["y"] + g["height"] - 320
+    assert left == right == bottom == BOX_PAD >= 40 and top == canvas.LABEL_BAR + BOX_PAD

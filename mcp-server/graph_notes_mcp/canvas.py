@@ -38,8 +38,9 @@ STEP = 60          # how finely positions are tried
 RINGS = 40         # how far out, in steps, before giving up on "near"
 COLUMN_GAP = 160   # between the columns of notes laid out together: room for a link's label
 ROW_GAP = 40       # between notes in one column
-BOX_PAD = 20       # between a group box's edge and its cards, at the sides and the bottom
-BOX_TOP = 56       # above its cards: the app's label bar (44px, all a collapsed box shows) and room
+BOX_PAD = 40       # clear space between a group box's edge and its cards, on every side
+LABEL_BAR = 44     # the app's label bar across a box's top (all a collapsed box shows)
+BOX_TOP = LABEL_BAR + BOX_PAD  # above its cards: the label bar, then the same clear space as elsewhere
 BOX_CLEAR = 16     # how near another card or box may stay to a box and still count as outside it
 
 
@@ -735,7 +736,8 @@ def add_group_boxes(canvas: dict, boxes: list[dict]) -> tuple[dict, list[dict], 
 
 def update_group_boxes(canvas: dict, changes: list[dict]) -> tuple[dict, list[dict], list[str], list[str]]:
     """``canvas`` with each ``{id, label?, notes?, collapsed?}`` applied to its group box:
-    ``label`` renames it (and so its cluster), ``notes`` is the full new set of cards it
+    ``label`` renames it (and so its cluster; a box too narrow to show the new label is
+    refitted around what it holds), ``notes`` is the full new set of cards it
     holds (the box is refitted around them, ``fit_box``), ``collapsed`` sets whether it
     starts collapsed. What is left out stays, and so does every other field of the box
     (its colour, anything the app or Obsidian added). Returns the boxes as they are now,
@@ -750,12 +752,20 @@ def update_group_boxes(canvas: dict, changes: list[dict]) -> tuple[dict, list[di
         patch: dict = {}
         if change.get("label") is not None:
             patch["label"] = _box_label(change["label"])
+        label = patch.get("label") or (box["label"] if isinstance(box.get("label"), str) else "")
         if change.get("notes") is not None:
-            label = patch.get("label") or (box["label"] if isinstance(box.get("label"), str) else "")
             members = _box_members(nodes, change["notes"], claimed, box["id"])
+        elif "label" in patch and box["width"] < _label_width(label):
+            # renamed to a label the box is too narrow to show: refitted around what it holds
+            members = [n["id"] for n in nodes if n.get("type") != "group" and is_inside(n, box)]
+        else:
+            members = []
+        if members:
             rect, moves = fit_box(nodes, edges, box["id"], label, members)
             nodes = _moved(nodes, moves)
             patch |= rect
+        elif "label" in patch and box["width"] < _label_width(label):
+            patch["width"] = _label_width(label)
         if change.get("collapsed") is not None:
             patch["collapsed"] = True if change["collapsed"] else None
         nodes = [_patched(n, patch) if n["id"] == box["id"] else n for n in nodes]
