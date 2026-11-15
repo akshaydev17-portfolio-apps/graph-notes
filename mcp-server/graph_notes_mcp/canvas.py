@@ -295,9 +295,10 @@ def free_spot(nodes: list[dict], center: tuple[float, float], size: tuple[int, i
 
     - at least ``GAP`` from every other card, and
     - wholly inside or wholly outside each group box, and inside only the boxes whose
-      cluster is in ``joins`` or whose id is in ``within`` (the boxes a moving card is
-      already in): a card inside a labelled box joins its cluster, so a position must
-      never add a cluster nobody asked for.
+      cluster is in ``joins`` (with the boxes around such a box, when it is inside that
+      one too) or whose id is in ``within`` (the boxes a moving card is already in): a
+      card inside a labelled box joins its cluster, so a position must never add a
+      cluster nobody asked for.
 
     Tries rings of positions outward from the centre (the app's own search); when no
     ring has room, takes the space to the right of everything.
@@ -311,7 +312,9 @@ def free_spot(nodes: list[dict], center: tuple[float, float], size: tuple[int, i
         card = {"x": x, "y": y, "width": width, "height": height}
         if not all(_apart(card, other, GAP) for other in cards):
             return False
-        return all(_apart(card, box, GAP) or (is_inside(card, box) and (_group_cluster(box) in joins or box["id"] in within))
+        joined = [box for box in boxes if is_inside(card, box) and _group_cluster(box) in joins]
+        return all(_apart(card, box, GAP) or (is_inside(card, box) and (box["id"] in within
+                                                                         or any(is_inside(j, box) for j in joined)))
                    for box in boxes)
 
     for ring in range(RINGS + 1):
@@ -864,7 +867,7 @@ def fit_box(nodes: list[dict], edges: list[dict], box_id: str, label: str,
     named = [of[m] for m in members]
     carried = {n["id"]: n for m in named if m.get("type") == "group" for n in _inside(nodes, m)}
     tops = [m for m in named if m["id"] not in carried]  # a member inside another member comes with it
-    holders = _holders(nodes, tops, {box_id, *carried})
+    holders = _holders(nodes, tops, {box_id, *members, *carried})
     chain = {h["id"] for h in holders}
     others = [n for n in nodes if n["id"] != box_id and n["id"] not in members and n["id"] not in carried]
     rest = [n for n in others if n["id"] not in chain]
@@ -1153,13 +1156,15 @@ def move_cards(canvas: dict, changes: list[dict]) -> tuple[dict, list[dict], lis
     of_before, _, _ = _memberships(before)
     of_after, _, _ = _memberships(nodes)
     notices = []
-    for n in changed:
+    for n in nodes:
         if n.get("type") == "group":
             continue
         joined = [c for c in of_after[n["id"]] if c not in of_before[n["id"]]]
         left = [c for c in of_before[n["id"]] if c not in of_after[n["id"]]]
         notices += [f"'{n['id']}' is now inside a group box, so it is in cluster '{c}'" for c in joined]
         notices += [f"'{n['id']}' left a group box, so it is no longer in cluster '{c}'" for c in left]
+        if n not in changed:
+            continue
         notices += [f"'{n['id']}' now overlaps '{o['id']}'" for o in nodes
                     if o["id"] != n["id"] and o.get("type") != "group" and not _apart(n, o, 0)
                     and (o not in changed or o["id"] > n["id"])]

@@ -6,8 +6,6 @@ from __future__ import annotations
 import copy
 import json
 import random
-from typing import Callable
-
 import pytest
 
 from graph_notes_mcp import canvas
@@ -88,6 +86,17 @@ def test_a_card_moved_into_or_out_of_a_box_joins_or_leaves_its_cluster_and_overl
     assert "'out' now overlaps 'in'" in notices
 
 
+@pytest.mark.parametrize("change, expected", [
+    ({"id": "g", "width": 200}, ["'a' left a group box, so it is no longer in cluster 'outer'"]),
+    ({"id": "g", "width": 1000}, ["'z' is now inside a group box, so it is in cluster 'outer'"]),
+    ({"id": "g", "x": 600}, ["'z' is now inside a group box, so it is in cluster 'outer'"]),
+])
+def test_a_box_resized_or_moved_says_which_cards_it_took_in_or_let_go(change, expected):
+    doc = {"nodes": [box("g", 0, 0, 500, 400, "Outer"), card("a", 220, 84), card("z", 700, 84)]}
+    _, _, notices = canvas.move_cards(doc, [change])
+    assert [n for n in notices if "overlaps" not in n] == expected
+
+
 @pytest.mark.parametrize("change, message", [
     ({"id": "nope", "x": 1}, "'nope' names no note"),
     ({"id": "a", "width": 39}, "width of 'a' must be at least 40"),
@@ -151,6 +160,42 @@ def test_a_box_drawn_inside_another_stays_inside_it_and_the_outer_box_grows_to_k
         assert canvas.is_inside(by_id(after, n), by_id(after, big))
     assert {c["name"]: c["members"] for c in canvas.plain(after)["clusters"]} == {"first-half": ids[:2], "pipeline": ids}
     boxes_nest_or_stay_apart(after)
+
+
+@pytest.mark.parametrize("named", [["inner"], ["inner", "a"]])
+def test_a_box_drawn_around_a_single_box_wraps_it_and_that_box_stays_as_it_was(named):
+    doc = {"nodes": [box("inner", 0, 0, 340, 244, "Inner"), card("a", 40, 84)]}
+    after, added, moved, notices = canvas.add_group_boxes(doc, [{"label": "Outer", "notes": named}])
+    outer = by_id(after, added[0]["id"])
+    assert moved == [] and notices == [] and by_id(after, "inner") == doc["nodes"][0]
+    assert added[0]["boxes"] == ["inner"] and roomy(by_id(after, "inner"), outer)
+    assert {c["name"]: c["members"] for c in canvas.plain(after)["clusters"]} == {"inner": ["a"], "outer": ["a"]}
+
+
+def test_a_box_drawn_around_a_single_box_inside_another_nests_between_them():
+    doc = {"nodes": [box("big", -200, -200, 1200, 1000, "Big"), box("inner", 0, 0, 340, 244, "Inner"), card("a", 40, 84)]}
+    after, added, _, _ = canvas.add_group_boxes(doc, [{"label": "Middle", "notes": ["inner"]}])
+    middle = by_id(after, added[0]["id"])
+    assert by_id(after, "inner") == doc["nodes"][1]
+    assert roomy(by_id(after, "inner"), middle) and roomy(middle, by_id(after, "big"))
+    assert added[0]["boxes"] == ["inner"] and set(canvas._box_report(after["nodes"], by_id(after, "big"))["boxes"]) == {
+        "inner", middle["id"]}
+
+
+def test_a_note_given_a_nested_box_cluster_goes_inside_that_box_when_there_is_room():
+    doc = {"nodes": [box("outer", 0, 0, 1500, 1100, "Outer"), box("inner", 100, 100, 1200, 800, "Inner"), card("a", 140, 184)]}
+    after, added, _ = canvas.add_notes(doc, [{"text": "New", "clusters": ["inner"]}], [])
+    note = by_id(after, added[0]["id"])
+    assert canvas.is_inside(note, by_id(after, "inner"))
+    assert {c["name"]: c["members"] for c in canvas.plain(after)["clusters"]} == {
+        "inner": ["a", note["id"]], "outer": ["a", note["id"]]}
+
+
+def test_a_note_given_a_cluster_never_lands_in_a_box_around_it_alone():
+    doc = {"nodes": [box("outer", 0, 0, 1500, 1100, "Outer"), box("inner", 100, 100, 300, 244, "Inner"), card("a", 140, 184)]}
+    after, added, _ = canvas.add_notes(doc, [{"text": "New", "clusters": ["inner"]}], [])
+    note = by_id(after, added[0]["id"])
+    assert not canvas.is_inside(note, by_id(after, "outer")) or canvas.is_inside(note, by_id(after, "inner"))
 
 
 def test_a_box_that_grows_moves_a_card_it_would_take_in_out_of_its_way():
@@ -227,11 +272,11 @@ HAND_MADE = REPO / "mcp-server" / "tests" / "fixtures" / "web-app-hand-made.canv
 LOOKS = REPO / "mcp-server" / "tests" / "fixtures" / "web-app-looks.canvas"
 
 
-def hand_made_boxes_and_moves(monkeypatch, page: Callable[[dict, list], dict] = lambda doc, ids: doc) -> tuple[dict, dict]:
+def hand_made_boxes_and_moves(monkeypatch) -> tuple[dict, dict]:
     """The rest of what was made by hand in the web app on the graph of web-app-looks.canvas,
     through the server, in the same order: "+ Group", labelled Pair and coloured cyan (and
     "Starts collapsed" ticked and unticked); Delta dragged into it; the box dragged, carrying
-    Delta; Delta resized; (``page``: a web-page card added, its id put first in ``ids``); the box resized; another
+    Delta; Delta resized; the box resized; another
     "+ Group", labelled Inner, which landed inside Pair, and resized there. Returns
     (what the server made, what the web app saved)."""
     hand = json.loads(HAND_MADE.read_text(encoding="utf-8"))
@@ -249,7 +294,6 @@ def hand_made_boxes_and_moves(monkeypatch, page: Callable[[dict, list], dict] = 
     doc, placed, _ = canvas.move_cards(doc, [{"id": pair["id"], "x": 12, "y": -869}])
     assert [p["id"] for p in placed] == ["d4", pair["id"]]  # the box carried Delta
     doc, _, _ = canvas.move_cards(doc, [{"id": "d4", "width": 360, "height": 180}])
-    doc = page(doc, ids)
     doc, _, _ = canvas.move_cards(doc, [{"id": pair["id"], "width": pair["width"], "height": pair["height"]}])
     doc, added, _, _ = canvas.add_group_boxes(doc, [{"label": "Inner", "notes": []}])
     doc, _, _ = canvas.move_cards(doc, [{"id": inner["id"], "x": inner["x"], "y": inner["y"]}])
@@ -263,6 +307,6 @@ def as_stored(doc: dict, skip: str = "") -> list[str]:
 
 def test_boxes_moves_and_resizes_are_written_as_the_web_app_wrote_them_by_hand(monkeypatch):
     doc, hand = hand_made_boxes_and_moves(monkeypatch)
-    assert as_stored(doc) == as_stored(hand, skip="link")  # the web-page card is the cards' business (test_cards.py)
+    assert as_stored(doc) == as_stored(hand, skip="link")  # the web-page card added by hand is not drawn here
     pair, inner = (n for n in doc["nodes"] if n["type"] == "group")
     assert canvas.is_inside(inner, pair) and canvas._box_report(doc["nodes"], pair)["boxes"] == [inner["id"]]
