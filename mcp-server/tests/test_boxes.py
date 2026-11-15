@@ -181,6 +181,12 @@ def test_whatever_the_layout_every_box_holds_only_its_notes_and_no_boxes_overlap
     for n in nodes:  # a card that moved changed place and nothing else
         if n["id"] in moved:
             assert {k: v for k, v in by_id(after, n["id"]).items() if k not in ("x", "y")} == {k: v for k, v in n.items() if k not in ("x", "y")}
+    try:
+        renamed, _, _, _ = canvas.update_group_boxes(after, [{"id": added[1]["id"], "label": "A label much longer than any box here is wide"}])
+    except EditError:
+        return
+    for spec, made in zip(specs, added):
+        holds_only(renamed, made["id"], set(spec["notes"]))
 
 
 # ── changing and removing a box ────────────────────────────────────────────
@@ -260,17 +266,46 @@ def test_the_shared_fixture_is_what_the_server_writes(monkeypatch):
     assert json.loads(FIXTURE.read_text(encoding="utf-8")) == fixture_canvas(monkeypatch)
 
 
-def test_a_box_renamed_to_a_label_too_long_for_it_is_refitted_around_what_it_holds():
-    doc = {"nodes": [card("a", 0, 0), card("far", 2000, 0)]}
-    made, added, _, _ = canvas.add_group_boxes(doc, [{"label": "X", "notes": ["a"]}])
-    box_id = added[0]["id"]
-    label = "A label much longer than the one card in this box is wide"
-    after, updated, moved, _ = canvas.update_group_boxes(made, [{"id": box_id, "label": label}])
-    g = by_id(after, box_id)
-    assert g["width"] >= 40 + 9 * len(label) and updated[0]["contains"] == ["a"] and moved == []
-    holds_only(after, box_id, {"a"})
-    short, _, _, _ = canvas.update_group_boxes(made, [{"id": box_id, "label": "Y"}])
-    assert {k: v for k, v in by_id(short, box_id).items() if k != "label"} == {k: v for k, v in by_id(made, box_id).items() if k != "label"}
+LONG = "A considerably longer label here"
+
+
+def test_a_box_renamed_to_a_label_too_long_for_it_widens_to_the_right_and_nothing_moves():
+    doc = {"nodes": [box("g", -10, -10, 280, 140, "X"), card("a", 0, 0), card("above", 0, -200)]}
+    after, updated, moved, _ = canvas.update_group_boxes(doc, [{"id": "g", "label": LONG}])
+    assert by_id(after, "g") == {**by_id(doc, "g"), "label": LONG, "width": canvas._label_width(LONG)}
+    assert canvas._label_width(LONG) > 280 and moved == [] and updated[0]["contains"] == ["a"]
+    assert by_id(after, "a") is by_id(doc, "a") and by_id(after, "above") is by_id(doc, "above")
+
+
+@pytest.mark.parametrize("label", ["Y", "A label of some length that this big box still shows"])
+def test_a_box_drawn_larger_than_its_notes_keeps_its_size_when_renamed(label):
+    g = box("g", -100, -100, 800, 500, "Room to grow")
+    doc = {"nodes": [g, card("a", 0, 0)]}
+    after, _, moved, _ = canvas.update_group_boxes(doc, [{"id": "g", "label": label}])
+    assert by_id(after, "g") == {**g, "label": label} and moved == []
+
+
+def test_a_card_the_widened_box_would_cover_moves_out_and_joins_no_cluster():
+    label = "Questions still open for review, all of them"
+    doc = {"nodes": [box("g", 0, 0, 120, 200, "X"), card("a", 160, 40)]}
+    after, updated, moved, notices = canvas.update_group_boxes(doc, [{"id": "g", "label": label}])
+    assert by_id(after, "g") == {**by_id(doc, "g"), "label": label, "width": canvas._label_width(label)}
+    assert moved == ["a"] and notices == [] and updated[0]["contains"] == []
+    holds_only(after, "g", set())
+    assert canvas.plain(after)["notes"][0]["clusters"] == []
+
+
+def test_a_box_with_another_box_on_its_right_widens_to_the_left_and_refuses_when_both_sides_are_taken():
+    doc = {"nodes": [box("g", 0, 0, 120, 200, "X"), box("r", 200, 0, 300, 200, "Right")]}
+    after, _, moved, _ = canvas.update_group_boxes(doc, [{"id": "g", "label": LONG}])
+    g = by_id(after, "g")
+    assert (g["x"] + g["width"], g["y"], g["width"], g["height"]) == (120, 0, canvas._label_width(LONG), 200)
+    assert moved == [] and by_id(after, "r") is by_id(doc, "r")
+    boxed_in = {"nodes": doc["nodes"] + [box("l", -400, 0, 200, 200, "Left")]}
+    before = copy.deepcopy(boxed_in)
+    with pytest.raises(EditError, match="in the way on both sides"):
+        canvas.update_group_boxes(boxed_in, [{"id": "g", "label": LONG}])
+    assert boxed_in == before
 
 
 def test_the_padding_is_even_on_every_side_with_the_label_bar_above():

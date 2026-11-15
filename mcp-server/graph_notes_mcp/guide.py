@@ -39,8 +39,9 @@ box, which moves notes only where the box needs it, and says which.
     when other notes or another box are in the way, moves notes until each box holds
     only its own notes and no two boxes overlap. Every note that moved is listed in the
     result as `moved`. Draw boxes after adding the notes and their links.
-  - `update_group_boxes` renames a box (`label`, which renames its cluster), changes which
-    notes it holds (`notes`: the full new set; the box is refitted around them), or sets
+  - `update_group_boxes` renames a box (`label`, which renames its cluster; the box stays
+    where it is and only widens when the new label needs more room), changes which notes
+    it holds (`notes`: the full new set; the box is refitted around them), or sets
     `collapsed`.
   - `remove_group_boxes` takes boxes away; their notes stay where they are.
   - `collapsed: true` makes a box start collapsed in the web app: only its label shows, and

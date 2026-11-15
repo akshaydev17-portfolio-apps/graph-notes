@@ -319,7 +319,8 @@ def test_a_box_change_from_an_outdated_version_saves_nothing(app, tool, argument
 
 
 def test_every_link_to_a_graph_is_the_apps_page_with_its_slash(app):
-    """``/graph?g=<slug>``, without the slash, is not the app's page: the site answers it with a 404."""
+    """``/graph/?g=<slug>`` is the app's page; the bare ``/graph?g=<slug>`` is answered with a 308
+    redirect to it, which a link to the page itself saves."""
     made = new_graph(app)
     results = [made, app.call("read_graph", slug="plan"), *app.call("list_graphs")["mine"],
                app.call("add_notes", slug="plan", version=1, notes=[{"text": "x"}]), app.call("trash_graph", slug="plan")]

@@ -644,6 +644,38 @@ def fit_box(nodes: list[dict], edges: list[dict], box_id: str, label: str,
             {m: (x + BOX_PAD + at[m][0], y + BOX_TOP + at[m][1]) for m in members})
 
 
+def widen_box(nodes: list[dict], box: dict, label: str) -> tuple[dict, dict[str, tuple[int, int]]]:
+    """How box ``box`` changes when it is renamed to ``label``, and the cards that must
+    move for that: ``({x and width of the box}, {card id: new top-left})``.
+
+    A rename never re-lays a box: its y, height and the cards wholly inside it stay. A box
+    already wide enough to show the label keeps its place and size (``{}``). A narrower one
+    widens just as far as the label needs, to the right, or to the left (its right edge
+    kept) when the new strip on the right would come within ``BOX_CLEAR`` of another box;
+    when both sides would, the rename is refused. Every other card the new strip would
+    cover or come within ``BOX_CLEAR`` of moves to the nearest free spot, outside every box.
+    """
+    need = _label_width(label)
+    if box["width"] >= need:
+        return {}, {}
+    extra = need - box["width"]
+    others = [n for n in nodes if n["id"] != box["id"]]
+    for strip_x in (box["x"] + box["width"], box["x"] - extra):
+        strip = {"x": strip_x, "y": box["y"], "width": extra, "height": box["height"]}
+        if any(n.get("type") == "group" and _overlaps(n, strip) for n in others):
+            continue
+        rect = {"x": min(box["x"], strip_x), "width": need}
+        intruders = [n for n in others if n.get("type") != "group" and not is_inside(n, box) and _overlaps(n, strip)]
+        staying = [n for n in others if n not in intruders] + [{**box, **rect}]
+        moves = {}
+        for n in _reading_order(intruders):
+            moves[n["id"]] = free_spot(staying, _center([n]), (n["width"], n["height"]), set())
+            staying.append({**n, "x": moves[n["id"]][0], "y": moves[n["id"]][1]})
+        return rect, moves
+    raise EditError(f"group box '{box['id']}' is too narrow to show the label '{label}' ({need}px wide), and "
+                    "another group box is in the way on both sides; choose a shorter label")
+
+
 def _patched(item: dict, patch: dict) -> dict:
     """``item`` with ``patch`` applied as the app applies one: a key already there keeps its
     place, a new key goes last, and ``None`` removes the key."""
@@ -736,8 +768,9 @@ def add_group_boxes(canvas: dict, boxes: list[dict]) -> tuple[dict, list[dict], 
 
 def update_group_boxes(canvas: dict, changes: list[dict]) -> tuple[dict, list[dict], list[str], list[str]]:
     """``canvas`` with each ``{id, label?, notes?, collapsed?}`` applied to its group box:
-    ``label`` renames it (and so its cluster; a box too narrow to show the new label is
-    refitted around what it holds), ``notes`` is the full new set of cards it
+    ``label`` renames it (and so its cluster; the box keeps its place, its size and the
+    cards inside it, and only widens when it is too narrow to show the new label,
+    ``widen_box``), ``notes`` is the full new set of cards it
     holds (the box is refitted around them, ``fit_box``), ``collapsed`` sets whether it
     starts collapsed. What is left out stays, and so does every other field of the box
     (its colour, anything the app or Obsidian added). Returns the boxes as they are now,
@@ -755,17 +788,13 @@ def update_group_boxes(canvas: dict, changes: list[dict]) -> tuple[dict, list[di
         label = patch.get("label") or (box["label"] if isinstance(box.get("label"), str) else "")
         if change.get("notes") is not None:
             members = _box_members(nodes, change["notes"], claimed, box["id"])
-        elif "label" in patch and box["width"] < _label_width(label):
-            # renamed to a label the box is too narrow to show: refitted around what it holds
-            members = [n["id"] for n in nodes if n.get("type") != "group" and is_inside(n, box)]
-        else:
-            members = []
-        if members:
             rect, moves = fit_box(nodes, edges, box["id"], label, members)
-            nodes = _moved(nodes, moves)
-            patch |= rect
-        elif "label" in patch and box["width"] < _label_width(label):
-            patch["width"] = _label_width(label)
+        elif "label" in patch:
+            rect, moves = widen_box(nodes, box, label)
+        else:
+            rect, moves = {}, {}
+        nodes = _moved(nodes, moves)
+        patch |= rect
         if change.get("collapsed") is not None:
             patch["collapsed"] = True if change["collapsed"] else None
         nodes = [_patched(n, patch) if n["id"] == box["id"] else n for n in nodes]

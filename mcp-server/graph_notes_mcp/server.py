@@ -108,7 +108,7 @@ def slug_for(title: str) -> str:
 
 def graph_url(app_url: str, slug: str) -> str:
     """The graph's page in the web app: the app's own address with its slash, ``/graph/?g=<slug>``.
-    The bare ``/graph?g=<slug>`` is not the page: what serves the site answers it with a 404."""
+    The bare ``/graph?g=<slug>`` is answered with a 308 redirect to it; linking the page itself saves that redirect."""
     return f"{app_url}/?g={slug}"
 
 
@@ -338,7 +338,7 @@ def build_server(api: Api) -> FastMCP:
     def boxed(after: dict, boxes: list[dict], moved: list[str], notices: list[str], key: str) -> tuple[dict, dict]:
         return after, {key: boxes, "moved": moved, **({"notices": notices} if notices else {})}
 
-    @tool(ADDS)
+    @tool(REPLACES)
     def add_group_boxes(slug: Slug, version: Version, boxes: Annotated[list[NewGroupBox], Field(min_length=1)]) -> dict:
         """Draws labelled group boxes, each around the notes you name, all in one saved version. A box
         holds exactly the notes inside it, so the server sizes each box to its notes and, when other
@@ -350,7 +350,8 @@ def build_server(api: Api) -> FastMCP:
 
     @tool(REPLACES)
     def update_group_boxes(slug: Slug, version: Version, boxes: Annotated[list[GroupBoxChange], Field(min_length=1)]) -> dict:
-        """Changes group boxes, all in one saved version: renames them, changes which notes each holds
+        """Changes group boxes, all in one saved version: renames them (a renamed box stays where it is and
+        only widens when the new label needs more room), changes which notes each holds
         (the box is refitted around them, moving notes as add_group_boxes does), or sets whether each
         starts collapsed. What you leave out stays as it is. The result lists every note that moved."""
         def change(doc: dict) -> tuple[dict, dict]:
