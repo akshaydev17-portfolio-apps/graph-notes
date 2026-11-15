@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-import re
+import json
 
 import pytest
 from fastmcp.exceptions import ToolError
@@ -12,8 +12,6 @@ from graph_notes_mcp import canvas
 from graph_notes_mcp.canvas import EditError
 from support import REPO, App
 
-CANVAS_TS = (REPO / "frontend" / "lib" / "canvas.ts").read_text(encoding="utf-8")
-INSPECTOR = (REPO / "frontend" / "components" / "Inspector.tsx").read_text(encoding="utf-8")
 
 
 def card(card_id: str, x: int = 0, y: int = 0, **more) -> dict:
@@ -25,10 +23,7 @@ FILE = {"id": "f", "type": "file", "file": "notes/a.md", "subpath": "#heading", 
 
 
 def test_a_new_web_page_card_is_the_node_the_apps_link_button_makes():
-    # NEW_CARDS.link, then newCard(type, id, at) = {...NEW_CARDS[type], id, ...at}; the URL field patches url in place
-    assert "link: { type: 'link', url: 'https://', width: 400, height: 240 }" in CANVAS_TS
-    assert "return { ...NEW_CARDS[type], id, ...at } as CanvasNode;" in CANVAS_TS
-    assert "onChange({ url: e.target.value }" in INSPECTOR
+    # what "+ Link" then the URL field saved by hand: fixtures/web-app-hand-made.canvas (replayed in full below)
     after, added, _ = canvas.add_notes({"nodes": [card("a")]}, [{"url": " https://example.com/page ", "near": "a", "key": "page"}])
     page = after["nodes"][-1]
     assert list(page) == ["type", "url", "width", "height", "id", "x", "y"]
@@ -82,10 +77,6 @@ def test_a_card_change_that_does_not_fit_the_card_is_refused(change, message):
         canvas.update_notes({"nodes": [card("a"), PAGE, FILE]}, [change])
 
 
-def test_the_app_makes_no_file_cards_and_neither_does_the_server():
-    assert re.search(r"export type NewCard = 'text' \| 'group' \| 'link';", CANVAS_TS)
-
-
 def test_through_the_tools_a_page_is_made_and_both_kinds_of_card_edited_one_version_each():
     app = App()
     app.edge.seed("plan", {"nodes": [card("a"), FILE]})
@@ -102,3 +93,23 @@ def test_through_the_tools_a_page_is_made_and_both_kinds_of_card_edited_one_vers
         "f": "ideas/b.md", page["id"]: "https://example.org"}
     with pytest.raises(ToolError, match="is not a note but a file card"):
         app.call("update_notes", slug="plan", version=3, notes=[{"id": "f", "text": "x"}])
+
+
+def test_the_whole_graph_made_by_hand_in_the_web_app_is_what_the_server_writes_for_the_same_edits(monkeypatch):
+    """test_layout.py replays the boxes, moves and resizes made by hand; here the web-page
+    card made by hand among them ("+ Link", then its URL) comes too, so the whole canvas the
+    web app saved comes out of the server key for key."""
+    from test_layout import as_stored, hand_made_boxes_and_moves
+
+    def page(doc: dict, ids: list) -> dict:
+        hand = next(n for n in json.loads(HAND.read_text(encoding="utf-8"))["nodes"] if n["type"] == "link")
+        ids.insert(0, hand["id"])
+        doc, _, _ = canvas.add_notes(doc, [{"url": hand["url"]}])
+        doc, _, _ = canvas.move_cards(doc, [{"id": hand["id"], "x": hand["x"], "y": hand["y"]}])
+        return doc
+
+    doc, hand = hand_made_boxes_and_moves(monkeypatch, page)
+    assert as_stored(doc) == as_stored(hand)
+
+
+HAND = REPO / "mcp-server" / "tests" / "fixtures" / "web-app-hand-made.canvas"
