@@ -117,9 +117,11 @@ class NoteLook(BaseModel):
 class NewGroupBox(BaseModel):
     label: str = Field(description=(
         "The box's label, e.g. 'Training'. It is shown on the box and names the cluster of the notes inside it."))
-    notes: list[str] = Field(min_length=1, description=(
+    notes: list[str] = Field(default_factory=list, description=(
         "The ids of the notes (or other cards) the box holds: exactly these, and no others. A group box's id "
-        "(or the key of a box earlier in this call) puts that box, with everything in it, inside this one."))
+        "(or the key of a box earlier in this call) puts that box, with everything in it, inside this one. "
+        "Leave empty for an empty box of the web app's size for a new box, placed clear of everything "
+        "(as the web app's '+ Group' makes one); move_notes then puts it where you want."))
     key: str | None = Field(default=None, description=(
         "A short name of your choosing for this box, so that a later box in the same call can hold it (in its notes)."))
     collapsed: bool = Field(default=False, description=(

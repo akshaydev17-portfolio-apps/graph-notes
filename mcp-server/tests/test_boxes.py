@@ -233,7 +233,6 @@ def test_removing_a_box_keeps_its_notes_exactly_where_they_are():
 
 @pytest.mark.parametrize("edit, message", [
     (lambda d: canvas.add_group_boxes(d, [{"label": " ", "notes": ["a"]}]), "needs a label"),
-    (lambda d: canvas.add_group_boxes(d, [{"label": "X", "notes": []}]), "at least one note"),
     (lambda d: canvas.add_group_boxes(d, [{"label": "X", "notes": ["nope"]}]), "'nope' names no note"),
     (lambda d: canvas.update_group_boxes(d, [{"id": "g", "notes": ["g"]}]), "cannot hold itself"),
     (lambda d: canvas.update_group_boxes({"nodes": d["nodes"] + [box("in", 520, 60, 100, 100, "In")]}, [{"id": "in", "notes": ["g"]}]),

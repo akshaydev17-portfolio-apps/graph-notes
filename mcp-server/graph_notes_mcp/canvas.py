@@ -32,6 +32,7 @@ _TAG_LINE = re.compile(rf"\s*#{_TAG_CHARS}+(?:\s+#{_TAG_CHARS}+)*\s*")
 _NOT_TAG_CHAR = re.compile(r"[^\w/-]")
 
 NOTE_WIDTH, NOTE_HEIGHT = 260, 120  # the app's own new note
+EMPTY_BOX = (480, 320)  # the app's own new group box (NEW_CARDS.group)
 WIDE_NOTE = 360                     # for text that would make a default-width card very tall
 GAP = 40           # the least space left around a new card
 STEP = 60          # how finely positions are tried
@@ -1018,7 +1019,8 @@ def _grown_report(grown: set[str], boxes: set[str]) -> list[str]:
 
 def add_group_boxes(canvas: dict, boxes: list[dict]) -> tuple[dict, list[dict], list[str], list[str]]:
     """``canvas`` with a new group box per ``{label, notes, collapsed?, key?}`` holding
-    exactly those cards and boxes (``fit_box``; boxes are made in the order given, each
+    exactly those cards and boxes (``fit_box``; with no notes, an empty box of the app's
+    new box's size, clear of everything; boxes are made in the order given, each
     clear of the ones before unless it holds them or sits inside one); the plain form of
     the new boxes; the cards that moved; and notices. ``notes`` may name a box made
     earlier in the same call by its ``key``.
@@ -1038,8 +1040,13 @@ def add_group_boxes(canvas: dict, boxes: list[dict]) -> tuple[dict, list[dict], 
         key = spec.get("key")
         if key and (key in keys or any(n["id"] == key for n in nodes)):
             raise EditError(f"key '{key}' must be unique: another new box or a card of this graph has it")
-        members = _box_members(nodes, [keys.get(m, m) for m in spec.get("notes") or []], claimed, box_id)
-        rect, moves, grown = fit_box(nodes, edges, box_id, label, members)
+        if spec.get("notes"):
+            members = _box_members(nodes, [keys.get(m, m) for m in spec["notes"]], claimed, box_id)
+            rect, moves, grown = fit_box(nodes, edges, box_id, label, members)
+        else:  # the web app's "+ Group": its new box's size, somewhere clear
+            size = (max(EMPTY_BOX[0], _label_width(label)), EMPTY_BOX[1])
+            x, y = free_spot(nodes, _center(nodes) if nodes else (0, 0), size, set())
+            rect, moves, grown = {"x": x, "y": y, "width": size[0], "height": size[1]}, {}, {}
         nodes = _moved(nodes, moves, grown)
         grew |= set(grown)
         nodes.append({"type": "group", "label": label, "width": rect["width"], "height": rect["height"],

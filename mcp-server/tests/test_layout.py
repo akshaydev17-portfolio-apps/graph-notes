@@ -4,7 +4,9 @@ boxes inside boxes: a box drawn around boxes, and a box drawn inside another."""
 from __future__ import annotations
 
 import copy
+import json
 import random
+from typing import Callable
 
 import pytest
 
@@ -99,14 +101,6 @@ def test_a_move_that_cannot_be_made_is_refused(change, message):
 def test_a_move_that_moves_nothing_returns_the_same_canvas():
     doc = {"nodes": [card("a", 0, 0)]}
     assert canvas.move_cards(doc, [{"id": "a"}, {"id": "a", "x": 0}]) == (doc, [], [])
-
-
-def test_the_moves_are_what_the_apps_drag_and_resize_write():
-    page = (REPO / "frontend" / "lib" / "canvas.ts").read_text()
-    view = (REPO / "frontend" / "components" / "GraphView.tsx").read_text()
-    assert "Math.round(v as number)" in page and "return { ...n, ...round };" in page  # placeNodes: keys keep their place
-    assert "const MIN_SIZE = 40;" in view and "insideGroup(doc, n.id)" in view       # resize floor; a box carries its contents
-    assert canvas.MIN_SIZE == 40
 
 
 def test_a_layout_read_gives_each_card_and_box_its_place_and_size():
@@ -225,3 +219,50 @@ def test_whatever_the_layout_boxes_nest_or_stay_apart_and_hold_what_they_were_gi
     for n in after["nodes"]:  # every other card stays out of every box
         if n["type"] == "text" and n["id"] not in ids[:5]:
             assert not any(near(n, g) for g in (one, two, both, inside)), n["id"]
+
+
+# ── against boxes, moves and resizes made by hand in the web app ───────────
+
+HAND_MADE = REPO / "mcp-server" / "tests" / "fixtures" / "web-app-hand-made.canvas"
+LOOKS = REPO / "mcp-server" / "tests" / "fixtures" / "web-app-looks.canvas"
+
+
+def hand_made_boxes_and_moves(monkeypatch, page: Callable[[dict, list], dict] = lambda doc, ids: doc) -> tuple[dict, dict]:
+    """The rest of what was made by hand in the web app on the graph of web-app-looks.canvas,
+    through the server, in the same order: "+ Group", labelled Pair and coloured cyan (and
+    "Starts collapsed" ticked and unticked); Delta dragged into it; the box dragged, carrying
+    Delta; Delta resized; (``page``: a web-page card added, its id put first in ``ids``); the box resized; another
+    "+ Group", labelled Inner, which landed inside Pair, and resized there. Returns
+    (what the server made, what the web app saved)."""
+    hand = json.loads(HAND_MADE.read_text(encoding="utf-8"))
+    pair, inner = (n for n in hand["nodes"] if n["type"] == "group")
+    ids = [pair["id"], inner["id"]]  # the ids the app drew, in the order the server draws them
+    monkeypatch.setattr(canvas.secrets, "token_hex", lambda n: ids.pop(0))
+    doc = json.loads(LOOKS.read_text(encoding="utf-8"))
+    doc, _, _, _ = canvas.add_group_boxes(doc, [{"label": "Pair", "notes": []}])
+    doc, _ = canvas.style_notes(doc, [{"id": pair["id"], "color": "cyan"}])
+    doc, _, _, _ = canvas.update_group_boxes(doc, [{"id": pair["id"], "collapsed": True}])
+    doc, _, _, _ = canvas.update_group_boxes(doc, [{"id": pair["id"], "collapsed": False}])
+    doc, _, _ = canvas.move_cards(doc, [{"id": pair["id"], "x": 100, "y": -370}])  # where the app's "+ Group" put it
+    doc, _, notices = canvas.move_cards(doc, [{"id": "d4", "x": 172, "y": -273}])
+    assert notices == ["'d4' is now inside a group box, so it is in cluster 'pair'"]
+    doc, placed, _ = canvas.move_cards(doc, [{"id": pair["id"], "x": 12, "y": -869}])
+    assert [p["id"] for p in placed] == ["d4", pair["id"]]  # the box carried Delta
+    doc, _, _ = canvas.move_cards(doc, [{"id": "d4", "width": 360, "height": 180}])
+    doc = page(doc, ids)
+    doc, _, _ = canvas.move_cards(doc, [{"id": pair["id"], "width": pair["width"], "height": pair["height"]}])
+    doc, added, _, _ = canvas.add_group_boxes(doc, [{"label": "Inner", "notes": []}])
+    doc, _, _ = canvas.move_cards(doc, [{"id": inner["id"], "x": inner["x"], "y": inner["y"]}])
+    doc, _, _ = canvas.move_cards(doc, [{"id": inner["id"], "width": inner["width"], "height": inner["height"]}])
+    return doc, hand
+
+
+def as_stored(doc: dict, skip: str = "") -> list[str]:
+    return [json.dumps(i, ensure_ascii=False) for i in doc["nodes"] + doc["edges"] if i.get("type") != skip]  # key order counts
+
+
+def test_boxes_moves_and_resizes_are_written_as_the_web_app_wrote_them_by_hand(monkeypatch):
+    doc, hand = hand_made_boxes_and_moves(monkeypatch)
+    assert as_stored(doc) == as_stored(hand, skip="link")  # the web-page card is the cards' business (test_cards.py)
+    pair, inner = (n for n in doc["nodes"] if n["type"] == "group")
+    assert canvas.is_inside(inner, pair) and canvas._box_report(doc["nodes"], pair)["boxes"] == [inner["id"]]

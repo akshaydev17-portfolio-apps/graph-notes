@@ -54,6 +54,8 @@ refitting a group box, which moves notes only where the box needs it, and says w
     one box already is drawn inside that box, which grows to keep room around it (cards in
     the way move, and stay in the box they were in). `read_graph` lists the `boxes` inside
     each box; a note in a box inside another is in both clusters.
+  - A box with no `notes` is an empty box of the web app's size for a new one, placed clear
+    of everything, as the web app's "+ Group" makes it; `move_notes` puts it where you want.
   A note you add with a box's cluster name is placed inside that box when there is room.
 - **Other cards**: a graph may also hold web-page cards and file cards. You can read,
   link, style and remove them, but not create them.
