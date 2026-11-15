@@ -118,12 +118,59 @@ shapes, line styles and collapsed groups show too.
 
 Edits made in Obsidian are not sent back: edit in the web app, then download again.
 
+## From an AI harness (MCP)
+
+`mcp-server/` is a local [MCP](https://modelcontextprotocol.io) server (Python, FastMCP, stdio) that
+gives a model in any harness your graphs as **notes, links and clusters**: list and read graphs,
+create, copy and rename them, add, change and remove notes, link and unlink them, history and
+restore, public/private, trash and restore from trash. Neither you nor the model needs to know the
+canvas format: the server places new notes (notes that arrive with their links are laid out along
+them) and leaves everything else on the canvas exactly as it was. Every change names the version it
+was made from, so a change made from an outdated copy saves nothing and never overwrites newer
+work. Deleting a graph forever is not a tool, and the server cannot send that request.
+
+**Install** (needs [uv](https://docs.astral.sh/uv/) and
+[cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/);
+on macOS `brew install uv cloudflared`), from a checkout of this repo:
+
+```sh
+cd mcp-server && uv sync
+```
+
+**Sign in**: nothing to set up. The first tool call opens the browser on the app's Cloudflare
+Access sign-in (your email, then the code sent to it); `cloudflared` keeps that session under
+`~/.cloudflared` for 24 hours and the server reuses it, signing in again when it has run out. To
+sign in ahead of time: `cloudflared access login https://akshayprabhakant.com/graph`. The session
+stays in the server's memory and goes only into the request header: it is never printed, logged or
+written anywhere.
+
+**Add it to a harness**. Claude Code:
+
+```sh
+claude mcp add --scope user graph-notes -- uv run --project /path/to/graph-notes/mcp-server graph-notes-mcp
+```
+
+Any other harness that runs stdio servers takes the same command, usually as JSON:
+
+```json
+{ "mcpServers": { "graph-notes": {
+    "command": "uv",
+    "args": ["run", "--project", "/path/to/graph-notes/mcp-server", "graph-notes-mcp"] } } }
+```
+
+Then ask for what you want ("add what we just decided to my `example` graph"); the model can call
+`about_graphs` to learn what a graph is. Tests: `cd mcp-server && uv run pytest` (offline, the real
+API code behind a stand-in for Cloudflare); `GRAPH_NOTES_LIVE=1 uv run pytest tests/test_live.py -s`
+runs every tool against the live app with your saved sign-in, on `mcp-test-*` graphs it creates and
+leaves in the trash.
+
 ## Layout
 
 ```
 backend/     Python Worker: /graph/api/* over D1 (reads, Access-verified writes, history, export)
              and the daily purge of the trash (a cron trigger), migrations, local_server.py; test/fixtures/ holds the canvases the tests and the local server use
 frontend/    Next.js static export (basePath /graph), React Flow viewer and editor, PWA service worker
+mcp-server/  the local MCP server (its own uv project; never part of a deploy), and its tests
 akshay-docs/superpowers/   spec and phased plan (local only; not tracked)
 docs/deploy.md             one-time Cloudflare setup, deploy order, recovery
 docs/adr/                  decisions (0001: owners, public graphs and the Access Bypass)
