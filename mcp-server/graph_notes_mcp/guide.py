@@ -105,8 +105,9 @@ something (one colour per kind of note, say); then follow what is there.
 ## Versions, history and the trash
 
 - Every saved change makes a new **version**. Old versions are kept: `list_history`
-  lists them, `read_graph` with `at_version` shows one, and `restore_version` makes an old
-  version the newest again (which is itself a new version, so nothing is lost).
+  lists them, `read_graph` with `at_version` shows one, and `restore_version` brings back
+  an old version's content and title as a new version, so nothing is lost. Who can see the
+  graph is not part of what a restore brings back.
 - **Every tool that changes a graph takes `version`: the version number you last saw**
   (from `list_graphs`, `read_graph`, or the result of your previous change, which returns
   the new version). If the graph has changed since, for example because the person
@@ -121,6 +122,27 @@ something (one colour per kind of note, say); then follow what is there.
   `restore_from_trash` brings a graph back with its whole history, for as long as the
   app keeps it there. No tool here deletes a graph forever: that is for the person to
   do, in the web app.
+
+## Undo and redo
+
+The web app's Undo and Redo (⌘Z, ⇧⌘Z) live only in the browser tab where the edits were
+made: each tab keeps its own list of steps, which no other tab and no tool here can see.
+Here a change to a graph's content or title (notes, cards, links, boxes, their looks, a
+rename) is already a saved version, so its undo and redo are `restore_version`: to undo it,
+restore the version before it (the `version` you made it from); to redo it, restore the
+version the undo replaced. A restore saves a new version, so nothing is lost, and
+`list_history` shows what each version was; restoring a version whose content and title are
+the same as now saves nothing and leaves the version as it is. A version holds content and
+title only: a change of who can see the graph is undone with `set_visibility`, not
+`restore_version`, and a graph sent to the trash comes back with `restore_from_trash`.
+
+## Downloading for Obsidian
+
+`download_for_obsidian` does what the web app's ⋯ → Download for Obsidian does: it saves a
+zip of every one of the person's graphs (not the trash), each as an Obsidian canvas, here
+on this computer (the Downloads folder, or the `folder` you name; it never overwrites a
+file), and says where. Unzip it, then in Obsidian: Open folder as vault. Edits made there
+are not sent back. Only do this when the person asks.
 
 ## Private and public
 
