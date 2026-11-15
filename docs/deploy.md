@@ -19,12 +19,20 @@ Topology:
 
 ```
 akshayprabhakant.com/graph/api/*     → backend Worker  (Python + D1)    backend/wrangler.jsonc
-akshayprabhakant.com/graph, /graph/* → frontend Worker (static assets)  frontend/wrangler.jsonc
+akshayprabhakant.com/graph*          → frontend Worker (static assets)  frontend/wrangler.jsonc
 everything else                      → untouched (GitHub Pages, quiz-app, ai-chat-archive)
 ```
 
 Everything lives under `/graph/` because ai-chat-archive owns the site-wide
 `/api/*` and `/_next/*`.
+
+The frontend route is `graph*` rather than `graph` and `graph/*` because Cloudflare
+matches a route against the whole URL, query string included, and a pattern cannot
+name a query: `graph` alone never matched `/graph?g=rag`, which then fell through to
+the GitHub Pages 404. `graph*` also catches `/graphfoo`, `/graph.html` and the like;
+the Worker hands those on to the origin as the very request that came in, so they
+answer exactly as when no Worker ran (Access does not cover them, before or after).
+`/graph?<query>` redirects (308) to `/graph/?<query>`; `/graph` alone is served in place.
 
 > **D1 is the master copy (v1.5, 2026-11-13).** The graphs live in D1 and are
 > edited in the web app; this replaces the v1 rule that `canvas/*.canvas` in the
@@ -194,6 +202,8 @@ before the Worker step. A database the v1 app never filled passes.
 ## Verify after the first deploy
 
 - `https://akshayprabhakant.com/graph` asks for the Access login, then shows the graph.
+- Signed in, `/graph?g=<slug>` redirects to `/graph/?g=<slug>` and opens that graph;
+  `/graphfoo` is still the GitHub Pages 404.
 - ⋯ → **New graph**, then **Edit** → add a card → "Saved · v2"; reload: the change
   is there. ⋯ → History lists version 1 ("Created") and version 2. (The two graphs
   imported in v1.5 list version 1 as "Imported from the canvas file".)
