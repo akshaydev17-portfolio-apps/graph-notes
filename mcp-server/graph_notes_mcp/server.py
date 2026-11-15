@@ -15,14 +15,18 @@ There is no tool that deletes a graph forever, and ``client`` cannot send that r
 
 from __future__ import annotations
 
+import datetime
 import functools
 import importlib.metadata
+import io
 import json
 import logging
 import os
 import re
 import sys
 import unicodedata
+import zipfile
+from pathlib import Path
 from typing import Annotated, Callable, Literal
 
 from fastmcp import FastMCP
@@ -182,6 +186,21 @@ def summary(app_url: str, row: dict) -> dict:
     return shown
 
 
+def save_new_file(folder: Path, name: str, data: bytes) -> Path:
+    """Writes ``data`` to a new file ``name`` in ``folder``, never over an existing file: a
+    name already taken becomes ``name (1)``, ``name (2)`` and so on, as a browser names a download."""
+    stem, suffix = os.path.splitext(name)
+    for n in range(1000):
+        path = folder / (name if n == 0 else f"{stem} ({n}){suffix}")
+        try:
+            with open(path, "xb") as out:
+                out.write(data)
+            return path
+        except FileExistsError:
+            continue
+    raise ApiError(0, f"{folder} already has a thousand files named like {name}; choose another folder")
+
+
 def build_server(api: Api) -> FastMCP:
     """The server over ``api``; tests pass an ``Api`` whose ``send`` is a stand-in for the app."""
     mcp = FastMCP("graph-notes", instructions=INSTRUCTIONS, version=importlib.metadata.version("graph-notes-mcp"))
@@ -331,7 +350,8 @@ def build_server(api: Api) -> FastMCP:
         restore_to: Annotated[int, Field(description="The older version number to bring back (from list_history).")],
     ) -> dict:
         """Makes an older version of a graph its newest version again (content and title). The versions in
-        between stay in the history, so this can itself be undone."""
+        between stay in the history, so this can itself be undone. This is undo and redo here: to undo the
+        last change, restore the version before it; to redo, restore the version the undo replaced."""
         return saved(slug, version, lambda: client.restore_version(api, slug, version, restore_to))
 
     @tool(REPLACES)
@@ -344,6 +364,25 @@ def build_server(api: Api) -> FastMCP:
     def restore_from_trash(slug: Slug) -> dict:
         """Brings a graph back out of the trash, with its whole history."""
         return summary(api.app_url, client.undelete_graph(api, slug))
+
+    @tool(ADDS)
+    def download_for_obsidian(
+        folder: Annotated[str | None, Field(description=(
+            "The folder on this computer to save the zip in; leave out for the Downloads folder."))] = None,
+    ) -> dict:
+        """The web app's "Download for Obsidian": saves a zip of every one of the person's graphs (not the
+        trash), each as an Obsidian canvas, to a new file on this computer, and says where. Unzip it, then
+        in Obsidian: Open folder as vault. It never overwrites a file. Only do this when the person asks."""
+        place = Path(folder).expanduser() if folder else Path.home() / "Downloads"
+        if not place.is_dir():
+            raise ToolError(f"'{place}' is not a folder on this computer; name one that exists, or leave folder out")
+        data = client.export_zip(api)
+        names = zipfile.ZipFile(io.BytesIO(data)).namelist()
+        day = datetime.datetime.now(datetime.timezone.utc).date().isoformat()  # the app's own name for it
+        saved = save_new_file(place.resolve(), f"graph-notes-{day}.zip", data)
+        return {"path": str(saved), "bytes": len(data),
+                "graphs": sorted(n.split("/", 1)[1][:-len(".canvas")] for n in names if n.endswith(".canvas")),
+                "next": "Unzip it, then in Obsidian: Open folder as vault. Edits made there are not sent back."}
 
     # ── notes and links ────────────────────────────────────────────────────
 

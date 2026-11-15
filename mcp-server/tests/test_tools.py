@@ -18,7 +18,7 @@ TOOLS = {
     "create_graph", "copy_graph", "rename_graph", "set_visibility", "restore_version",
     "trash_graph", "restore_from_trash",
     "add_notes", "update_notes", "remove_notes", "link_notes", "unlink_notes", "update_links", "style_notes",
-    "add_group_boxes", "update_group_boxes", "remove_group_boxes", "move_notes",
+    "add_group_boxes", "update_group_boxes", "remove_group_boxes", "move_notes", "download_for_obsidian",
 }
 
 
@@ -276,7 +276,7 @@ def test_the_client_can_send_nothing_but_its_routes_and_no_slug_can_escape_its_p
                 app.call(tool, slug=slug, **more)
     assert len(app.edge.requests) == sent  # refused before anything was sent
     for method, path in (("DELETE", "/trash/plan"), ("DELETE", "/graphs/plan/versions/1"), ("DELETE", "/graphs"),
-                         ("GET", "/export"), ("POST", "/trash/plan"), ("PATCH", "/graphs/plan")):
+                         ("POST", "/export"), ("GET", "/export?all=1"), ("POST", "/trash/plan"), ("PATCH", "/graphs/plan")):
         with pytest.raises(client.ApiError, match="not something this server does"):
             client.call(app.api, method, path)
     assert len(app.edge.requests) == sent

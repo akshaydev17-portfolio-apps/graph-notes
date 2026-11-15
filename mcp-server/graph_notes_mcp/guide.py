@@ -122,6 +122,23 @@ something (one colour per kind of note, say); then follow what is there.
   app keeps it there. No tool here deletes a graph forever: that is for the person to
   do, in the web app.
 
+## Undo and redo
+
+The web app's Undo and Redo (⌘Z, ⇧⌘Z) live only in the browser tab where the edits were
+made: each tab keeps its own list of steps, which no other tab and no tool here can see.
+Here every change is already a saved version, so undo and redo are `restore_version`: to
+undo your last change, restore the version before it (the `version` you made it from); to
+redo it, restore the version the undo replaced. Each restore is itself a new version, so
+nothing is lost, and `list_history` shows what each version was.
+
+## Downloading for Obsidian
+
+`download_for_obsidian` does what the web app's ⋯ → Download for Obsidian does: it saves a
+zip of every one of the person's graphs (not the trash), each as an Obsidian canvas, here
+on this computer (the Downloads folder, or the `folder` you name; it never overwrites a
+file), and says where. Unzip it, then in Obsidian: Open folder as vault. Edits made there
+are not sent back. Only do this when the person asks.
+
 ## Private and public
 
 A graph is **private** (only its owner sees it) or **public** (anyone can view its
