@@ -122,7 +122,8 @@ Edits made in Obsidian are not sent back: edit in the web app, then download aga
 
 `mcp-server/` is a local [MCP](https://modelcontextprotocol.io) server (Python, FastMCP, stdio) that
 gives a model in any harness your graphs as **notes, links and clusters**: list and read graphs,
-create, copy and rename them, add, change and remove notes, link and unlink them, change a link in
+create, copy and rename them, add, change and remove notes (and web-page cards; edit a web page's
+address or a file card's vault path), link and unlink them, change a link in
 place (label, arrows, colour, line, path, the sides it attaches to), set the colour, border, shape
 and text alignment of notes and cards and the colour of group boxes, draw labelled group boxes
 around notes and around other boxes (rename them, change what they hold, have them start

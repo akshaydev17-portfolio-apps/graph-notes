@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import random
+from typing import Callable
 import pytest
 
 from graph_notes_mcp import canvas
@@ -330,11 +331,12 @@ HAND_MADE = REPO / "mcp-server" / "tests" / "fixtures" / "web-app-hand-made.canv
 LOOKS = REPO / "mcp-server" / "tests" / "fixtures" / "web-app-looks.canvas"
 
 
-def hand_made_boxes_and_moves(monkeypatch) -> tuple[dict, dict]:
+def hand_made_boxes_and_moves(monkeypatch, page: Callable[[dict, list], dict] = lambda doc, ids: doc) -> tuple[dict, dict]:
     """The rest of what was made by hand in the web app on the graph of web-app-looks.canvas,
     through the server, in the same order: "+ Group", labelled Pair and coloured cyan (and
     "Starts collapsed" ticked and unticked); Delta dragged into it; the box dragged, carrying
-    Delta; Delta resized; the box resized; another
+    Delta; Delta resized; (``page``: the web-page card added by hand, its id put first in
+    ``ids``; test_cards.py replays it); the box resized; another
     "+ Group", labelled Inner, which landed inside Pair, and resized there. Returns
     (what the server made, what the web app saved)."""
     hand = json.loads(HAND_MADE.read_text(encoding="utf-8"))
@@ -352,6 +354,7 @@ def hand_made_boxes_and_moves(monkeypatch) -> tuple[dict, dict]:
     doc, placed, _ = canvas.move_cards(doc, [{"id": pair["id"], "x": 12, "y": -869}])
     assert [p["id"] for p in placed] == ["d4", pair["id"]]  # the box carried Delta
     doc, _, _ = canvas.move_cards(doc, [{"id": "d4", "width": 360, "height": 180}])
+    doc = page(doc, ids)
     doc, _, _ = canvas.move_cards(doc, [{"id": pair["id"], "width": pair["width"], "height": pair["height"]}])
     doc, added, _, _ = canvas.add_group_boxes(doc, [{"label": "Inner", "notes": []}])
     doc, _, _ = canvas.move_cards(doc, [{"id": inner["id"], "x": inner["x"], "y": inner["y"]}])
