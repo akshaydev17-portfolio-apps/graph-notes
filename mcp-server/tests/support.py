@@ -244,6 +244,6 @@ def tour(app: App) -> list:
     # how notes and links look, and links changed in place (on the restored version 3)
     do("style_notes", slug="tour", version=15, notes=[{"id": two, "color": "green", "shape": "pill"}])
     do("update_links", slug="tour", version=16, links=[{"id": added["links_added"][0]["id"], "label": "on to", "direction": "backward",
-                                                        "line": "dotted", "from_side": "bottom"}])
+                                                        "line": "dotted", "from_side": "bottom", "to_side": "top"}])
     do("style_notes", slug="tour", version=17, notes=[{"id": two, "color": "blue"}])
     return results

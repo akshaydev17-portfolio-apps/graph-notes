@@ -325,12 +325,13 @@ def test_notes_boxes_and_links_are_styled_and_links_changed_in_place_each_call_o
     assert stored[box]["color"] == "3" and "styleAttributes" not in stored[box]
 
     changed = app.call("update_links", slug="plan", version=4, links=[
-        {"id": link["id"], "label": "", "direction": "both", "color": "none", "line": "solid", "path": "straight", "to_side": "auto"}])
+        {"id": link["id"], "label": "", "direction": "both", "color": "none", "line": "solid", "path": "straight",
+         "from_side": "right", "to_side": "left"}])
     assert changed["version"] == 5
     assert changed["updated"] == [{"id": link["id"], "from_note": a, "to_note": b, "direction": "both", "path": "straight",
-                                   "from_side": "bottom"}]
-    assert app.edge.canvas("plan")["edges"] == [{"id": link["id"], "fromNode": a, "fromSide": "bottom", "toNode": b,
-                                                 "fromEnd": "arrow", "styleAttributes": {"pathfindingMethod": "direct"}}]
+                                   "from_side": "right", "to_side": "left"}]
+    assert app.edge.canvas("plan")["edges"] == [{"id": link["id"], "fromNode": a, "fromSide": "right", "toNode": b, "toSide": "left",
+                                                 "styleAttributes": {"pathfindingMethod": "direct"}, "fromEnd": "arrow"}]
     graph = app.call("read_graph", slug="plan")
     assert graph["links"] == changed["updated"] and graph["group_boxes"][0]["color"] == "yellow"
     assert graph["notes"][0] == {"id": a, "text": "A", "clusters": ["pair"], **styled["styled"][0]}
@@ -339,6 +340,12 @@ def test_notes_boxes_and_links_are_styled_and_links_changed_in_place_each_call_o
         app.call("style_notes", slug="plan", version=5, notes=[{"id": box, "shape": "pill"}])
     with pytest.raises(ToolError, match="'nope' names no link"):
         app.call("update_links", slug="plan", version=5, links=[{"id": "nope", "label": "x"}])
+    with pytest.raises(ToolError, match="from_side and to_side go together"):
+        app.call("update_links", slug="plan", version=5, links=[{"id": link["id"], "to_side": "top"}])
+    with pytest.raises(ToolError):
+        app.call("update_links", slug="plan", version=5, links=[{"id": link["id"], "from_side": "auto", "to_side": "auto"}])
+    with pytest.raises(ToolError):
+        app.call("link_notes", slug="plan", version=5, links=[{"from_note": a, "to_note": b, "from_side": "auto", "to_side": "top"}])
     assert app.call("read_graph", slug="plan")["version"] == 5
 
 

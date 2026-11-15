@@ -157,7 +157,6 @@ def test_each_change_to_a_link_is_written_as_the_inspector_writes_it(change, wri
     ({"styleAttributes": {"path": "dotted"}}, {"line": "solid"}, {}),
     ({"styleAttributes": {"pathfindingMethod": "square", "arrow": "triangle"}}, {"path": "curved"}, {"styleAttributes": {"arrow": "triangle"}}),
     ({"toEnd": "none", "fromEnd": "arrow"}, {"direction": "forward"}, {}),
-    ({"fromSide": "top", "toSide": "left"}, {"from_side": "auto", "to_side": "auto"}, {}),
 ])
 def test_a_link_change_back_to_the_default_removes_what_the_app_removes(stored, change, left):
     doc = two_cards(**stored)
@@ -182,20 +181,38 @@ def test_a_new_link_takes_its_sides_where_the_app_writes_them_and_its_look():
                                            "direction": "backward", "label": "from", "color": "red", "line": "dotted",
                                            "path": "straight"}])
     edge = after["edges"][0]
-    # where the app's "connect side to side" puts the sides (see web-app-looks.canvas); then the arrows, label and look
-    assert list(edge)[:5] == ["id", "fromNode", "fromSide", "toNode", "toSide"]
+    # where the app's "connect side to side" puts the sides, then what the Inspector adds,
+    # as a link drawn and then edited in the web app is stored (see web-app-looks.canvas)
+    assert list(edge) == ["id", "fromNode", "fromSide", "toNode", "toSide", "label", "color", "styleAttributes", "toEnd", "fromEnd"]
     assert edge == {"id": edge["id"], "fromNode": "a", "fromSide": "right", "toNode": "b", "toSide": "left",
-                    "toEnd": "none", "fromEnd": "arrow", "label": "from", "color": "1",
-                    "styleAttributes": {"path": "dotted", "pathfindingMethod": "direct"}}
+                    "label": "from", "color": "1", "styleAttributes": {"path": "dotted", "pathfindingMethod": "direct"},
+                    "toEnd": "none", "fromEnd": "arrow"}
     assert added[0]["direction"] == "backward" and added[0]["from_side"] == "right"
-    plain_only, _ = canvas.add_links(doc, [{"from_note": "a", "to_note": "b", "from_side": "auto"}])
+    plain_only, _ = canvas.add_links(doc, [{"from_note": "a", "to_note": "b"}])
     assert list(plain_only["edges"][0]) == ["id", "fromNode", "toNode"]
+
+
+@pytest.mark.parametrize("sides, message", [
+    ({"from_side": "right"}, "from_side and to_side go together"),
+    ({"to_side": "left"}, "from_side and to_side go together"),
+    ({"from_side": "auto", "to_side": "auto"}, "from_side must be one of top, right, bottom, left, not 'auto'"),
+    ({"from_side": "right", "to_side": "auto"}, "to_side must be one of top, right, bottom, left, not 'auto'"),
+])
+def test_a_new_link_takes_both_sides_or_neither(sides, message):
+    doc = {"nodes": [card("a"), card("b", 600)], "edges": []}
+    with pytest.raises(EditError, match=message):
+        canvas.add_links(doc, [{"from_note": "a", "to_note": "b", **sides}])
+    with pytest.raises(EditError, match=message):
+        canvas.add_notes(doc, [{"text": "c", "key": "c"}], [{"from_note": "a", "to_note": "c", **sides}])
 
 
 @pytest.mark.parametrize("change, message", [
     ({"id": "nope", "label": "x"}, "'nope' names no link"),
     ({"id": "e", "line": "wavy"}, "line must be one of"),
-    ({"id": "e", "from_side": "middle"}, "from_side must be one of"),
+    ({"id": "e", "from_side": "middle", "to_side": "top"}, "from_side must be one of"),
+    ({"id": "e", "from_side": "bottom"}, "from_side and to_side go together"),
+    ({"id": "e", "to_side": "top"}, "from_side and to_side go together"),
+    ({"id": "e", "from_side": "auto", "to_side": "auto"}, "from_side must be one of top, right, bottom, left, not 'auto'"),
     ({"id": "e", "direction": "sideways"}, "direction must be one of"),
     ({"id": "e", "color": "teal"}, "is not one the app offers"),
 ])

@@ -70,9 +70,10 @@ class NoteChange(BaseModel):
 COLOR = (
     "One of the app's six colours 'red', 'orange', 'yellow', 'green', 'cyan', 'purple', any '#rrggbb' "
     "colour, or 'none' for no colour (the app's default).")
-Side = Literal["top", "right", "bottom", "left", "auto"]
+Side = Literal["top", "right", "bottom", "left"]
 SIDE = ("Which side of {card} the link attaches to: 'top', 'right', 'bottom' or 'left', as when a link is "
-        "drawn from side to side in the web app; 'auto' (the default) attaches it to the side facing the other card.")
+        "drawn from side to side in the web app. Give from_side and to_side together, or leave both out: "
+        "the link then attaches to the sides facing each other.")
 
 
 class LinkLook(BaseModel):

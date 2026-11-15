@@ -67,9 +67,11 @@ something (one colour per kind of note, say); then follow what is there.
   (default), `center` or `right` (`style_notes`; a group box has only a colour).
 - **A link's line** `solid` (default), `dashed`, `short-dashed` or `dotted`; its **path**
   `curved` (default), `straight` or `right-angles`; and the **sides** of the cards it
-  attaches to, `from_side` / `to_side`: `top`, `right`, `bottom`, `left`, or `auto` (the
-  default: the sides facing each other, wherever the cards move). Set them when the link
-  is made (`add_notes`, `link_notes`) or later (`update_links`).
+  attaches to, `from_side` / `to_side`: `top`, `right`, `bottom` or `left`. Sides come as a
+  pair: give both or neither. Without them (the default) a link attaches to the sides
+  facing each other, wherever the cards move. Set them when the link is made (`add_notes`,
+  `link_notes`) or later (`update_links`). As in the web app, a link's sides cannot be
+  taken away in place: remove the link and add it again without sides.
 
 ## Versions, history and the trash
 

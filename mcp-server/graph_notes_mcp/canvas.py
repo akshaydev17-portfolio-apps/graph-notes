@@ -201,12 +201,18 @@ def _choice(table: dict[str, str | None], name: str, what: str) -> str | None:
     return table[name]
 
 
-def _side(name: str, end: str) -> str | None:
-    if name == "auto":
-        return None
-    if name not in SIDES:
-        raise EditError(f"{end} must be one of {', '.join(SIDES)} or 'auto', not '{name}'")
-    return name
+def _sides(link: dict) -> dict:
+    """The stored ``fromSide`` and ``toSide`` for a link's ``from_side`` and ``to_side``:
+    both or neither, as the app's "connect side to side" writes them."""
+    given = {f"{end}Side": link.get(f"{end}_side") for end in ("from", "to")}
+    if all(name is None for name in given.values()):
+        return {}
+    if any(name is None for name in given.values()):
+        raise EditError("from_side and to_side go together, as when a link is drawn from side to side in the web app")
+    for key, name in given.items():
+        if name not in SIDES:
+            raise EditError(f"{key[:-4]}_side must be one of {', '.join(SIDES)}, not '{name}'")
+    return given
 
 
 # ── the plain form ─────────────────────────────────────────────────────────
@@ -454,33 +460,31 @@ def _edge(edge_id: str, link: dict, source: str, target: str) -> dict:
     """The stored edge for a link. Without ``from_side``/``to_side`` no sides are stored:
     the app and Obsidian attach such an edge to the facing sides of its two cards,
     wherever they move. With them, the sides sit where the app's "connect side to side"
-    writes them (``{id, fromNode, fromSide, toNode, toSide}``); arrows, label, colour and
-    line follow as the Inspector adds them."""
+    writes them (``{id, fromNode, fromSide, toNode, toSide}``); label, colour, line,
+    arrows and path follow as the Inspector adds them."""
     if source == target:
         raise EditError(f"a link needs two different notes; '{link['from_note']}' was given as both ends")
-    from_side, to_side = (_side(link[f"{end}_side"], f"{end}_side") if link.get(f"{end}_side") else None
-                          for end in ("from", "to"))
-    edge = {"id": edge_id, "fromNode": source, **({"fromSide": from_side} if from_side else {}),
-            "toNode": target, **({"toSide": to_side} if to_side else {})}
-    edge = _patched(edge, _choice(ENDS, link.get("direction") or "forward", "direction"))
-    if link.get("label"):
-        edge["label"] = link["label"]
-    return _patched(edge, _link_look(edge, link))
+    sides = _sides(link)
+    edge = {"id": edge_id, "fromNode": source, **({"fromSide": sides["fromSide"]} if sides else {}),
+            "toNode": target, **({"toSide": sides["toSide"]} if sides else {})}
+    return _restyled(edge, link)
 
 
-def _link_look(edge: dict, link: dict) -> dict:
-    """The patch for a link's ``color``, ``line`` and ``path`` (those given)."""
-    patch: dict = {}
-    if link.get("color") is not None:
-        patch["color"] = color_value(link["color"])
-    attributes = {}
-    if link.get("line") is not None:
-        attributes["path"] = _choice(LINES, link["line"], "line")
-    if link.get("path") is not None:
-        attributes["pathfindingMethod"] = _choice(PATHS, link["path"], "path")
-    if attributes:
-        patch |= _style_patch(edge, attributes)
-    return patch
+def _restyled(edge: dict, change: dict) -> dict:
+    """``edge`` with the ``label`` ('' removes it), ``color``, ``line``, ``direction`` and
+    ``path`` of ``change`` (those given), applied as the Inspector applies its fields,
+    from top to bottom."""
+    if change.get("label") is not None:
+        edge = _patched(edge, {"label": change["label"] or None})
+    if change.get("color") is not None:
+        edge = _patched(edge, {"color": color_value(change["color"])})
+    if change.get("line") is not None:
+        edge = _patched(edge, _style_patch(edge, {"path": _choice(LINES, change["line"], "line")}))
+    if change.get("direction") is not None:
+        edge = _patched(edge, _choice(ENDS, change["direction"], "direction"))
+    if change.get("path") is not None:
+        edge = _patched(edge, _style_patch(edge, {"pathfindingMethod": _choice(PATHS, change["path"], "path")}))
+    return edge
 
 
 def _plain_link(edge: dict) -> dict:
@@ -664,28 +668,15 @@ def update_links(canvas: dict, changes: list[dict]) -> tuple[dict, list[dict]]:
     """``canvas`` with each ``{id, label?, direction?, color?, line?, path?, from_side?,
     to_side?}`` applied to its link, in place (its id, ends and every other field stay),
     as the Inspector applies its fields from top to bottom: label ('' removes it),
-    colour, line, arrows, path; then the sides, which the app sets when a link is drawn
-    from one side to another ('auto' removes a side). Returns the links as they are now."""
+    colour, line, arrows, path; then the sides, both or neither, which the app sets when
+    a link is drawn from one side to another. Returns the links as they are now."""
     edges = canvas.get("edges") or []
     known = {e["id"]: e for e in edges}
     replaced: dict[str, dict] = {}
     for change in changes:
         if change["id"] not in known:
             raise EditError(f"'{change['id']}' names no link in this graph; read the graph for its link ids")
-        edge = replaced.get(change["id"]) or known[change["id"]]
-        if change.get("label") is not None:
-            edge = _patched(edge, {"label": change["label"] or None})
-        if change.get("color") is not None:
-            edge = _patched(edge, {"color": color_value(change["color"])})
-        if change.get("line") is not None:
-            edge = _patched(edge, _style_patch(edge, {"path": _choice(LINES, change["line"], "line")}))
-        if change.get("direction") is not None:
-            edge = _patched(edge, _choice(ENDS, change["direction"], "direction"))
-        if change.get("path") is not None:
-            edge = _patched(edge, _style_patch(edge, {"pathfindingMethod": _choice(PATHS, change["path"], "path")}))
-        for end in ("from", "to"):
-            if change.get(f"{end}_side") is not None:
-                edge = _patched(edge, {f"{end}Side": _side(change[f"{end}_side"], f"{end}_side")})
+        edge = _patched(_restyled(replaced.get(change["id"]) or known[change["id"]], change), _sides(change))
         replaced[edge["id"]] = edge
     after = {**canvas, "edges": [replaced.get(e["id"], e) for e in edges]} if replaced else canvas
     return after, [_plain_link(replaced[i]) for i in dict.fromkeys(c["id"] for c in changes)]
