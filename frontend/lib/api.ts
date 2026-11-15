@@ -1,5 +1,5 @@
 /**
- * The editor's calls to /graph/api: writes, history, trash and the export.
+ * The editor's calls to /graph/api: writes, history, trash (restore, delete forever) and the export.
  *
  * Every write carries the `X-Graph-Notes` header and a JSON body; with the
  * browser's own Origin header that is what the API's same-origin rule checks
@@ -58,6 +58,12 @@ export const saveGraph = (slug: string, base: number, change: { canvas?: CanvasD
 export const trashGraph = (slug: string) => call<GraphSummary>('DELETE', `/graphs/${encodeURIComponent(slug)}`);
 
 export const undeleteGraph = (slug: string) => call<GraphSummary>('POST', `/graphs/${encodeURIComponent(slug)}/undelete`, {});
+
+/** How long the API keeps a graph in the trash before its daily purge removes it (backend/graph_notes/store.py). */
+export const TRASH_DAYS = 30;
+
+/** Removes a graph that is in the trash for good, with its whole history. It cannot be undone. */
+export const deleteGraphForever = (slug: string) => call<{ slug: string; deleted: true }>('DELETE', `/trash/${encodeURIComponent(slug)}`);
 
 export const restoreVersion = (slug: string, base: number, version: number) =>
   call<GraphSummary>('POST', `/graphs/${encodeURIComponent(slug)}/restore`, { base, version });

@@ -1,12 +1,12 @@
 'use client';
 
 /**
- * The graph menu's dialogs: new graph, rename, move to trash. Native <dialog>
- * (focus trapped, Escape closes), one at a time.
+ * The graph menu's dialogs (new graph, rename, move to trash, visibility) and the
+ * trash's Delete forever. Native <dialog> (focus trapped, Escape closes), one at a time.
  */
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 
-import { slugFor } from '@/lib/api';
+import { slugFor, TRASH_DAYS } from '@/lib/api';
 
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -105,12 +105,35 @@ export function TrashDialog({ title, onTrash, onClose }: { title: string; onTras
       <form onSubmit={submit}>
         <p>
           Move <strong>{title}</strong> to the trash? It leaves the graph list and the Obsidian export. Its history is kept,
-          and ⋯ → Trash brings it back.
+          and ⋯ → Trash brings it back for {TRASH_DAYS} days. After that it is deleted for good.
         </p>
         {error && <p className="form-error">{error}</p>}
         <div className="modal-actions">
           <button type="button" className="button" onClick={onClose}>Cancel</button>
           <button className="button danger" autoFocus disabled={busy}>Move to trash</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+/** The one action here that cannot be undone, so Cancel has the focus and the button says what it does. */
+export function DeleteForeverDialog({ title, slug, onDelete, onClose }: { title: string; slug: string; onDelete: () => Promise<string | null>; onClose: () => void }) {
+  const { busy, error, submit } = useSubmit(onDelete, onClose);
+  return (
+    <Modal title="Delete forever" onClose={onClose}>
+      <form onSubmit={submit}>
+        <p>
+          Delete <strong>{title}</strong> and its whole history for good? Its address, <code>{slug}</code>, becomes free for a
+          new graph.
+        </p>
+        <p>
+          <strong>This cannot be undone.</strong>
+        </p>
+        {error && <p className="form-error">{error}</p>}
+        <div className="modal-actions">
+          <button type="button" className="button" autoFocus onClick={onClose}>Cancel</button>
+          <button className="button danger" disabled={busy}>{busy ? 'Deleting…' : 'Delete forever'}</button>
         </div>
       </form>
     </Modal>

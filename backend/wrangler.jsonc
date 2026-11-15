@@ -21,6 +21,13 @@
 	"vars": {
 		"ACCESS_TEAM_DOMAIN": "shiny-moon-6b37.cloudflareaccess.com"
 	},
+	// Once a day (03:17 UTC) the Worker's scheduled handler removes for good every graph that has
+	// been in the trash for 30 days (graph_notes/entry.py). No route triggers it.
+	"triggers": {
+		"crons": [
+			"17 3 * * *"
+		]
+	},
 	"d1_databases": [
 		{
 			"binding": "DB",

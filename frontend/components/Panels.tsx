@@ -2,11 +2,13 @@
 
 /**
  * Side panels: a graph's history (preview and restore any version) and the trash
- * (restore a deleted graph). Both read the network, so the page shows them only online.
+ * (restore a deleted graph, or delete it for good). Both read the network, so the
+ * page shows them only online.
  */
 import { useCallback, useEffect, useState } from 'react';
 
-import { listTrash, listVersions, type VersionRow } from '@/lib/api';
+import { DeleteForeverDialog } from '@/components/Dialogs';
+import { listTrash, listVersions, TRASH_DAYS, type VersionRow } from '@/lib/api';
 import type { GraphSummary } from '@/lib/graph';
 
 const ACTIONS: Record<string, string> = {
@@ -99,10 +101,20 @@ export function HistoryPanel(props: {
   );
 }
 
-export function TrashPanel({ onRestore, onClose }: { onRestore: (slug: string) => Promise<string | null>; onClose: () => void }) {
+/** `onRestore` and `onDeleteForever` resolve to an error message, or null when done. */
+export function TrashPanel({
+  onRestore,
+  onDeleteForever,
+  onClose,
+}: {
+  onRestore: (slug: string) => Promise<string | null>;
+  onDeleteForever: (graph: GraphSummary) => Promise<string | null>;
+  onClose: () => void;
+}) {
   const [graphs, setGraphs] = useState<GraphSummary[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<GraphSummary | null>(null);
 
   const load = useCallback(async () => {
     const res = await listTrash();
@@ -116,6 +128,7 @@ export function TrashPanel({ onRestore, onClose }: { onRestore: (slug: string) =
   return (
     <aside className="panel" aria-label="Trash">
       <PanelHead title="Trash" onClose={onClose} />
+      <p className="muted small-print">Graphs are removed automatically after {TRASH_DAYS} days in the trash.</p>
       {problem && <p className="form-error">{problem}</p>}
       {graphs?.length === 0 && <p className="muted">The trash is empty.</p>}
       <ul className="trash">
@@ -125,22 +138,42 @@ export function TrashPanel({ onRestore, onClose }: { onRestore: (slug: string) =
               <strong>{g.title}</strong>
               <span className="muted small-print">deleted {when(g.deleted_at ?? undefined)}</span>
             </span>
-            <button
-              className="button"
-              disabled={busy !== null}
-              onClick={async () => {
-                setBusy(g.slug);
-                const failed = await onRestore(g.slug);
-                setBusy(null);
-                if (failed) setProblem(failed);
-                else void load();
-              }}
-            >
-              {busy === g.slug ? 'Restoring…' : 'Restore'}
-            </button>
+            <span className="trash-actions">
+              <button
+                className="button"
+                disabled={busy !== null}
+                onClick={async () => {
+                  setBusy(g.slug);
+                  const failed = await onRestore(g.slug);
+                  setBusy(null);
+                  if (failed) setProblem(failed);
+                  else void load();
+                }}
+              >
+                {busy === g.slug ? 'Restoring…' : 'Restore'}
+              </button>
+              <button className="button danger-outline" disabled={busy !== null} onClick={() => setDeleting(g)}>
+                Delete forever
+              </button>
+            </span>
           </li>
         ))}
       </ul>
+      {deleting && (
+        <DeleteForeverDialog
+          title={deleting.title}
+          slug={deleting.slug}
+          onDelete={async () => {
+            const failed = await onDeleteForever(deleting);
+            if (!failed) {
+              setProblem(null);
+              void load();
+            }
+            return failed;
+          }}
+          onClose={() => setDeleting(null)}
+        />
+      )}
     </aside>
   );
 }

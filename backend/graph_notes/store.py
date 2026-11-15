@@ -5,6 +5,10 @@ of its top-level object (see migrations/0002_master_copy.sql). The pure function
 here turn a document into rows and back, and work out which rows a save adds or
 retires; the async ones are the only SQL that touches the canvas_* tables.
 
+Rows are only ever added, and a graph's history kept whole, until the graph itself
+is removed for good from the trash (``remove_trashed``): by its owner, or by the
+daily purge once it has been there ``TRASH_DAYS`` days.
+
 What a save writes stays small whatever the graph's size: only changed rows, as
 JSON arrays bound to ``json_each``, at most ``CHUNK_BYTES`` per statement (D1
 refuses statements over 100 KB), all in one ``db.batch`` (one transaction), and at
@@ -220,17 +224,31 @@ def _write_items(db, slug: str, n: int, retire: list[Item], add: list[Item]) -> 
     return statements
 
 
-def _version(db, slug: str, n: int, title: str, action: str, note: str | None, who: str, when: str):
+def _first_version(db, slug: str, title: str, action: str, who: str, when: str):
     return db.prepare(
         "INSERT INTO canvas_versions (graph_slug, n, saved_at, saved_by, title, action, note) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?)"
-    ).bind(slug, n, when, who, title, action, note)
+        "VALUES (?, 1, ?, ?, ?, ?, NULL)"
+    ).bind(slug, when, who, title, action)
+
+
+def _next_version(db, slug: str, base: int, title: str, action: str, note: str | None, who: str, when: str):
+    """Version ``base + 1``, which only a graph whose head is ``base`` can take.
+
+    For any other graph (one saved elsewhere since, or removed for good) the title
+    subquery finds no row, the NULL breaks the column's NOT NULL, and the batch this
+    statement is in fails as a whole with a constraint error.
+    """
+    return db.prepare(
+        "INSERT INTO canvas_versions (graph_slug, n, saved_at, saved_by, title, action, note) "
+        "VALUES (?1, ?2 + 1, ?3, ?4, (SELECT ?5 FROM canvas_graphs WHERE slug = ?1 AND head = ?2), ?6, ?7)"
+    ).bind(slug, base, when, who, title, action, note)
 
 
 async def create(db, slug: str, title: str, items: list[Item], who: str, when: str, action: str = "create") -> None:
-    """A new private graph at version 1, owned by ``who``. Fails with a constraint error if the slug was ever used."""
+    """A new private graph at version 1, owned by ``who``. Fails with a constraint error while the slug is
+    taken: by a graph, live or in the trash, until it is removed for good (``remove_trashed``)."""
     await db.batch([
-        _version(db, slug, 1, title, action, None, who, when),
+        _first_version(db, slug, title, action, who, when),
         *_write_items(db, slug, 1, [], items),
         db.prepare(
             "INSERT INTO canvas_graphs (slug, title, head, created_at, updated_at, deleted_at, owner, visibility) "
@@ -245,12 +263,14 @@ async def advance(db, slug: str, base: int, *, title: str, action: str, who: str
     """Write version ``base + 1`` and make it the head, atomically; returns its number.
 
     Two writers from the same ``base`` both try to insert version ``base + 1``:
-    the primary key lets one through and fails the other's whole batch with a
-    constraint error, which callers turn into a conflict.
+    the first to commit moves the head, and the other's whole batch fails with a
+    constraint error (``_next_version``), which callers turn into a conflict. So
+    does a write to a graph that was removed for good after the caller read it: it
+    leaves no row behind for an address that is free again.
     """
     n = base + 1
     await db.batch([
-        _version(db, slug, n, title, action, note, who, when),
+        _next_version(db, slug, base, title, action, note, who, when),
         *_write_items(db, slug, n, list(retire), list(add)),
         db.prepare(
             "UPDATE canvas_graphs SET head = ?, title = ?, updated_at = ?, deleted_at = ?, visibility = ? "
@@ -260,6 +280,47 @@ async def advance(db, slug: str, base: int, *, title: str, action: str, who: str
     return n
 
 
+# How long a graph stays in the trash before the daily purge removes it for good.
+TRASH_DAYS = 30
+
+# The graphs a removal may take: in the trash, and matching whichever of slug (?1),
+# owner (?2) and "trashed at or before" (?3, epoch seconds) are given. A deleted_at
+# that does not read as a time compares as NULL, so the time condition never takes it.
+_TRASHED = (
+    "deleted_at IS NOT NULL AND (?1 IS NULL OR slug = ?1) AND (?2 IS NULL OR owner = ?2) "
+    "AND (?3 IS NULL OR CAST(strftime('%s', deleted_at) AS INTEGER) <= ?3)"
+)
+
+
+async def remove_trashed(db, *, slug: str | None, owner: str | None, trashed_by: int | None) -> list[dict]:
+    """Removes graphs that are in the trash for good, with every version and row of theirs.
+
+    This is the only code that deletes from the canvas_* tables, and it cannot be undone.
+    ``slug`` and ``owner`` narrow it to one graph or one person's graphs, ``trashed_by``
+    to graphs that entered the trash at or before that time (epoch seconds); ``None``
+    leaves a condition out. Returns the removed graphs as ``{slug, deleted_at, head}``.
+
+    Which graphs go is decided inside the deleting statements, in one transaction: a
+    graph restored a moment earlier is no longer in the trash, so nothing of it is
+    touched, and a restore that comes later finds no graph (``_next_version``).
+    """
+    doomed = f"SELECT slug FROM canvas_graphs WHERE {_TRASHED}"
+    which = (slug, owner, trashed_by)
+    results = await db.batch([
+        db.prepare(f"DELETE FROM canvas_items WHERE graph_slug IN ({doomed})").bind(*which),
+        db.prepare(f"DELETE FROM canvas_versions WHERE graph_slug IN ({doomed})").bind(*which),
+        # Last: the two above find their graphs through this table.
+        db.prepare(f"DELETE FROM canvas_graphs WHERE {_TRASHED} RETURNING slug, deleted_at, head").bind(*which),
+    ])
+    return list(results[-1].results)
+
+
+async def purge_trash(db, now: float) -> list[dict]:
+    """Removes every graph, whoever owns it, that has been in the trash for ``TRASH_DAYS`` or more
+    as of ``now`` (epoch seconds), counted from when it last entered the trash. Returns what went."""
+    return await remove_trashed(db, slug=None, owner=None, trashed_by=int(now) - TRASH_DAYS * 86_400)
+
+
 def is_constraint_error(error: BaseException) -> bool:
-    """A UNIQUE/PRIMARY KEY failure, from sqlite3 locally or D1 in the Worker."""
+    """A UNIQUE, PRIMARY KEY or NOT NULL failure, from sqlite3 locally or D1 in the Worker."""
     return "constraint" in str(error).lower()

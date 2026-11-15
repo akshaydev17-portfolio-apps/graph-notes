@@ -229,7 +229,13 @@ Git no longer holds the graphs, so D1 keeps their history itself:
   pick a version → **Restore this version**. That writes a new version; nothing is
   overwritten, so a restore can itself be undone the same way.
 - **A deleted graph.** ⋯ → Move to trash only marks it deleted. ⋯ → Trash →
-  **Restore** brings it back with its whole history. The app never purges.
+  **Restore** brings it back with its whole history, for 30 days.
+- **Gone for good.** A graph leaves D1 entirely, every version with it, and its
+  address becomes free, in two ways only: its owner chooses ⋯ → Trash →
+  **Delete forever** and confirms, or it has been in the trash for 30 days when
+  the daily purge runs (§G). Neither touches a graph that is not in the trash.
+  The app cannot bring such a graph back; the only way is rewinding the whole
+  database with Time Travel (below), inside its 7 days.
 - **Two tabs.** A save from an out-of-date copy is refused (HTTP 409) and the app
   offers "Keep mine" or "Load theirs"; both versions stay in the history.
 - **Public or private.** Making a graph public or private again is a version too
@@ -245,3 +251,30 @@ Git no longer holds the graphs, so D1 keeps their history itself:
   the in-app history for one graph.
 - **An offline copy.** ⋯ → Download for Obsidian is a full export of every live
   graph (the `.canvas` files as stored).
+
+## G. The daily purge of the trash
+
+The API Worker has a cron trigger (`triggers.crons` in `backend/wrangler.jsonc`,
+once a day at 03:17 UTC). It calls the Worker's `scheduled` handler, which removes
+every graph, whoever owns it, that has been in the trash for 30 days or more,
+with all its versions. No route reaches that handler: nothing a browser can send
+starts a purge. The 30 days count from when the graph last entered the trash.
+
+- **Nothing to set up.** `pywrangler deploy` sets the trigger with the Worker, with
+  the token's existing **Workers Scripts · Edit**. Cron Triggers are part of the
+  Workers Free plan, which allows 5 per account
+  ([limits](https://developers.cloudflare.com/workers/platform/limits/)); this
+  Worker uses one. An account already at its limit cannot take another: remove
+  one elsewhere, or drop `triggers` here (the trash then keeps everything until
+  Delete forever).
+- **What a run did.** Each run prints one line, for example
+  `trash purge: removed 1 graph after 30 days in the trash: old-notes (in the trash since 2026-10-05T19:27:09Z, 4 versions)`,
+  with slugs and dates only. The line is not kept: `npx wrangler tail graph-notes-backend`
+  shows it only while a run happens. The dashboard lists the trigger's past runs and
+  whether each succeeded (Workers & Pages → graph-notes-backend → Settings →
+  Trigger Events, [Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/)).
+- **A run that fails** changes nothing (the removal is one transaction) and the
+  next day's run tries again.
+- **Trying it locally.** `uv run pywrangler dev` with a local D1 (README, Local
+  development), then `curl "http://localhost:8787/cdn-cgi/local/scheduled"`.
+  Never against the production database.

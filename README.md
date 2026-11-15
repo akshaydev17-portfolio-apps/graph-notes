@@ -4,7 +4,7 @@ A personal knowledge graph at **akshayprabhakant.com/graph**.
 
 - **Edit** in the web app: open `/graph`, choose **Edit**. The graphs live in D1, which is the
   master copy: every save is a version you can go back to (⋯ → History), and a deleted graph waits
-  in ⋯ → Trash.
+  in ⋯ → Trash for 30 days.
 - **Your graphs are yours**: each graph has an owner, and only the owner sees a private graph or
   changes any graph. **Make one public** and anyone, signed in or not, can view its current version
   at `/graph/public` (once the public Access Bypass is added, [docs/deploy.md §A.7](docs/deploy.md)).
@@ -46,7 +46,8 @@ A personal knowledge graph at **akshayprabhakant.com/graph**.
 
 Edits save themselves a moment after you stop. ⋯ makes a **new graph**, **renames** one (its
 address `?g=<slug>` never changes), moves it **to the trash**, shows its **history** (view any
-version, then **Restore this version**) and the **trash** (restore a graph). If another tab or
+version, then **Restore this version**) and the **trash** (restore a graph, or delete it
+forever). If another tab or
 device saved first, the app says so and asks whether to keep yours or load theirs; both stay in
 the history. Changes not saved yet live only in the open tab, which asks before it is closed.
 
@@ -76,11 +77,21 @@ every Advanced Canvas attribute it had.
 
 ## Version history and recovery
 
-Every save is a version, and versions are never overwritten or deleted. ⋯ → History lists them
-(who, when, what kind of change); view one to see it, then **Restore this version** to make it the
-newest version again (itself undoable the same way). A graph moved to the trash keeps its history
-and comes back with ⋯ → Trash → Restore; nothing is purged. For the whole database there is D1
-Time Travel ([docs/deploy.md §F](docs/deploy.md#f-version-history-and-recovery)).
+Every save is a version, and while a graph exists its versions are never overwritten or deleted.
+⋯ → History lists them (who, when, what kind of change); view one to see it, then **Restore this
+version** to make it the newest version again (itself undoable the same way).
+
+A graph moved to the trash keeps its history and its address, and comes back with ⋯ → Trash →
+Restore. Two things remove it for good, with every version, and free its address for a new graph:
+
+- **Delete forever** (⋯ → Trash, the graph's owner only), after a confirmation. It is the one
+  action in the app that cannot be undone.
+- **30 days in the trash.** Once a day the API Worker removes every graph that has been in the
+  trash for 30 days or more, counted from when it last went in: restoring a graph and trashing it
+  again starts the 30 days over. A graph that is not in the trash is never touched.
+
+For the whole database there is D1 Time Travel
+([docs/deploy.md §F](docs/deploy.md#f-version-history-and-recovery)).
 
 ## Reading in Obsidian
 
@@ -110,8 +121,8 @@ Edits made in Obsidian are not sent back: edit in the web app, then download aga
 ## Layout
 
 ```
-backend/     Python Worker: /graph/api/* over D1 (reads, Access-verified writes, history, export),
-             migrations, local_server.py; test/fixtures/ holds the canvases the tests and the local server use
+backend/     Python Worker: /graph/api/* over D1 (reads, Access-verified writes, history, export)
+             and the daily purge of the trash (a cron trigger), migrations, local_server.py; test/fixtures/ holds the canvases the tests and the local server use
 frontend/    Next.js static export (basePath /graph), React Flow viewer and editor, PWA service worker
 akshay-docs/superpowers/   spec and phased plan (local only; not tracked)
 docs/deploy.md             one-time Cloudflare setup, deploy order, recovery
@@ -152,8 +163,8 @@ Worker against the real site-shell in `wrangler dev`, including a headless Chrom
 (the installed Google Chrome) that fails on any hydration or console error.
 `npm run test:edit` (after `NEXT_PUBLIC_API_BASE='' npm run build`) drives the editor in that
 Chrome against `backend/local_server.py`: it draws a relationship from a card that is still
-selected, trashes, restores and switches graphs, and makes the list refresh, Undo and
-Load theirs fail to see that the page says so and stays usable. It also watches every
+selected, trashes, restores and switches graphs, cancels and confirms Delete forever, and makes
+the list refresh, Undo and Load theirs fail to see that the page says so and stays usable. It also watches every
 animation frame while a relationship is labelled, cards and relationships are selected, a
 card is resized and a group collapses, and fails on any frame that drops a relationship
 whose two cards are on screen (`frontend/lib/flow.ts` keeps React Flow's measured sizes so
