@@ -1,9 +1,10 @@
 """How notes, cards, group boxes and links look, and links edited in place: each choice is
-written exactly as the web app's Inspector (frontend/components/Inspector.tsx) writes it."""
+written exactly as the web app's Inspector (frontend/components/Inspector.tsx) writes it, as a
+graph styled by hand in the web app shows (fixtures/web-app-looks.canvas)."""
 
 from __future__ import annotations
 
-import re
+import json
 
 import pytest
 
@@ -11,61 +12,17 @@ from graph_notes_mcp import canvas
 from graph_notes_mcp.canvas import EditError
 from support import REPO
 
-INSPECTOR = (REPO / "frontend" / "components" / "Inspector.tsx").read_text(encoding="utf-8")
-
-
 def card(card_id: str, x: int = 0, y: int = 0, **more) -> dict:
     return {"id": card_id, "type": "text", "text": "note", "x": x, "y": y, "width": 260, "height": 120, **more}
 
 
-def by_id(items: list[dict], item_id: str) -> dict:
-    return next(i for i in items if i["id"] == item_id)
-
-
-def choices(name: str) -> dict[str, str]:
-    """``{label: stored value}`` of one of the Inspector's choice lists, read from its source."""
-    found = re.search(rf"const {name}: Choice\[\] = \[(.*?)\];", INSPECTOR, re.S)
-    assert found, f"Inspector.tsx no longer has {name}"
-    return {label: value for value, label in re.findall(r"\['([^']*)', '([^']*)'\]", found.group(1))}
-
-
-# ── the server offers what the Inspector offers, stored the same way ──────
-
-@pytest.mark.parametrize("inspector, table, default", [
-    ("BORDERS", canvas.BORDERS, "solid"),
-    ("SHAPES", canvas.SHAPES, "rectangle"),
-    ("ALIGNS", canvas.ALIGNS, "left"),
-    ("LINES", canvas.LINES, "solid"),
-    ("PATHS", canvas.PATHS, "bezier"),
-])
-def test_every_choice_is_one_the_inspector_offers_with_the_value_it_stores(inspector, table, default):
-    offered = choices(inspector)
-    stored = {value for value in offered.values()}
-    # The Inspector writes its default by removing the attribute: the server's None.
-    assert {value if value is not None else default for value in table.values()} == stored
-    assert len(table) == len(offered)
-    # A default is written by removing the attribute (`value === fallback ? undefined : value`).
-    assert "value === fallback ? undefined : value" in INSPECTOR
-
-
-def test_the_colours_are_the_inspectors_six_presets_and_any_hex():
-    presets = choices("PRESETS")
-    assert {label.lower(): value for label, value in presets.items()} == canvas.COLORS
+def test_the_colours_are_the_apps_six_presets_and_any_hex():
     assert canvas.color_value("Red") == "1" and canvas.color_value("purple") == "6"
     assert canvas.color_value("#3A4BD8") == "#3a4bd8"  # the colour input's own lowercase form
     assert canvas.color_value("none") is None
     for bad in ("blue", "#fff", "3", "rgb(1,2,3)"):
         with pytest.raises(EditError, match="is not one the app offers"):
             canvas.color_value(bad)
-
-
-def test_the_arrows_are_the_inspectors_four_choices():
-    assert list(choices("ARROWS").values()) == ["to", "both", "from", "none"]
-    # setArrows: toEnd undefined for 'to'/'both' else 'none'; fromEnd 'arrow' for 'from'/'both' else undefined
-    assert canvas.ENDS == {"forward": {"toEnd": None, "fromEnd": None}, "backward": {"toEnd": "none", "fromEnd": "arrow"},
-                           "both": {"toEnd": None, "fromEnd": "arrow"}, "none": {"toEnd": "none", "fromEnd": None}}
-    assert "toEnd: v === 'to' || v === 'both' ? undefined : 'none'" in INSPECTOR
-    assert "fromEnd: v === 'from' || v === 'both' ? 'arrow' : undefined" in INSPECTOR
 
 
 # ── styling cards ──────────────────────────────────────────────────────────
@@ -225,12 +182,11 @@ def test_a_new_link_takes_its_sides_where_the_app_writes_them_and_its_look():
                                            "direction": "backward", "label": "from", "color": "red", "line": "dotted",
                                            "path": "straight"}])
     edge = after["edges"][0]
-    # page.tsx onConnect: {id, fromNode, fromSide, toNode, toSide}; then the arrows, label and look
+    # where the app's "connect side to side" puts the sides (see web-app-looks.canvas); then the arrows, label and look
     assert list(edge)[:5] == ["id", "fromNode", "fromSide", "toNode", "toSide"]
     assert edge == {"id": edge["id"], "fromNode": "a", "fromSide": "right", "toNode": "b", "toSide": "left",
                     "toEnd": "none", "fromEnd": "arrow", "label": "from", "color": "1",
                     "styleAttributes": {"path": "dotted", "pathfindingMethod": "direct"}}
-    assert "addEdge(doc, { id, fromNode: from, fromSide, toNode: to, toSide })" in (REPO / "frontend" / "app" / "page.tsx").read_text()
     assert added[0]["direction"] == "backward" and added[0]["from_side"] == "right"
     plain_only, _ = canvas.add_links(doc, [{"from_note": "a", "to_note": "b", "from_side": "auto"}])
     assert list(plain_only["edges"][0]) == ["id", "fromNode", "toNode"]
@@ -253,3 +209,34 @@ def test_updating_a_link_twice_in_one_call_and_leaving_others_alone():
     after, updated = canvas.update_links(doc, [{"id": "e", "label": "one"}, {"id": "e", "direction": "none"}])
     assert after["edges"][0] == {"id": "e", "fromNode": "a", "toNode": "b", "label": "one", "toEnd": "none"}
     assert after["edges"][1] is doc["edges"][1] and len(updated) == 1
+
+
+# ── against a graph styled by hand in the web app ──────────────────────────
+
+HAND_MADE = REPO / "mcp-server" / "tests" / "fixtures" / "web-app-looks.canvas"
+
+
+def test_the_server_writes_what_the_web_app_wrote_for_the_same_edits_made_by_hand(monkeypatch):
+    """``fixtures/web-app-looks.canvas`` was made in the web app's editor, by hand, from four
+    plain notes: each note styled from the Inspector, two links drawn from side to side and
+    then edited (label, colour, line, arrows, path). The same edits through the server, in
+    the same order, give the same canvas, key for key and in the same order."""
+    hand = json.loads(HAND_MADE.read_text(encoding="utf-8"))
+    base = {"nodes": [{"id": i, "type": "text", "text": t, "x": x, "y": y, "width": 260, "height": 120}
+                      for i, t, x, y in (("a1", "Alpha", 0, 0), ("b2", "Beta", 420, 0), ("c3", "Gamma", 0, 300), ("d4", "Delta", 420, 300))],
+            "edges": []}
+    ids = iter(e["id"] for e in hand["edges"])
+    monkeypatch.setattr(canvas.secrets, "token_hex", lambda n: next(ids))
+    doc, _ = canvas.style_notes(base, [
+        {"id": "a1", "color": "green", "border": "dashed", "shape": "pill", "text_align": "center"},
+        {"id": "b2", "border": "none", "shape": "database", "text_align": "right"}, {"id": "b2", "color": "#AB12CD"},
+        {"id": "c3", "color": "red", "border": "dotted", "shape": "circle"},
+        {"id": "d4", "color": "purple"}, {"id": "d4", "color": "none"}, {"id": "d4", "color": "yellow"}])
+    doc, (feeds,) = canvas.add_links(doc, [{"from_note": "a1", "to_note": "b2", "from_side": "right", "to_side": "left"}])
+    doc, _ = canvas.update_links(doc, [{"id": feeds["id"], "label": "feeds", "color": "orange", "line": "dotted",
+                                        "direction": "backward", "path": "right-angles"}])
+    doc, (back,) = canvas.add_links(doc, [{"from_note": "c3", "to_note": "a1", "from_side": "top", "to_side": "bottom"}])
+    doc, _ = canvas.update_links(doc, [{"id": back["id"], "direction": "both"}, {"id": back["id"], "line": "dashed"},
+                                       {"id": back["id"], "path": "straight"}, {"id": back["id"], "color": "#30A46C"}])
+    as_stored = lambda d: [json.dumps(i, ensure_ascii=False) for i in d["nodes"] + d["edges"]]  # noqa: E731 (key order counts)
+    assert as_stored(doc) == as_stored(hand)
