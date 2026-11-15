@@ -58,8 +58,13 @@ refitting a group box, which moves notes only where the box needs it, and says w
   - A box with no `notes` is an empty box of the web app's size for a new one, placed clear
     of everything, as the web app's "+ Group" makes it; `move_notes` puts it where you want.
   A note you add with a box's cluster name is placed inside that box when there is room.
-- **Other cards**: a graph may also hold web-page cards and file cards. You can read,
-  link, style and remove them, but not create them.
+- **Other cards**: a graph may also hold **web-page cards** (a link to a page, shown as its
+  address) and **file cards** (a path to a file in the person's Obsidian vault). `read_graph`
+  lists them in `other_cards`; link, style, move and remove them like notes. `add_notes`
+  makes a web-page card when a new note has a `url` instead of `text`; `update_notes`
+  changes a web-page card's `url` or a file card's `file` path. Neither has text or
+  clusters of its own (a group box around one puts it in a cluster). File cards cannot be
+  made here, as in the web app: they come from Obsidian.
 
 ## Moving and resizing by hand
 

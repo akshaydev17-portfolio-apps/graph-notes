@@ -48,7 +48,10 @@ Version = Annotated[int, Field(description=(
 
 
 class NewNote(BaseModel):
-    text: str = Field(description="The note's Markdown text.")
+    text: str | None = Field(default=None, description="The note's Markdown text. Leave out only for a web-page card (url).")
+    url: str | None = Field(default=None, description=(
+        "Instead of text: makes a web-page card for this address (e.g. 'https://example.com'), as the web app's "
+        "'+ Link' does. It has no text and no clusters of its own; a group box around it puts it in a cluster."))
     clusters: list[str] = Field(default_factory=list, description=(
         "Clusters to put the note in, e.g. ['backend', 'open-question']. Do not write them into the text."))
     key: str | None = Field(default=None, description=(
@@ -60,8 +63,11 @@ class NewNote(BaseModel):
 
 
 class NoteChange(BaseModel):
-    id: str = Field(description="The id of the note to change.")
+    id: str = Field(description="The id of the note (or web-page or file card) to change.")
     text: str | None = Field(default=None, description="Its new Markdown text; leave out to keep the text.")
+    url: str | None = Field(default=None, description="A web-page card's new address; leave out to keep it.")
+    file: str | None = Field(default=None, description=(
+        "A file card's new path in the person's Obsidian vault, e.g. 'notes/idea.md'; leave out to keep it."))
     clusters: list[str] | None = Field(default=None, description=(
         "The full list of clusters the note should be in (an empty list removes it from all); "
         "leave out to keep its clusters."))
@@ -350,9 +356,10 @@ def build_server(api: Api) -> FastMCP:
             "Links from or to the new notes, saved in the same version. Give them here rather than in a later "
             "link_notes call: notes that arrive with their links are laid out to follow them."))] = [],
     ) -> dict:
-        """Adds notes to a graph, with the links between them, all in one saved version, and returns the
-        new ids. The server chooses where each note goes on the canvas: notes linked to each other are
-        laid out left to right along their links, beside the notes they relate to."""
+        """Adds notes (and web-page cards: give a url instead of text) to a graph, with the links between
+        them, all in one saved version, and returns the new ids. The server chooses where each note goes
+        on the canvas: notes linked to each other are laid out left to right along their links, beside
+        the notes they relate to."""
         def change(doc: dict) -> tuple[dict, dict]:
             after, added, linked = canvas.add_notes(doc, [n.model_dump() for n in notes], [l.model_dump() for l in links])
             return after, {"added": added, **({"links_added": linked} if linked else {})}
@@ -360,8 +367,9 @@ def build_server(api: Api) -> FastMCP:
 
     @tool(REPLACES)
     def update_notes(slug: Slug, version: Version, notes: Annotated[list[NoteChange], Field(min_length=1)]) -> dict:
-        """Changes the text and/or the clusters of existing notes, all in one saved version. Everything
-        else about each note (its place, size and colour) stays as it is."""
+        """Changes the text and/or the clusters of existing notes, the address of web-page cards and the
+        vault path of file cards, all in one saved version. Everything else about each card (its place,
+        size and look) stays as it is."""
         def change(doc: dict) -> tuple[dict, dict]:
             after, notices = canvas.update_notes(doc, [note.model_dump() for note in notes])
             return after, {"updated": [note.id for note in notes], **({"notices": notices} if notices else {})}

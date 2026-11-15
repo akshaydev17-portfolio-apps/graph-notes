@@ -32,6 +32,7 @@ _TAG_LINE = re.compile(rf"\s*#{_TAG_CHARS}+(?:\s+#{_TAG_CHARS}+)*\s*")
 _NOT_TAG_CHAR = re.compile(r"[^\w/-]")
 
 NOTE_WIDTH, NOTE_HEIGHT = 260, 120  # the app's own new note
+PAGE_WIDTH, PAGE_HEIGHT = 400, 240  # the app's own new web-page card (NEW_CARDS.link)
 EMPTY_BOX = (480, 320)  # the app's own new group box (NEW_CARDS.group)
 WIDE_NOTE = 360                     # for text that would make a default-width card very tall
 GAP = 40           # the least space left around a new card
@@ -517,11 +518,22 @@ def _groups(members: list[str], pairs: list[tuple[str, str]]) -> list[list[str]]
     return [[m for m in members if root(m) == r] for r in dict.fromkeys(root(m) for m in members)]
 
 
+def _url(url: object) -> str:
+    if not isinstance(url, str) or not url.strip():
+        raise EditError("a web-page card needs its url, e.g. 'https://example.com'")
+    return url.strip()
+
+
 def add_notes(canvas: dict, notes: list[dict], links: list[dict] = ()) -> tuple[dict, list[dict], list[dict]]:
-    """``canvas`` with a new text card per ``{text, clusters?, near?, key?}`` and a new
-    edge per ``{from_note, to_note, label?, direction?, color?, line?, path?, from_side?,
-    to_side?}`` (as ``_edge`` writes it), whose ends are a new note's
-    ``key`` or the id of a card already there; and the plain form of what was added.
+    """``canvas`` with a new text card per ``{text, clusters?, near?, key?}`` (a web-page
+    card per ``{url, near?, key?}``) and a new edge per ``{from_note, to_note, label?,
+    direction?, color?, line?, path?, from_side?, to_side?}`` (as ``_edge`` writes it),
+    whose ends are a new note's ``key`` or the id of a card already there; and the plain
+    form of what was added.
+
+    A web-page card is the node the web app's "+ Link" makes and its URL field fills in:
+    ``{type: "link", url, width: 400, height: 240, id, x, y}``, in that order. It has no
+    text, so no tag line: it joins a cluster only by being in a group box.
 
     Where the new cards go:
     - new notes linked to each other are laid out together (``flow_layout``) as one
@@ -545,9 +557,18 @@ def add_notes(canvas: dict, notes: list[dict], links: list[dict] = ()) -> tuple[
                                                                   else "a card of this graph already has that id"))
     made = []  # (node without a place yet, its note)
     for note in notes:
+        node_id = new_id({"nodes": nodes + [node for node, _ in made], "edges": canvas.get("edges")})
+        if note.get("url") is not None:
+            if note.get("text") is not None or note.get("clusters"):
+                raise EditError("a web-page card has a url and nothing else: no text, and no clusters (it has no "
+                                "text to hold #tags; put it in a group box to cluster it)")
+            made.append(({"type": "link", "url": _url(note["url"]), "width": PAGE_WIDTH, "height": PAGE_HEIGHT,
+                          "id": node_id}, note))
+            continue
+        if note.get("text") is None:
+            raise EditError("a new note needs its text (or, for a web-page card, its url)")
         body, tags = _written(note["text"], note.get("clusters") or [])
         width, height = note_size(body)
-        node_id = new_id({"nodes": nodes + [node for node, _ in made], "edges": canvas.get("edges")})
         made.append(({"id": node_id, "type": "text", "text": join_tags(body, tags), "width": width, "height": height}, note))
     by_key = {note["key"]: node["id"] for node, note in made if note.get("key")}
     new_ids = [node["id"] for node, _ in made]
@@ -577,7 +598,7 @@ def add_notes(canvas: dict, notes: list[dict], links: list[dict] = ()) -> tuple[
     loose = []  # single notes that relate to nothing there: put together, last
     for block in sorted(_groups(new_ids, among), key=len, reverse=True):  # the big blocks first, while there is room
         cards = [n for n in nodes if n.get("type") != "group"]
-        tags = {tag for m in block for tag in split_tags(node_of[m]["text"])[1]}
+        tags = {tag for m in block for tag in split_tags(_text(node_of[m]))[1]}
         near = next((note_of[m]["near"] for m in block if note_of[m].get("near")), None)
         if near is not None:
             beside = [_find(nodes, near, "near")]
@@ -597,24 +618,45 @@ def add_notes(canvas: dict, notes: list[dict], links: list[dict] = ()) -> tuple[
 
     placed = [n for n in canvas.get("nodes") or []] + [
         {"id": node["id"], "type": "text", "text": node["text"], "x": node["x"], "y": node["y"],
-         "width": node["width"], "height": node["height"]} for node, _ in made]
+         "width": node["width"], "height": node["height"]} if node["type"] == "text" else
+        {"type": "link", "url": node["url"], "width": node["width"], "height": node["height"], "id": node["id"],
+         "x": node["x"], "y": node["y"]} for node, _ in made]
     after = {**canvas, "nodes": placed, **({"edges": edges} if added_edges else {})}
     added = [{"id": node["id"], **({"key": note["key"]} if note.get("key") else {}),
-              "text": split_tags(node["text"])[0], "clusters": split_tags(node["text"])[1]} for node, note in made]
+              **({"text": split_tags(node["text"])[0], "clusters": split_tags(node["text"])[1]} if node["type"] == "text"
+                 else {"kind": "web page", "url": node["url"]})} for node, note in made]
     return after, added, [_plain_link(e) for e in added_edges]
 
 
 def update_notes(canvas: dict, changes: list[dict]) -> tuple[dict, list[str]]:
-    """``canvas`` with each ``{id, text?, clusters?}`` applied to its note, and a notice
-    for each cluster a note keeps because it comes from a group box (which only the box
-    no longer holding the card can change: update_group_boxes, or moving the card in the
-    web app). ``clusters`` replaces the note's tags; ``text`` its body."""
+    """``canvas`` with each ``{id, text?, clusters?, url?, file?}`` applied to its card,
+    and a notice for each cluster a note keeps because it comes from a group box (which
+    only the box no longer holding the card can change: update_group_boxes, or moving
+    the card in the web app). ``clusters`` replaces the note's tags; ``text`` its body;
+    ``url`` a web-page card's address and ``file`` a file card's path in the Obsidian
+    vault, each changed in place as the web app's URL and File fields change them."""
     nodes = canvas.get("nodes") or []
     replaced: dict[str, dict] = {}
     for change in changes:
         node = replaced.get(change["id"]) or _find(nodes, change["id"])
-        if node.get("type") != "text":
-            raise EditError(f"'{change['id']}' is not a note, so it has no text or clusters to change")
+        kind = node.get("type")
+        field = {"link": "url", "file": "file"}.get(kind)
+        wrong = [k for k in ("text", "clusters", "url", "file")
+                 if change.get(k) is not None and k != field and not (kind == "text" and k in ("text", "clusters"))]
+        if wrong:
+            what = {"link": "is not a note but a web-page card (it has a url)",
+                    "file": "is not a note but a file card (it has a file path)",
+                    "group": "is not a note but a group box (update_group_boxes changes it)",
+                    "text": "is a note (it has text and clusters)"}.get(kind, "is not a note")
+            raise EditError(f"'{change['id']}' {what}, so it has no {wrong[0]} to change")
+        if field:
+            if change.get(field) is not None:
+                value = _url(change["url"]) if field == "url" else change["file"].strip()
+                if not value:
+                    raise EditError("a file card needs its path in the Obsidian vault, e.g. 'notes/idea.md'")
+                if value != node.get(field):
+                    replaced[node["id"]] = _patched(node, {field: value})
+            continue
         body, tags = split_tags(_text(node))
         new_body, new_tags = _written(
             change["text"] if change.get("text") is not None else body,

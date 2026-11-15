@@ -182,6 +182,16 @@ async def live_run(report) -> None:
             assert next(n for n in laid["notes"] if n["id"] == third)["width"] == 280
             report("add_group_boxes around a box, read_graph with layout, move_notes: a box nests, moves with its contents, a note resizes")
 
+            page = await ok("add_notes", slug=slug, version=18, notes=[{"url": "https://example.com/start", "key": "page"}],
+                            links=[{"from_note": "page", "to_note": first, "label": "explains"}])
+            card = page["added"][0]
+            assert card["kind"] == "web page" and card["url"] == "https://example.com/start"
+            await ok("update_notes", slug=slug, version=19, notes=[{"id": card["id"], "url": "https://example.org/start"}])
+            graph = await ok("read_graph", slug=slug)
+            assert [c for c in graph["other_cards"] if c["id"] == card["id"]] == [
+                {"id": card["id"], "kind": "web page", "url": "https://example.org/start", "clusters": []}]
+            report("add_notes with a url, update_notes url: a web-page card made and its address changed")
+
             trashed = await ok("trash_graph", slug=slug)
             assert trashed["trashed_at"]
             assert slug in [g["slug"] for g in (await ok("list_trash"))["trash"]]
