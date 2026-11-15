@@ -17,7 +17,7 @@ TOOLS = {
     "about_graphs", "list_graphs", "read_graph", "list_history", "list_trash",
     "create_graph", "copy_graph", "rename_graph", "set_visibility", "restore_version",
     "trash_graph", "restore_from_trash",
-    "add_notes", "update_notes", "remove_notes", "link_notes", "unlink_notes",
+    "add_notes", "update_notes", "remove_notes", "link_notes", "unlink_notes", "update_links", "style_notes",
     "add_group_boxes", "update_group_boxes", "remove_group_boxes",
 }
 
@@ -303,14 +303,63 @@ def test_group_boxes_are_drawn_changed_and_removed_and_each_call_is_one_version(
     assert [b["id"] for b in graph["group_boxes"]] == [inference["id"]] and len(graph["notes"]) == 8
 
 
+def test_notes_boxes_and_links_are_styled_and_links_changed_in_place_each_call_one_version(app):
+    new_graph(app)
+    added = app.call("add_notes", slug="plan", version=1, notes=[{"text": "A", "key": "a"}, {"text": "B", "key": "b"}],
+                     links=[{"from_note": "a", "to_note": "b", "label": "to", "direction": "backward", "color": "red",
+                             "line": "dashed", "path": "right-angles", "from_side": "bottom", "to_side": "top"}])
+    a, b = (n["id"] for n in added["added"])
+    link = added["links_added"][0]
+    assert link == {"id": link["id"], "from_note": a, "to_note": b, "direction": "backward", "label": "to", "color": "red",
+                    "line": "dashed", "path": "right-angles", "from_side": "bottom", "to_side": "top"}
+    boxed = app.call("add_group_boxes", slug="plan", version=2, boxes=[{"label": "Pair", "notes": [a, b]}])
+    box = boxed["added"][0]["id"]
+
+    styled = app.call("style_notes", slug="plan", version=3, notes=[
+        {"id": a, "color": "#3A4BD8", "border": "dashed", "shape": "database", "text_align": "center"}, {"id": box, "color": "yellow"}])
+    assert styled["version"] == 4
+    assert styled["styled"] == [{"id": a, "color": "#3a4bd8", "border": "dashed", "shape": "database", "text_align": "center"},
+                                {"id": box, "color": "yellow"}]
+    stored = {n["id"]: n for n in app.edge.canvas("plan")["nodes"]}
+    assert stored[a]["color"] == "#3a4bd8" and stored[a]["styleAttributes"] == {"border": "dashed", "shape": "database", "textAlign": "center"}
+    assert stored[box]["color"] == "3" and "styleAttributes" not in stored[box]
+
+    changed = app.call("update_links", slug="plan", version=4, links=[
+        {"id": link["id"], "label": "", "direction": "both", "color": "none", "line": "solid", "path": "straight",
+         "from_side": "right", "to_side": "left"}])
+    assert changed["version"] == 5
+    assert changed["updated"] == [{"id": link["id"], "from_note": a, "to_note": b, "direction": "both", "path": "straight",
+                                   "from_side": "right", "to_side": "left"}]
+    assert app.edge.canvas("plan")["edges"] == [{"id": link["id"], "fromNode": a, "fromSide": "right", "toNode": b, "toSide": "left",
+                                                 "styleAttributes": {"pathfindingMethod": "direct"}, "fromEnd": "arrow"}]
+    graph = app.call("read_graph", slug="plan")
+    assert graph["links"] == changed["updated"] and graph["group_boxes"][0]["color"] == "yellow"
+    assert graph["notes"][0] == {"id": a, "text": "A", "clusters": ["pair"], **styled["styled"][0]}
+
+    with pytest.raises(ToolError, match="is a group box: it takes a colour"):
+        app.call("style_notes", slug="plan", version=5, notes=[{"id": box, "shape": "pill"}])
+    with pytest.raises(ToolError, match="'nope' names no link"):
+        app.call("update_links", slug="plan", version=5, links=[{"id": "nope", "label": "x"}])
+    with pytest.raises(ToolError, match="from_side and to_side go together"):
+        app.call("update_links", slug="plan", version=5, links=[{"id": link["id"], "to_side": "top"}])
+    with pytest.raises(ToolError):
+        app.call("update_links", slug="plan", version=5, links=[{"id": link["id"], "from_side": "auto", "to_side": "auto"}])
+    with pytest.raises(ToolError):
+        app.call("link_notes", slug="plan", version=5, links=[{"from_note": a, "to_note": b, "from_side": "auto", "to_side": "top"}])
+    assert app.call("read_graph", slug="plan")["version"] == 5
+
+
 @pytest.mark.parametrize("tool, arguments", [
+    ("style_notes", {"notes": [{"id": "n", "color": "red"}]}),
+    ("update_links", {"links": [{"id": "e", "label": "late"}]}),
     ("add_group_boxes", {"boxes": [{"label": "Late", "notes": ["n"]}]}),
     ("update_group_boxes", {"boxes": [{"id": "g", "label": "Late"}]}),
     ("remove_group_boxes", {"box_ids": ["g"]}),
 ])
-def test_a_box_change_from_an_outdated_version_saves_nothing(app, tool, arguments):
+def test_a_change_from_an_outdated_version_saves_nothing(app, tool, arguments):
     app.edge.seed("plan", {"nodes": [{"id": "g", "type": "group", "label": "G", "x": -20, "y": -56, "width": 300, "height": 196},
-                                     {"id": "n", "type": "text", "text": "N", "x": 0, "y": 0, "width": 260, "height": 120}]})
+                                     {"id": "n", "type": "text", "text": "N", "x": 0, "y": 0, "width": 260, "height": 120}],
+                           "edges": [{"id": "e", "fromNode": "n", "toNode": "g"}]})
     app.call("rename_graph", slug="plan", version=1, title="Moved on")
     before = app.edge.canvas("plan")
     with pytest.raises(ToolError, match="Nothing was saved: 'plan' has changed since version 1 and is now at version 2"):

@@ -14,8 +14,8 @@ graph-notes is a personal knowledge-graph app. A person keeps several **graphs**
 graph is a drawing of **notes** joined by **links**, which the app lays out on a canvas.
 These tools let you read and change a graph as notes and links. You never deal with the
 canvas: this server places new notes on it and keeps every existing position, size,
-colour and style exactly as it was. The one exception is drawing or refitting a group
-box, which moves notes only where the box needs it, and says which.
+colour and style exactly as it was unless you change it. The one exception is drawing or
+refitting a group box, which moves notes only where the box needs it, and says which.
 
 ## The parts of a graph
 
@@ -24,8 +24,10 @@ box, which moves notes only where the box needs it, and says which.
 - **Note**: a card holding Markdown `text`. It has a stable `id`; use that id to change
   it, remove it or link it.
 - **Link**: an arrow from one note to another (`from_note` -> `to_note`), with an optional
-  `label` and a `direction`: `forward` (the default), `both`, or `none` (a plain line).
-  Each link has its own `id`.
+  `label` and a `direction`: `forward` (the default, an arrow at `to_note`), `backward`
+  (an arrow at `from_note` only), `both`, or `none` (a plain line). Each link has its own
+  `id`. `update_links` changes links in place (label, direction, look, sides); the link
+  keeps its id and its two notes.
 - **Cluster**: a named set of notes, for a theme that cuts across the graph. A note can
   be in several clusters. You put a note in clusters with its `clusters` list; names are
   lowercase with `-` for spaces (they are stored as `#tags` on the note's last line, as
@@ -48,7 +50,28 @@ box, which moves notes only where the box needs it, and says which.
     its notes and their links are hidden until the reader clicks the label to open it.
   A note you add with a box's cluster name is placed inside that box when there is room.
 - **Other cards**: a graph may also hold web-page cards and file cards. You can read,
-  link and remove them, but not create them.
+  link, style and remove them, but not create them.
+
+## How things look
+
+These are the web app's own choices, and `read_graph` shows each one that is not the
+default. Leave them alone unless the person asks, or the graph already uses them to mean
+something (one colour per kind of note, say); then follow what is there.
+
+- **Colour** of a note, other card or group box (`style_notes`) or of a link
+  (`update_links`, or when the link is made): `red`, `orange`, `yellow`, `green`, `cyan`,
+  `purple` (the app's six colours), any `#rrggbb`, or `none` (the default). A group box's
+  colour also colours its cluster.
+- **A card's border** `solid` (default), `dashed`, `dotted` or `none`; **shape** `rectangle`
+  (default), `pill`, `circle` or `database` (a cylinder); **text alignment** `left`
+  (default), `center` or `right` (`style_notes`; a group box has only a colour).
+- **A link's line** `solid` (default), `dashed`, `short-dashed` or `dotted`; its **path**
+  `curved` (default), `straight` or `right-angles`; and the **sides** of the cards it
+  attaches to, `from_side` / `to_side`: `top`, `right`, `bottom` or `left`. Sides come as a
+  pair: give both or neither. Without them (the default) a link attaches to the sides
+  facing each other, wherever the cards move. Set them when the link is made (`add_notes`,
+  `link_notes`) or later (`update_links`). As in the web app, a link's sides cannot be
+  taken away in place: remove the link and add it again without sides.
 
 ## Versions, history and the trash
 
@@ -63,7 +86,8 @@ box, which moves notes only where the box needs it, and says which.
   overwritten.
 - Each tool call that changes notes or links saves one version, so put related changes
   in one call: `add_notes` (notes and their links), `update_notes`, `remove_notes`,
-  `link_notes`, `unlink_notes` and the three group-box tools all take a list.
+  `link_notes`, `unlink_notes`, `update_links`, `style_notes` and the three group-box
+  tools all take a list.
 - `trash_graph` moves a graph to the **trash**; `list_trash` shows the trash and
   `restore_from_trash` brings a graph back with its whole history, for as long as the
   app keeps it there. No tool here deletes a graph forever: that is for the person to

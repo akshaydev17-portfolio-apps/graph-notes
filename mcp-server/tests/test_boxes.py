@@ -196,7 +196,7 @@ def test_renaming_a_box_changes_its_label_and_cluster_and_nothing_else():
     doc = {"nodes": [g, card("a", 0, 0)]}
     after, updated, moved, _ = canvas.update_group_boxes(doc, [{"id": "g", "label": "New name"}])
     assert by_id(after, "g") == {**g, "label": "New name"} and list(by_id(after, "g")) == list(g)
-    assert updated == [{"id": "g", "label": "New name", "cluster": "new-name", "contains": ["a"], "collapsed": False}]
+    assert updated == [{"id": "g", "label": "New name", "cluster": "new-name", "contains": ["a"], "collapsed": False, "color": "green"}]
     assert moved == [] and by_id(after, "a") is doc["nodes"][1]
 
 
