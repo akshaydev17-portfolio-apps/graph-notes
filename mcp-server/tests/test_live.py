@@ -169,6 +169,19 @@ async def live_run(report) -> None:
                 "color": "orange", "line": "dotted", "path": "right-angles", "from_side": "bottom", "to_side": "top"}
             report("style_notes, link_notes with sides, update_links: looks and a backward link read back as set")
 
+            nested = await ok("add_group_boxes", slug=slug, version=16, boxes=[{"label": "Everything", "notes": [start["id"], second, third]}])
+            outer = nested["added"][0]
+            assert outer["boxes"] == [start["id"]] and set(outer["contains"]) == {first, second, third}
+            laid = await ok("read_graph", slug=slug, layout=True)
+            box = next(b for b in laid["group_boxes"] if b["id"] == outer["id"])
+            placed = await ok("move_notes", slug=slug, version=17, notes=[
+                {"id": outer["id"], "x": box["x"] + 200, "y": box["y"]}, {"id": third, "width": 280}])
+            assert {p["id"] for p in placed["placed"]} == {outer["id"], start["id"], first, second, third}
+            laid = await ok("read_graph", slug=slug, layout=True)
+            assert next(b for b in laid["group_boxes"] if b["id"] == outer["id"])["x"] == box["x"] + 200
+            assert next(n for n in laid["notes"] if n["id"] == third)["width"] == 280
+            report("add_group_boxes around a box, read_graph with layout, move_notes: a box nests, moves with its contents, a note resizes")
+
             trashed = await ok("trash_graph", slug=slug)
             assert trashed["trashed_at"]
             assert slug in [g["slug"] for g in (await ok("list_trash"))["trash"]]

@@ -48,9 +48,26 @@ refitting a group box, which moves notes only where the box needs it, and says w
   - `remove_group_boxes` takes boxes away; their notes stay where they are.
   - `collapsed: true` makes a box start collapsed in the web app: only its label shows, and
     its notes and their links are hidden until the reader clicks the label to open it.
+  - **Boxes nest.** A box's `notes` may name other boxes (by id, or by the `key` of a box
+    earlier in the same call), which go inside it with everything they hold: draw the inner
+    boxes first, then the outer one around them. A box drawn around notes that are all in
+    one box already is drawn inside that box, which grows to keep room around it (cards in
+    the way move, and stay in the box they were in). `read_graph` lists the `boxes` inside
+    each box; a note in a box inside another is in both clusters.
   A note you add with a box's cluster name is placed inside that box when there is room.
 - **Other cards**: a graph may also hold web-page cards and file cards. You can read,
   link, style and remove them, but not create them.
+
+## Moving and resizing by hand
+
+The server places what it adds, and you rarely need more. When the person asks for a
+note somewhere particular, or for a bigger card: `read_graph` with `layout: true` gives
+each note, card and box its `x`, `y` (top-left, in canvas pixels; `y` grows downwards),
+`width` and `height`, and `move_notes` sets new ones, as dragging and resizing in the web
+app does. Moving a group box carries everything inside it; resizing one carries nothing.
+A card moved into or out of a labelled box joins or leaves its cluster, and the result
+says so (and says when a card now overlaps another). To put notes in a box, use the
+group-box tools instead: they place everything for you.
 
 ## How things look
 
@@ -86,8 +103,8 @@ something (one colour per kind of note, say); then follow what is there.
   overwritten.
 - Each tool call that changes notes or links saves one version, so put related changes
   in one call: `add_notes` (notes and their links), `update_notes`, `remove_notes`,
-  `link_notes`, `unlink_notes`, `update_links`, `style_notes` and the three group-box
-  tools all take a list.
+  `link_notes`, `unlink_notes`, `update_links`, `style_notes`, `move_notes` and the three
+  group-box tools all take a list.
 - `trash_graph` moves a graph to the **trash**; `list_trash` shows the trash and
   `restore_from_trash` brings a graph back with its whole history, for as long as the
   app keeps it there. No tool here deletes a graph forever: that is for the person to
