@@ -17,7 +17,7 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
 import { NewGraphDialog, RenameDialog, TrashDialog, VisibilityDialog } from '@/components/Dialogs';
-import { EditToolbar, VisibilityIcon, type NewCard } from '@/components/EditToolbar';
+import { EditToolbar, VisibilityIcon } from '@/components/EditToolbar';
 import { GraphView, type Rect, type Selection } from '@/components/GraphView';
 import { Inspector } from '@/components/Inspector';
 import { HistoryPanel, TrashPanel, when } from '@/components/Panels';
@@ -34,7 +34,7 @@ import {
   versionNumber,
   type VersionDoc,
 } from '@/lib/api';
-import { addEdge, addNode, freeSpot, newId, patchEdge, patchNode, placeNodes, removeItems, type CanvasNode, type Patch } from '@/lib/canvas';
+import { addEdge, addNode, freeSpot, NEW_CARDS, newCard, newId, patchEdge, patchNode, placeNodes, removeItems, type NewCard, type Patch } from '@/lib/canvas';
 import { isDirty } from '@/lib/editor';
 import { clusterColor, clustersByNode, hiddenNodeIds, type GraphSummary, type Side } from '@/lib/graph';
 import {
@@ -60,12 +60,6 @@ const BUILD_DATE = process.env.NEXT_PUBLIC_BUILD_DATE ?? '';
 // One object, so React never rewrites the slot that site-shell filled.
 const SITE_PATH_FALLBACK = { __html: '' };
 const NO_SELECTION: Selection = { nodes: [], edges: [] };
-
-const NEW_CARDS: Record<NewCard, { type: CanvasNode['type']; width: number; height: number; [key: string]: unknown }> = {
-  text: { type: 'text', text: '', width: 260, height: 120 },
-  group: { type: 'group', label: 'Group', width: 480, height: 320 },
-  link: { type: 'link', url: 'https://', width: 400, height: 240 },
-};
 
 type Sync = 'loading' | 'fresh' | Exclude<Fresh<unknown>['kind'], 'ok'>;
 type Panel = 'clusters' | 'history' | 'trash' | null;
@@ -333,7 +327,7 @@ export default function Page() {
       const at = findRoom
         ? freeSpot(docNow, center, shape)
         : { x: Math.round(center.x - shape.width / 2), y: Math.round(center.y - shape.height / 2) };
-      edit((doc) => addNode(doc, { ...shape, id, ...at } as CanvasNode));
+      edit((doc) => addNode(doc, newCard(type, id, at)));
       setPanel(null);
       setSelection({ nodes: [id], edges: [] });
     },

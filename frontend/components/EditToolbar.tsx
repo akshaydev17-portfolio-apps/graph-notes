@@ -3,7 +3,7 @@
 /** Edit mode's tools over the canvas: add a card at the middle of the view, undo, redo. */
 import { useReactFlow } from '@xyflow/react';
 
-export type NewCard = 'text' | 'group' | 'link';
+import type { NewCard } from '@/lib/canvas';
 
 export function EditToolbar(props: {
   onAdd: (type: NewCard, center: { x: number; y: number }) => void;
