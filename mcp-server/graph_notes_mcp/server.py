@@ -67,12 +67,50 @@ class NoteChange(BaseModel):
         "leave out to keep its clusters."))
 
 
-class NewLink(BaseModel):
+COLOR = (
+    "One of the app's six colours 'red', 'orange', 'yellow', 'green', 'cyan', 'purple', any '#rrggbb' "
+    "colour, or 'none' for no colour (the app's default).")
+Side = Literal["top", "right", "bottom", "left", "auto"]
+SIDE = ("Which side of {card} the link attaches to: 'top', 'right', 'bottom' or 'left', as when a link is "
+        "drawn from side to side in the web app; 'auto' (the default) attaches it to the side facing the other card.")
+
+
+class LinkLook(BaseModel):
+    """How a link is drawn: the web app's Inspector fields for a link. Leave a field out to keep it."""
+    color: str | None = Field(default=None, description=f"The link's colour. {COLOR}")
+    line: Literal["solid", "dashed", "short-dashed", "dotted"] | None = Field(default=None, description=(
+        "The line: 'solid' (the default), 'dashed', 'short-dashed' or 'dotted'."))
+    path: Literal["curved", "straight", "right-angles"] | None = Field(default=None, description=(
+        "The route the line takes between the cards: 'curved' (the default), 'straight' or 'right-angles'."))
+    from_side: Side | None = Field(default=None, description=SIDE.format(card="from_note"))
+    to_side: Side | None = Field(default=None, description=SIDE.format(card="to_note"))
+
+
+class NewLink(LinkLook):
     from_note: str = Field(description="The id of the note the link starts at.")
     to_note: str = Field(description="The id of the note the link points to.")
     label: str | None = Field(default=None, description="A short label shown on the link, e.g. 'depends on'.")
-    direction: Literal["forward", "both", "none"] = Field(default="forward", description=(
-        "'forward': an arrow from from_note to to_note. 'both': arrows at both ends. 'none': a plain line."))
+    direction: Literal["forward", "backward", "both", "none"] = Field(default="forward", description=(
+        "'forward': an arrow from from_note to to_note. 'backward': an arrow at from_note only. "
+        "'both': arrows at both ends. 'none': a plain line."))
+
+
+class LinkChange(LinkLook):
+    id: str = Field(description="The id of the link to change, as read_graph lists it in links.")
+    label: str | None = Field(default=None, description="Its new label; '' removes the label. Leave out to keep it.")
+    direction: Literal["forward", "backward", "both", "none"] | None = Field(default=None, description=(
+        "Its arrows: 'forward' (at to_note), 'backward' (at from_note), 'both', or 'none'. Leave out to keep them."))
+
+
+class NoteLook(BaseModel):
+    id: str = Field(description="The id of the note, other card or group box.")
+    color: str | None = Field(default=None, description=f"Its colour. {COLOR}")
+    border: Literal["solid", "dashed", "dotted", "none"] | None = Field(default=None, description=(
+        "Its border: 'solid' (the default), 'dashed', 'dotted' or 'none'. Not for group boxes."))
+    shape: Literal["rectangle", "pill", "circle", "database"] | None = Field(default=None, description=(
+        "Its shape: 'rectangle' (the default), 'pill', 'circle' or 'database' (a cylinder). Not for group boxes."))
+    text_align: Literal["left", "center", "right"] | None = Field(default=None, description=(
+        "How its text is aligned: 'left' (the default), 'center' or 'right'. Not for group boxes."))
 
 
 class NewGroupBox(BaseModel):
@@ -332,6 +370,28 @@ def build_server(api: Api) -> FastMCP:
     def unlink_notes(slug: Slug, version: Version, link_ids: Annotated[list[str], Field(min_length=1)]) -> dict:
         """Removes links (by link id, as read_graph shows them) in one saved version. The notes stay."""
         return edit(slug, version, lambda doc: (canvas.remove_links(doc, link_ids), {"removed": link_ids}))
+
+    @tool(REPLACES)
+    def update_links(slug: Slug, version: Version, links: Annotated[list[LinkChange], Field(min_length=1)]) -> dict:
+        """Changes existing links in place, all in one saved version: their label, arrows (direction),
+        colour, line, path and the sides of the cards they attach to, as the web app's link editor does.
+        Each link keeps its id and its two notes; what you leave out stays as it is."""
+        def change(doc: dict) -> tuple[dict, dict]:
+            after, updated = canvas.update_links(doc, [link.model_dump() for link in links])
+            return after, {"updated": updated}
+        return edit(slug, version, change)
+
+    # ── appearance ─────────────────────────────────────────────────────────
+
+    @tool(REPLACES)
+    def style_notes(slug: Slug, version: Version, notes: Annotated[list[NoteLook], Field(min_length=1)]) -> dict:
+        """Sets how notes, other cards and group boxes look, all in one saved version, as the web app's
+        card editor does: colour (also for group boxes), and for cards the border, shape and text
+        alignment. What you leave out stays as it is; nothing moves. Link colours: update_links."""
+        def change(doc: dict) -> tuple[dict, dict]:
+            after, styled = canvas.style_notes(doc, [note.model_dump() for note in notes])
+            return after, {"styled": styled}
+        return edit(slug, version, change)
 
     # ── group boxes ────────────────────────────────────────────────────────
 

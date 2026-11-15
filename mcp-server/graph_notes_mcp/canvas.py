@@ -126,6 +126,89 @@ def _text(node: dict) -> str:
     return node["text"] if isinstance(node.get("text"), str) else ""
 
 
+# ── appearance ─────────────────────────────────────────────────────────────
+#
+# The web app's Inspector (frontend/components/Inspector.tsx) writes each choice as
+# Advanced Canvas stores it; each table maps the name a model uses (the Inspector's
+# own label) to the stored value, and None is the app's default, which it writes by
+# removing the attribute.
+
+COLORS = {"red": "1", "orange": "2", "yellow": "3", "green": "4", "cyan": "5", "purple": "6"}
+_HEX = re.compile(r"#[0-9a-fA-F]{6}")
+BORDERS = {"solid": None, "dashed": "dashed", "dotted": "dotted", "none": "invisible"}  # styleAttributes.border
+SHAPES = {"rectangle": None, "pill": "pill", "circle": "circle", "database": "database"}  # styleAttributes.shape
+ALIGNS = {"left": None, "center": "center", "right": "right"}                           # styleAttributes.textAlign
+LINES = {"solid": None, "dashed": "long-dashed", "short-dashed": "short-dashed", "dotted": "dotted"}  # .path
+PATHS = {"curved": None, "straight": "direct", "right-angles": "square"}               # .pathfindingMethod
+SIDES = ("top", "right", "bottom", "left")
+# How a link's arrows are stored: the Inspector's "Arrows" writes both ends at once.
+ENDS = {"forward": {"toEnd": None, "fromEnd": None}, "backward": {"toEnd": "none", "fromEnd": "arrow"},
+        "both": {"toEnd": None, "fromEnd": "arrow"}, "none": {"toEnd": "none", "fromEnd": None}}
+
+
+def _named(table: dict[str, str | None], stored: object) -> object:
+    """The model's name for a stored value; a value the app does not offer is shown as it is."""
+    return next((name for name, value in table.items() if value == stored), stored)
+
+
+def color_value(color: str) -> str | None:
+    """The stored ``color`` for a model's colour: a preset's digit, a lowercase ``#rrggbb``
+    (what the app's colour input writes), or None for 'none' (the key is removed)."""
+    name = color.strip().lower()
+    if name == "none":
+        return None
+    if name in COLORS:
+        return COLORS[name]
+    if _HEX.fullmatch(name):
+        return name
+    raise EditError(f"colour '{color}' is not one the app offers: use one of {', '.join(COLORS)}, "
+                    "a '#rrggbb' colour, or 'none'")
+
+
+def _style(item: dict) -> dict:
+    raw = item.get("styleAttributes")
+    return raw if isinstance(raw, dict) else {}
+
+
+def _style_patch(item: dict, attributes: dict) -> dict:
+    """The patch for ``item``'s ``styleAttributes`` (the app's ``stylePatch``): a None
+    attribute is removed, and an attribute set left empty is removed altogether."""
+    after = _patched(_style(item), attributes)
+    return {"styleAttributes": after or None}
+
+
+def appearance(item: dict) -> dict:
+    """What an item looks like, in the model's names, leaving out the app's defaults."""
+    shown = {}
+    if isinstance(item.get("color"), str):
+        shown["color"] = _named(COLORS, item["color"])
+    style = _style(item)
+    tables = (("border", BORDERS, "border"), ("shape", SHAPES, "shape"), ("text_align", ALIGNS, "textAlign")) \
+        if "fromNode" not in item else (("line", LINES, "path"), ("path", PATHS, "pathfindingMethod"))
+    for name, table, key in tables:
+        if isinstance(style.get(key), str):
+            shown[name] = _named(table, style[key])
+    if "fromNode" in item:
+        for end in ("from", "to"):
+            if isinstance(item.get(f"{end}Side"), str):
+                shown[f"{end}_side"] = item[f"{end}Side"]
+    return shown
+
+
+def _choice(table: dict[str, str | None], name: str, what: str) -> str | None:
+    if name not in table:
+        raise EditError(f"{what} must be one of {', '.join(table)}, not '{name}'")
+    return table[name]
+
+
+def _side(name: str, end: str) -> str | None:
+    if name == "auto":
+        return None
+    if name not in SIDES:
+        raise EditError(f"{end} must be one of {', '.join(SIDES)} or 'auto', not '{name}'")
+    return name
+
+
 # ── the plain form ─────────────────────────────────────────────────────────
 
 _DIRECTIONS = {("none", "arrow"): "forward", ("arrow", "arrow"): "both",
@@ -145,21 +228,14 @@ def plain(canvas: dict) -> dict:
     notes, others, groups = [], [], []
     for n in nodes:
         if n.get("type") == "text":
-            notes.append({"id": n["id"], "text": split_tags(_text(n))[0], "clusters": sorted(of[n["id"]])})
+            notes.append({"id": n["id"], "text": split_tags(_text(n))[0], "clusters": sorted(of[n["id"]]), **appearance(n)})
         elif n.get("type") == "group":
-            label = n.get("label") if isinstance(n.get("label"), str) and n["label"].strip() else None
-            inside = [m["id"] for m in nodes if m.get("type") != "group" and is_inside(m, n)]
-            groups.append({"id": n["id"], "label": label, "cluster": _group_cluster(n), "contains": inside,
-                           "collapsed": n.get("collapsed") is True})
+            groups.append(_box_report(nodes, n))
         else:
             what = {"link": ("web page", "url"), "file": ("file", "file")}.get(n.get("type"), ("card", "text"))
-            others.append({"id": n["id"], "kind": what[0], what[1]: n.get(what[1]), "clusters": sorted(of[n["id"]])})
-    links = []
-    for e in canvas.get("edges") or []:
-        link = {"id": e["id"], "from_note": e["fromNode"], "to_note": e["toNode"], "direction": _direction(e)}
-        if isinstance(e.get("label"), str) and e["label"]:
-            link["label"] = e["label"]
-        links.append(link)
+            others.append({"id": n["id"], "kind": what[0], what[1]: n.get(what[1]), "clusters": sorted(of[n["id"]]),
+                           **appearance(n)})
+    links = [_plain_link(e) for e in canvas.get("edges") or []]
     clusters = [
         {"name": name,
          "made_by": "both" if name in tagged and name in boxed else "group box" if name in boxed else "tags",
@@ -375,26 +451,42 @@ def _find(nodes: list[dict], card_id: str, what: str = "id") -> dict:
 
 
 def _edge(edge_id: str, link: dict, source: str, target: str) -> dict:
-    """The stored edge for a link. No sides are stored: the app and Obsidian attach such
-    an edge to the facing sides of its two cards, wherever they move."""
+    """The stored edge for a link. Without ``from_side``/``to_side`` no sides are stored:
+    the app and Obsidian attach such an edge to the facing sides of its two cards,
+    wherever they move. With them, the sides sit where the app's "connect side to side"
+    writes them (``{id, fromNode, fromSide, toNode, toSide}``); arrows, label, colour and
+    line follow as the Inspector adds them."""
     if source == target:
         raise EditError(f"a link needs two different notes; '{link['from_note']}' was given as both ends")
-    edge = {"id": edge_id, "fromNode": source, "toNode": target}
-    direction = link.get("direction") or "forward"
-    if direction == "both":
-        edge["fromEnd"] = "arrow"
-    elif direction == "none":
-        edge["toEnd"] = "none"
-    elif direction != "forward":
-        raise EditError(f"direction must be 'forward', 'both' or 'none', not '{direction}'")
+    from_side, to_side = (_side(link[f"{end}_side"], f"{end}_side") if link.get(f"{end}_side") else None
+                          for end in ("from", "to"))
+    edge = {"id": edge_id, "fromNode": source, **({"fromSide": from_side} if from_side else {}),
+            "toNode": target, **({"toSide": to_side} if to_side else {})}
+    edge = _patched(edge, _choice(ENDS, link.get("direction") or "forward", "direction"))
     if link.get("label"):
         edge["label"] = link["label"]
-    return edge
+    return _patched(edge, _link_look(edge, link))
+
+
+def _link_look(edge: dict, link: dict) -> dict:
+    """The patch for a link's ``color``, ``line`` and ``path`` (those given)."""
+    patch: dict = {}
+    if link.get("color") is not None:
+        patch["color"] = color_value(link["color"])
+    attributes = {}
+    if link.get("line") is not None:
+        attributes["path"] = _choice(LINES, link["line"], "line")
+    if link.get("path") is not None:
+        attributes["pathfindingMethod"] = _choice(PATHS, link["path"], "path")
+    if attributes:
+        patch |= _style_patch(edge, attributes)
+    return patch
 
 
 def _plain_link(edge: dict) -> dict:
     return {"id": edge["id"], "from_note": edge["fromNode"], "to_note": edge["toNode"], "direction": _direction(edge),
-            **({"label": edge["label"]} if "label" in edge else {})}
+            **({"label": edge["label"]} if isinstance(edge.get("label"), str) and edge["label"] else {}),
+            **appearance(edge)}
 
 
 def _groups(members: list[str], pairs: list[tuple[str, str]]) -> list[list[str]]:
@@ -568,6 +660,62 @@ def remove_links(canvas: dict, ids: list[str]) -> dict:
     return {**canvas, "edges": [e for e in edges if e["id"] not in set(ids)]} if ids else canvas
 
 
+def update_links(canvas: dict, changes: list[dict]) -> tuple[dict, list[dict]]:
+    """``canvas`` with each ``{id, label?, direction?, color?, line?, path?, from_side?,
+    to_side?}`` applied to its link, in place (its id, ends and every other field stay),
+    as the Inspector applies its fields from top to bottom: label ('' removes it),
+    colour, line, arrows, path; then the sides, which the app sets when a link is drawn
+    from one side to another ('auto' removes a side). Returns the links as they are now."""
+    edges = canvas.get("edges") or []
+    known = {e["id"]: e for e in edges}
+    replaced: dict[str, dict] = {}
+    for change in changes:
+        if change["id"] not in known:
+            raise EditError(f"'{change['id']}' names no link in this graph; read the graph for its link ids")
+        edge = replaced.get(change["id"]) or known[change["id"]]
+        if change.get("label") is not None:
+            edge = _patched(edge, {"label": change["label"] or None})
+        if change.get("color") is not None:
+            edge = _patched(edge, {"color": color_value(change["color"])})
+        if change.get("line") is not None:
+            edge = _patched(edge, _style_patch(edge, {"path": _choice(LINES, change["line"], "line")}))
+        if change.get("direction") is not None:
+            edge = _patched(edge, _choice(ENDS, change["direction"], "direction"))
+        if change.get("path") is not None:
+            edge = _patched(edge, _style_patch(edge, {"pathfindingMethod": _choice(PATHS, change["path"], "path")}))
+        for end in ("from", "to"):
+            if change.get(f"{end}_side") is not None:
+                edge = _patched(edge, {f"{end}Side": _side(change[f"{end}_side"], f"{end}_side")})
+        replaced[edge["id"]] = edge
+    after = {**canvas, "edges": [replaced.get(e["id"], e) for e in edges]} if replaced else canvas
+    return after, [_plain_link(replaced[i]) for i in dict.fromkeys(c["id"] for c in changes)]
+
+
+def style_notes(canvas: dict, changes: list[dict]) -> tuple[dict, list[dict]]:
+    """``canvas`` with each ``{id, color?, border?, shape?, text_align?}`` applied to its
+    card as the Inspector applies them: ``color`` ('none' removes it), then the card's
+    border, shape and text alignment in ``styleAttributes`` (the app's default of each
+    is written by removing it). A group box takes a colour only: the app offers it no
+    border, shape or alignment. Returns how each card looks now."""
+    nodes = canvas.get("nodes") or []
+    replaced: dict[str, dict] = {}
+    for change in changes:
+        node = replaced.get(change["id"]) or _find(nodes, change["id"])
+        if node.get("type") == "group" and any(change.get(k) is not None for k in ("border", "shape", "text_align")):
+            raise EditError(f"'{node['id']}' is a group box: it takes a colour, but no border, shape or text alignment")
+        if change.get("color") is not None:
+            node = _patched(node, {"color": color_value(change["color"])})
+        attributes = {}
+        for name, table, key in (("border", BORDERS, "border"), ("shape", SHAPES, "shape"), ("text_align", ALIGNS, "textAlign")):
+            if change.get(name) is not None:
+                attributes[key] = _choice(table, change[name], name)
+        if attributes:
+            node = _patched(node, _style_patch(node, attributes))
+        replaced[node["id"]] = node
+    after = {**canvas, "nodes": [replaced.get(n["id"], n) for n in nodes]} if replaced else canvas
+    return after, [{"id": i, **appearance(replaced[i])} for i in dict.fromkeys(c["id"] for c in changes)]
+
+
 # ── group boxes ────────────────────────────────────────────────────────────
 
 def _label_width(label: str) -> int:
@@ -715,9 +863,10 @@ def _box_members(nodes: list[dict], ids: list[str], claimed: dict[str, str], box
 
 
 def _box_report(nodes: list[dict], box: dict) -> dict:
-    return {"id": box["id"], "label": box.get("label"), "cluster": _group_cluster(box),
+    label = box.get("label") if isinstance(box.get("label"), str) and box["label"].strip() else None
+    return {"id": box["id"], "label": label, "cluster": _group_cluster(box),
             "contains": [n["id"] for n in nodes if n.get("type") != "group" and is_inside(n, box)],
-            "collapsed": box.get("collapsed") is True}
+            "collapsed": box.get("collapsed") is True, **appearance(box)}
 
 
 def _moves_report(before: list[dict], after: list[dict], boxes: set[str]) -> tuple[list[str], list[str]]:

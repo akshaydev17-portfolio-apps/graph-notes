@@ -151,6 +151,24 @@ async def live_run(report) -> None:
             assert [n["id"] for n in graph["notes"]] == [first, second, third]
             report("update_group_boxes, remove_group_boxes: renamed and refitted, opened, removed with its note kept")
 
+            styled = await ok("style_notes", slug=slug, version=13, notes=[
+                {"id": first, "color": "purple", "border": "dashed", "shape": "pill", "text_align": "center"},
+                {"id": start["id"], "color": "#30a46c"}])
+            assert styled["version"] == 14 and styled["styled"][1] == {"id": start["id"], "color": "#30a46c"}
+            linked = await ok("link_notes", slug=slug, version=14, links=[
+                {"from_note": first, "to_note": third, "direction": "backward", "from_side": "bottom", "to_side": "top"}])
+            back = linked["added"][0]["id"]
+            changed = await ok("update_links", slug=slug, version=15, links=[
+                {"id": back, "label": "comes from", "color": "orange", "line": "dotted", "path": "right-angles"}])
+            graph = await ok("read_graph", slug=slug)
+            assert graph["version"] == 16 and next(n for n in graph["notes"] if n["id"] == first) == {
+                "id": first, "text": "## First\nMade by the MCP live test.", "clusters": ["beginning", "live-test"],
+                "color": "purple", "border": "dashed", "shape": "pill", "text_align": "center"}
+            assert next(link for link in graph["links"] if link["id"] == back) == changed["updated"][0] == {
+                "id": back, "from_note": first, "to_note": third, "direction": "backward", "label": "comes from",
+                "color": "orange", "line": "dotted", "path": "right-angles", "from_side": "bottom", "to_side": "top"}
+            report("style_notes, link_notes with sides, update_links: looks and a backward link read back as set")
+
             trashed = await ok("trash_graph", slug=slug)
             assert trashed["trashed_at"]
             assert slug in [g["slug"] for g in (await ok("list_trash"))["trash"]]
