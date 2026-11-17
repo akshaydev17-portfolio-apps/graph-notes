@@ -667,9 +667,9 @@ export default function Page() {
 
         <div className="status">
           {graph && !preview && visibility === 'public' && (mine ? (
-            <span className="badge public" title="Anyone can view this graph at this address, signed in or not">
+            <a className="badge public" href={`/graph/public?g=${encodeURIComponent(slug ?? '')}`} title="Anyone can open this link, signed in or not">
               <VisibilityIcon visibility="public" /> Public
-            </span>
+            </a>
           ) : (
             <span className="badge public" title="Someone else’s public graph">
               <VisibilityIcon visibility="public" /> Public · view only
