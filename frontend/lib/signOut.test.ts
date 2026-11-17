@@ -7,10 +7,11 @@ import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 
 import { cacheGraph, fetchFresh, graphUrl, graphsUrl, loadGraphList, publicGraphsUrl, readCachedGraph, setSavingForOffline, type GraphResponse } from './graphData.ts';
-import { checkSession, clearPrivateData, signOut, STORAGE_PREFIX } from './signOut.ts';
+import { checkSession, clearPrivateData, opensSignedOut, signOut, STORAGE_PREFIX } from './signOut.ts';
 
 const ORIGIN = 'https://example.test';
-/** Access's logout, told to come back to the public graphs (the `returnTo` its docs describe). */
+/** Access's logout, told to come back to the public graphs at their old address, which shows them
+ *  signed out before the owner's Access change and goes on to /graph/ after it (the `returnTo` its docs describe). */
 const LOGOUT_TO_PUBLIC = '/cdn-cgi/access/logout?returnTo=https%3A%2F%2Fexample.test%2Fgraph%2Fpublic';
 let caches: Map<string, Map<string, string>>;
 let storage: Map<string, string>;
@@ -149,4 +150,29 @@ test('the session check reads the API, never the offline copy', async () => {
 test('an Access login page answering 200 counts as signed out', async () => {
   globalThis.fetch = (async () => new Response('<html>login</html>', { status: 200, headers: { 'content-type': 'text/html' } })) as typeof fetch;
   assert.equal(await checkSession(), 'signed-out');
+});
+
+test('whether /graph opens signed out is asked with HEAD and without this browser\'s cookies, whoever is signed in', async () => {
+  const asked: { input: string; init?: RequestInit }[] = [];
+  let accessAsksToSignIn = true;
+  globalThis.fetch = (async (input: string, init?: RequestInit) => {
+    asked.push({ input, init });
+    if (!online) throw new TypeError('Failed to fetch');
+    // Access's Allow policy turns a request without its cookie to the login: an opaqueredirect under redirect: 'manual'.
+    if (accessAsksToSignIn) return { type: 'opaqueredirect', status: 0, ok: false, headers: new Headers() } as Response;
+    return new Response(null, { status: 200, headers: { 'content-type': 'text/html' } });
+  }) as typeof fetch;
+
+  assert.equal(await opensSignedOut('/graph/'), false, 'before the Access change: the login');
+  accessAsksToSignIn = false;
+  assert.equal(await opensSignedOut('/graph/'), true, 'after it: the page');
+  online = false;
+  assert.equal(await opensSignedOut('/graph/'), false, 'no answer is no');
+  for (const { input, init } of asked) {
+    assert.equal(input, '/graph/');
+    assert.deepEqual([init?.method, init?.credentials, init?.redirect], ['HEAD', 'omit', 'manual'],
+      'HEAD passes the service worker by; omit asks as a stranger would; manual never follows the login');
+  }
+  globalThis.fetch = (async () => new Response('gone', { status: 404 })) as typeof fetch;
+  assert.equal(await opensSignedOut('/graph/'), false, 'only a page that answers counts');
 });

@@ -1,13 +1,15 @@
 # Deploying graph-notes
 
 A checklist, in order, mirroring quiz-app's. **Access is set up before anything
-is deployed**, so `/graph` is never publicly reachable.
+is deployed**, so no graph is ever reachable without it (and, until §A.7, nothing
+under `/graph` but ADR 0001's public pages).
 
 > **The repo is already safe to push to.** Both deploy jobs first ask the
-> Cloudflare API whether every signed-in-only path, `/graph` included, is behind
-> a self-hosted Access application with an Allow policy and no Bypass policy,
+> Cloudflare API whether every signed-in-only path (the sign-in page and the
+> private API) is behind one self-hosted Access application with an Allow policy
+> and no Bypass policy, whether every page of the app is behind Access at all,
 > and whether any Bypass reaching `/graph` holds only the public allowlist
-> (`.github/scripts/access_check.py`, [ADR 0001](adr/0001-signed-out-view-via-access-bypass.md)),
+> (`.github/scripts/access_check.py`, [ADR 0002](adr/0002-signed-out-graph-is-the-public-gallery.md)),
 > and refuse to run otherwise, so until §A
 > and §D are done every push to `main` runs the tests and then stops with a red
 > "Check the path is behind Cloudflare Access". Next, the
@@ -44,7 +46,8 @@ answer exactly as when no Worker ran (Access does not cover them, before or afte
 > to the site owner (the one email the §A policy allowed when they were imported); a new graph belongs to
 > whoever made it. Only its owner sees a private graph or changes any graph. An
 > owner can make a graph public: anyone, signed in or not, can then view its
-> current version at `/graph/public`, once §A.7 is done ([ADR 0001](adr/0001-signed-out-view-via-access-bypass.md)).
+> current version at `/graph/?g=<slug>`, once §A.7 is done; until then, signed out,
+> at `/graph/public?g=<slug>` ([ADR 0002](adr/0002-signed-out-graph-is-the-public-gallery.md)).
 
 ---
 
@@ -59,8 +62,8 @@ Use a **new** application, not quiz-app's: one app has one policy.
    - path `graph/*` (also covers `/graph/api/*`)
 
    Both are needed: a wildcard does not cover its parent path.
-3. Session duration: **1 month** (the longest offered). The PWA keeps working
-   offline after expiry; a long session just means fewer sign-in prompts.
+3. Session duration: **1 month** (the longest offered; the live application has 24 hours).
+   The PWA keeps working offline after expiry; a long session just means fewer sign-in prompts.
 4. Login method: One-time PIN.
 5. Policy `Me`: Action **Allow**, Include → **Emails** → the same addresses as
    quiz-app's policy (open decision 3; defaulted, change if needed). Never
@@ -72,41 +75,55 @@ Use a **new** application, not quiz-app's: one app has one policy.
    ```
 
    The deploy job reads this application's audience tag from the Cloudflare API.
-7. **Later, and only with the owner's approval: the public view.** This makes the
-   public page and its read-only API reachable signed out
-   ([ADR 0001](adr/0001-signed-out-view-via-access-bypass.md)). Do it only once the
-   owners-and-public-graphs release, with the new CI check, is deployed. Before that,
-   skip it: everything stays signed in only, the public page included, and it works
-   that way.
-   1. Add a **new** self-hosted application named `graph-notes (public)`, with
-      these destinations, all with domain `akshayprabhakant.com`:
-      - `graph/public`
-      - `graph/public.txt`
-      - `graph/_next/*`
-      - `graph/icons/*`
-      - `graph/manifest.webmanifest`
-      - `graph/api/public/*`
+7. **Only with the owner's approval: signed out, `/graph` is the public gallery.** This
+   opens the app's pages and code to anyone, so a signed-out visitor to `/graph` or `/graph/`
+   sees the public graphs, while the sign-in page and the private API stay behind the Allow
+   policy ([ADR 0002](adr/0002-signed-out-graph-is-the-public-gallery.md)). Do it only once the
+   release with ADR 0002 (its deploy check and the page's signed-out view) is deployed: the
+   check before it refuses this layout. Until then, skip it: `/graph` asks for the sign-in, and
+   `/graph/public` shows the public graphs signed out, as under ADR 0001.
 
-      Its one policy is `graph-notes public pages`, Action **Bypass**, Include →
-      **Everyone**. Leave everything else at its defaults. Do not touch
-      `graph-notes (/graph)`: the bare `graph` and `graph/*` stay on it.
+   It changes destinations only; both policies stay as they are. Live on 2026-11-18:
+   `graph-notes (/graph)` (aud `14a2761e…`, policy `portfolio-app sign-in`: Allow, Include →
+   Emails) and `graph-notes (public)` (aud `f5d8eda4…`, policy `portfolio-app public`: Bypass,
+   Include → Everyone). Every destination is on domain `akshayprabhakant.com`. In this order:
 
-   That list is the whole public surface. The deploy check refuses any Bypass
-   application that reaches `/graph` and holds anything else, so adding a public
-   page means editing `PUBLIC_DESTINATIONS` in `.github/scripts/access_check.py`
-   and ADR 0001 too. Each public destination is more specific than `graph/*`, so
-   it wins. Every other path stays behind the Allow policy, and the Worker answers
-   `401` to every non-public API route without a verified Access assertion even if
-   Access let a request through. Then check, signed out:
+   1. `graph-notes (/graph)` → Destinations: **add** `graph/signin` and `graph/api/*`. Nothing
+      changes yet: `graph/*` covered both.
+   2. `graph-notes (/graph)` → Destinations: **remove** `graph`, `graph/*`, `graph/public/*`,
+      `graph/public.txt/*` and `graph/manifest.webmanifest/*`. It now holds exactly
+      `graph/signin` and `graph/api/*`. Until step 3 the pages under `/graph` are on no
+      application, which exposes only the app's code: the sign-in page and the private API
+      stay behind the Allow policy. Do step 3 right away.
+   3. `graph-notes (public)` → Destinations: **add** `graph` and `graph/*`. Keep
+      `graph/api/public/*`: it must out-rank `graph/api/*` on the other application.
+   4. Optional tidy-up: `graph-notes (public)` → **remove** `graph/public`, `graph/public.txt`,
+      `graph/_next/*`, `graph/icons/*` and `graph/manifest.webmanifest`, which `graph/*` now covers.
+
+   That list is the whole public surface. The deploy check refuses any Bypass application that
+   reaches `/graph` and holds anything else (the sign-in page, the private API, the whole host,
+   a glob such as `graph*`), and refuses a signed-in-only path that resolves to anything but one
+   Allow-only application. The Worker answers `401` to every private API route without a
+   verified Access token even if Access let a request through. Then check, signed out:
 
    ```sh
-   curl -sI https://akshayprabhakant.com/graph/public              # 200
+   curl -sI https://akshayprabhakant.com/graph                     # 200: the public gallery
+   curl -sI https://akshayprabhakant.com/graph/                    # 200
+   curl -sI 'https://akshayprabhakant.com/graph?g=x'               # 308 to /graph/?g=x
    curl -s  https://akshayprabhakant.com/graph/api/public/graphs   # 200 JSON, public graphs only, no emails
-   curl -sI https://akshayprabhakant.com/graph                     # 302 to Access
+   curl -sI https://akshayprabhakant.com/graph/signin              # 302 to Access
    curl -sI https://akshayprabhakant.com/graph/api/graphs          # 302 to Access
+   curl -sI https://akshayprabhakant.com/graph/api/trash           # 302 to Access
+   curl -sI https://akshayprabhakant.com/graph/api/export          # 302 to Access
    ```
 
-   To roll back, delete `graph-notes (public)`.
+   and re-run the deploy (Actions → CI → Run workflow): "Check the path is behind Cloudflare
+   Access" must pass and report audience `14a2761e…`.
+
+   To roll back, reverse it: remove `graph` and `graph/*` from `graph-notes (public)` (and put
+   back anything step 4 removed), then add `graph` and `graph/*` back to `graph-notes (/graph)`.
+   `graph/signin` and `graph/api/*` may stay there. The private API stays behind the Allow
+   policy throughout, and the code needs no rollback: it works both ways.
 
 ## B. D1
 
@@ -120,10 +137,11 @@ Paste the printed `database_id` into `backend/wrangler.jsonc`, replacing
 
 ## C. (no Worker secrets)
 
-There is still no secret to set. Access authenticates every request before it
-arrives, and the API Worker verifies who is asking for itself, because graphs
+There is still no secret to set. Access authenticates every private API request
+before it arrives, and the API Worker verifies who is asking for itself, because graphs
 belong to someone: every request except the public read-only routes
-(`/graph/api/public/*`) must carry a valid `Cf-Access-Jwt-Assertion` (RS256,
+(`/graph/api/public/*`) must carry a valid Access token, in the `Cf-Access-Jwt-Assertion`
+header Access adds or in the browser's `CF_Authorization` cookie, which holds the same one (RS256,
 signed by a key from `https://shiny-moon-6b37.cloudflareaccess.com/cdn-cgi/access/certs`,
 issued by that team, for the `/graph` application's audience, not expired, naming
 an email). That email, lowercased, is the owner whose graphs it may see and change.
@@ -131,7 +149,8 @@ Writes (`POST`, `PUT`, `DELETE`) must also come from the site's own `Origin` wit
 the `X-Graph-Notes` header and a JSON body (cross-site request forgery).
 
 - `ACCESS_TEAM_DOMAIN` is a plain var in `backend/wrangler.jsonc`.
-- `ACCESS_AUD`, the application's audience tag, is not committed: the deploy job's
+- `ACCESS_AUD`, the audience tag of the application that guards the sign-in page and
+  the private API, is not committed: the deploy job's
   Access check reads it from the Cloudflare API and deploys the Worker with
   `--var ACCESS_AUD:<aud>`. Without it the Worker refuses every signed-in request,
   and the deploy stops at "Check the Access audience tag is known".
@@ -175,7 +194,8 @@ which shows Classic Light (the `:where(:root)` fallback in `globals.css`) with n
 picker and no site path. **Deploy order:** site-shell must exist before this Worker
 is deployed with the binding, or `wrangler deploy` refuses ("Worker A declares a binding to
 Worker B, which does not yet exist"). Access still runs before the Worker, so
-`/graph/_site/*` is as private as the rest of `/graph`.
+`/graph/_site/*` is as open as the rest of the app's pages: signed in only before §A.7,
+anyone's after it (it serves site-shell's code, no data).
 
 ## E. First deploy
 
@@ -201,7 +221,8 @@ before the Worker step. A database the v1 app never filled passes.
 
 ## Verify after the first deploy
 
-- `https://akshayprabhakant.com/graph` asks for the Access login, then shows the graph.
+- `https://akshayprabhakant.com/graph` asks for the Access login, then shows the graph (after
+  §A.7: shows the public graphs, and **Sign in** asks for the login, then shows your graphs).
 - Signed in, `/graph?g=<slug>` redirects to `/graph/?g=<slug>` and opens that graph;
   `/graphfoo` is still the GitHub Pages 404.
 - ⋯ → **New graph**, then **Edit** → add a card → "Saved · v2"; reload: the change
@@ -209,7 +230,8 @@ before the Worker step. A database the v1 app never filled passes.
   imported in v1.5 list version 1 as "Imported from the canvas file".)
 - The new graph shows as yours and **Private** (the lock in the edit toolbar).
   Make it public there: it is labelled **Public**, ⋯ → History shows "Made
-  public", and `/graph/public` lists it (behind the sign-in until §A.7).
+  public", and signed out the public graphs list it: at `/graph/` after §A.7, at
+  `/graph/public` before it.
 - `https://akshayprabhakant.com/quiz` and `/chat-archives` still work (routes untouched).
 - **iPhone (Safari):** open `/graph`, sign in, Share → Add to Home Screen. Open
   from the home screen; wait for "✓ Offline ready". Turn on Airplane Mode, force-quit,
@@ -221,14 +243,16 @@ before the Worker step. A database the v1 app never filled passes.
   online launch shows it, and the offline copy follows.
 - **Android (Chrome):** the same, via the Install prompt / ⋮ → Install app.
 - Let the Access session expire (or clear its cookie): online, the app shows nothing
-  saved and asks to sign in ("Sign in to load your graphs"); the link goes through the
-  login and back, and the graphs return. Offline it still opens from the saved copy.
+  saved, only the public graphs and **Sign in** (after §A.7; before it, Access asks for the
+  login at `/graph` first); Sign in goes through the login and back, and the graphs return.
+  Offline it still opens from the saved copy.
 - **Sign out** (top bar, shown only while the server confirms a session): clears the
   saved copy, then goes through Cloudflare's `/cdn-cgi/access/logout`, whose `returnTo`
   parameter (Cloudflare's "Log out as a user" docs) brings the reader back to
-  `/graph/public` (behind the sign-in until §A.7) with **Sign in** in its bar; `/graph`
-  then asks for the login again. Offline, the app now opens with "No saved copy yet":
-  the saved graphs went with the sign-out.
+  `/graph/public`, the old address of the public graphs, with **Sign in** in its bar; after
+  §A.7 it goes on to `/graph/`, which shows them signed out, and before it `/graph` asks for
+  the login again. Offline, the app now opens with "No saved copy yet": the saved graphs went
+  with the sign-out.
 
 ## F. Version history and recovery
 

@@ -7,7 +7,7 @@ Every graph has an owner (the Access email that made it, or the site owner for
 the imported canvases) and is private or public. A route under
 ``/graph/api/public/`` answers anyone, signed in or not, read-only, with only
 public graphs and no email in them. Every other route needs a verified Access
-assertion (``auth.py``) naming who is asking, and writes must also pass the
+token (``auth.py``: Access's header, or the browser's cookie) naming who is asking, and writes must also pass the
 same-origin rule. Someone else's private graph answers 404 on every route, so a
 graph's existence is never revealed to anyone but its owner.
 
@@ -431,9 +431,9 @@ async def serve(req: ApiRequest, db, access: AccessConfig, keys: KeyCache, now: 
     """The one entry point for the Worker and the local server.
 
     A public route answers GET and HEAD to anyone and refuses every other method.
-    Every other route first establishes who is asking from the Access assertion
-    (a write also has to be same-origin): without a verified email there is no
-    owner to answer for, so it is refused. A failure to fetch Access's keys is a
+    Every other route first establishes who is asking from the Access token, in
+    Access's header or the browser's cookie (a write also has to be same-origin):
+    without a verified email there is no owner to answer for, so it is refused. A failure to fetch Access's keys is a
     503, which the app treats like being offline: it keeps showing its saved copy.
     """
     if is_public_path(req.path):

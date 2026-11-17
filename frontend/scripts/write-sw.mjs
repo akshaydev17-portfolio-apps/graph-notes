@@ -2,8 +2,8 @@
 //
 // Run after `next build`:  node scripts/write-sw.mjs out
 //
-// The sign-in redirect and the public page (/graph/public, network-only in sw.js) are
-// left out: neither is part of the installed app's offline copy.
+// The sign-in redirect and the old public address (/graph/public, network-only in sw.js)
+// are left out: neither is part of the installed app's offline copy.
 //
 // HTML files are listed by their clean URL (index.html -> /graph/, signin.html ->
 // /graph/signin) because Cloudflare's asset handling redirects *.html to the clean

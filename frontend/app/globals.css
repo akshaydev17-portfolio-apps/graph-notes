@@ -72,7 +72,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .badge .link { font-size: inherit; text-decoration: underline; }
 .badge svg { vertical-align: -2px; margin-right: 2px; }
 .badge.public { color: var(--accent); border-color: currentColor; font-weight: 600; }
-a.badge.public:hover { background: color-mix(in srgb, var(--accent) 8%, var(--card)); }
 .badge a { color: inherit; }
 .badge-close { border: 0; background: none; color: var(--muted); padding: 0 0 0 8px; line-height: 1; }
 

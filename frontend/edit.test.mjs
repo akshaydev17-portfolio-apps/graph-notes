@@ -56,8 +56,11 @@ async function start(t, command, args, options, ready) {
 }
 
 /** The app as an owner sees it: the page, the API behind it, and the errors the page raised.
- *  `phone` opens it on a phone, 390px wide unless it gives another width. */
-async function openApp(t, { phone = false, cameFrom = null } = {}) {
+ *  `phone` opens it on a phone, 390px wide unless it gives another width. `publish` makes
+ *  those of the owner's graphs public first; `signedOut` opens it as a visitor without a
+ *  session instead, as /graph is once the owner's Access change lets it open signed out
+ *  (Access turns the private API away; the pages and the public API answer). */
+async function openApp(t, { phone = false, cameFrom = null, publish = [], signedOut = false } = {}) {
   const [port, inspector, apiPort] = [await freePort(), await freePort(), await freePort()];
   const base = `http://127.0.0.1:${port}`;
   const api = `http://127.0.0.1:${apiPort}`;
@@ -79,7 +82,15 @@ async function openApp(t, { phone = false, cameFrom = null } = {}) {
   );
   // `requests` is every API call the page made; a test sets `net.instead` to answer some itself.
   const requests = [];
-  const net = { instead: null };
+  const net = { instead: signedOut ? signedOutApi : null };
+  for (const slug of publish) {
+    const res = await fetch(`${api}/graph/api/graphs/${slug}/visibility`, {
+      method: 'POST',
+      headers: { origin: base, 'x-graph-notes': '1', 'content-type': 'application/json' },
+      body: JSON.stringify({ base: 1, visibility: 'public' }),
+    });
+    assert.equal(res.status, 200, `made ${slug} public`);
+  }
   await context.route(/\/graph\/api\//, async (route) => {
     const url = new URL(route.request().url());
     const call = `${route.request().method()} ${url.pathname}`;
@@ -636,7 +647,7 @@ const toLogin = (route) => route.fulfill({ status: 302, headers: { location: 'ht
 const signedOutApi = async (route, call) => !call.includes('/graph/api/public/') && (await toLogin(route), true);
 
 test('Sign out shows only when signed in, clears the saved graphs, ends the session and lands on the public graphs', async (t) => {
-  const { page, errors, net } = await openApp(t, { cameFrom: '/graph/public?from=before' });
+  const { page, errors, net, base } = await openApp(t, { cameFrom: '/graph/?from=before' });
   const signOut = page.getByRole('button', { name: 'Sign out' });
   await signOut.waitFor();
   assert.equal(await signOut.getAttribute('title'), 'Signed in as owner@example.test');
@@ -656,27 +667,140 @@ test('Sign out shows only when signed in, clears the saved graphs, ends the sess
     return route.fulfill({ status: 302, headers: { location: returnTo } });
   });
   await signOut.click();
-  await page.waitForURL(/\/graph\/public$/);
-  await page.getByRole('link', { name: 'Sign in' }).waitFor();
+  // The logout returns to the old public address, which goes on to /graph/ here (it opens signed out:
+  // no Access in front of the pages), where the public graphs are.
+  await page.waitForURL(/\/graph\/$/);
+  await page.getByRole('heading', { name: 'Public graphs' }).waitFor();
   assert.ok(loggedOut, 'the session was ended at Access');
   assert.deepEqual(await saved(), { data: 0, storage: [] });
-  // Signed out, the public page's way back is Sign in, which goes through /graph/signin to /graph.
+  // Signed out, the way back is Sign in, which goes through /graph/signin to /graph.
   assert.equal(await page.getByRole('link', { name: 'Sign in' }).getAttribute('href'), '/graph/signin');
 
-  // The logout replaced /graph in the tab's history: Back skips the app and returns to the page
-  // the tab showed before it, signed out. (The reload of a page restored from the back/forward
-  // cache cannot be shown here: Playwright's Chromium turns that cache off.)
-  const app = page.url().replace(/public$/, '');
+  // The logout replaced the app in the tab's history: Back skips it and returns to the page the tab
+  // showed before it, now signed out. (The reload of a page restored from the back/forward cache
+  // cannot be shown here: Playwright's Chromium turns that cache off.)
   await page.goBack();
-  assert.match(page.url(), /\/graph\/public\?from=before$/);
-  await page.getByRole('link', { name: 'Sign in' }).waitFor();
+  assert.match(page.url(), /\/graph\/\?from=before$/);
+  await page.getByRole('heading', { name: 'Public graphs' }).waitFor();
   assert.equal(await page.getByRole('combobox', { name: 'Graph', exact: true }).count(), 0, 'not the app, whose picker lists the private graphs');
 
-  // Back on the app with no session: no Sign out, and no graph from the saved copy.
-  await page.goto(app);
-  await page.getByText('to load your graphs').waitFor();
+  // Back on the private graph with no session: the gallery says it is not public, no Sign out, no graph from the saved copy.
+  await page.goto(`${base}/graph/?g=example`);
+  await page.getByText('This graph is not public, or does not exist.').waitFor();
   assert.equal(await page.getByRole('button', { name: 'Sign out' }).count(), 0);
   assert.equal(await page.locator('.react-flow__node').count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+/** Every control only a signed-in reader has, and how many of each the page shows. */
+const signedInControls = (page) => Promise.all([
+  page.getByRole('combobox', { name: 'Graph', exact: true }).count(),
+  page.getByRole('button', { name: 'Edit' }).count(),
+  page.getByRole('button', GRAPH_MENU).count(),
+  page.getByRole('button', { name: /^Clusters/ }).count(),
+  page.getByRole('button', { name: 'Sign out' }).count(),
+]).then((counts) => counts.reduce((a, b) => a + b, 0));
+
+test('signed out, /graph and /graph/ (and ?g= on either) are the public gallery, read-only, with Sign in and nothing private', async (t) => {
+  const { page, errors, requests, net, base } = await openApp(t, { signedOut: true, publish: ['example'] });
+  // /graph/?g=example, the public graph: drawn read-only, its own picker, Sign in back to it.
+  await page.getByText('Public · view only').waitFor();
+  assert.equal(await page.getByRole('combobox', { name: 'Public graph' }).inputValue(), 'example');
+  assert.equal(await page.getByRole('link', { name: 'Sign in' }).getAttribute('href'), '/graph/signin?g=example');
+  assert.equal(await signedInControls(page), 0);
+  assert.equal(await page.evaluate(() => navigator.serviceWorker.getRegistrations().then((r) => r.length)), 0, 'no offline app for a visitor');
+
+  for (const [path, landsOn] of [['/graph', '/graph'], ['/graph/', '/graph/'], ['/graph?g=example', '/graph/?g=example']]) {
+    await page.goto(base + path);
+    assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, landsOn, path);
+    if (landsOn.includes('?g=')) await page.locator('.react-flow__node').first().waitFor();
+    else {
+      await page.getByRole('heading', { name: 'Public graphs' }).waitFor();
+      await page.locator('.public-card').first().waitFor();
+      const cards = await page.locator('.public-card-title').allTextContents();
+      assert.deepEqual(cards, ['Example'], `${path}: the public graph, and not the private one`);
+      assert.equal(await page.getByRole('link', { name: 'Sign in' }).getAttribute('href'), '/graph/signin');
+    }
+    assert.equal(await signedInControls(page), 0, path);
+  }
+
+  // A card opens its graph in place; a private graph is not there to open, and says so.
+  await page.goto(`${base}/graph/`);
+  await page.getByRole('link', { name: /Example/ }).click();
+  await page.locator('.react-flow__node').first().waitFor();
+  assert.match(page.url(), /\/graph\/\?g=example$/);
+  await page.goto(`${base}/graph/?g=kmeans-in-production`);
+  await page.getByText('This graph is not public, or does not exist.').waitFor();
+  assert.equal(await page.locator('.react-flow__node').count(), 0);
+  assert.equal(await page.getByRole('link', { name: 'Sign in' }).first().getAttribute('href'), '/graph/signin?g=kmeans-in-production');
+
+  // Until Access has answered for the list, the bar holds no signed-in control (here held for a moment).
+  let release;
+  const held = new Promise((r) => (release = r));
+  net.instead = async (route, call) => {
+    if (call === 'GET /graph/api/graphs') await held;
+    return signedOutApi(route, call);
+  };
+  await page.goto(`${base}/graph/`, { waitUntil: 'load' });
+  await page.waitForTimeout(300);
+  assert.equal(await signedInControls(page), 0, 'nothing a signed-in reader has, while nobody knows who is reading');
+  release();
+  await page.getByRole('heading', { name: 'Public graphs' }).waitFor();
+
+  const privateCalls = requests.filter((r) => !r.includes('/graph/api/public/'));
+  assert.ok(privateCalls.length > 0 && privateCalls.every((r) => r === 'GET /graph/api/graphs'),
+    `signed out, the page asks the private API only who is reading: ${[...new Set(privateCalls)].join(', ')}`);
+  assert.deepEqual(errors, []);
+});
+
+test('the old public address goes on to /graph/ once that opens signed out, and shows the gallery itself until then', async (t) => {
+  const { page, errors, net, base } = await openApp(t, { signedOut: true, publish: ['example'] });
+
+  // After the owner's Access change: /graph/ opens signed out, so the old links lead there, ?g= kept.
+  await page.goto(`${base}/graph/public?g=example`);
+  await page.waitForURL(/\/graph\/\?g=example$/);
+  await page.locator('.react-flow__node').first().waitFor();
+  await page.goto(`${base}/graph/public`);
+  await page.waitForURL(/\/graph\/$/);
+  await page.getByRole('heading', { name: 'Public graphs' }).waitFor();
+
+  // Before it: Access still asks for the sign-in at /graph/ (here, its answer to the page's check), so
+  // the old address must not send a signed-out visitor there. It shows the same gallery in place.
+  await page.context().route((url) => url.pathname === '/graph/', (route) =>
+    route.request().method() === 'HEAD' ? toLogin(route) : route.fallback());
+  await page.goto(`${base}/graph/public?g=example`);
+  await page.getByText('Public · view only').waitFor();
+  assert.match(page.url(), /\/graph\/public\?g=example$/, 'stayed on the address that opens signed out');
+  assert.equal(await page.getByRole('link', { name: 'Sign in' }).getAttribute('href'), '/graph/signin?g=example');
+  assert.equal(await signedInControls(page), 0);
+  await page.getByRole('button', { name: 'All public graphs' }).click();
+  assert.match(page.url(), /\/graph\/public$/);
+  await page.locator('.public-card').first().waitFor();
+  assert.deepEqual(await page.locator('.public-card-title').allTextContents(), ['Example']);
+
+  // Signed in, the old address leads to the full app on the same graph, whatever Access does for visitors.
+  net.instead = null;
+  await page.goto(`${base}/graph/public?g=example`);
+  await page.waitForURL(/\/graph\/\?g=example$/);
+  await page.getByRole('button', { name: 'Sign out' }).waitFor();
+  assert.equal(await pickerOf(page).inputValue(), 'example');
+  assert.deepEqual(errors, []);
+});
+
+test('Sign in from the gallery comes back signed in, to the same graph, in the full app with your own graphs first', async (t) => {
+  const { page, errors, net } = await openApp(t, { signedOut: true, publish: ['example'] });
+  await page.getByText('Public · view only').waitFor();
+  // Access's login, once through, lets the reader's requests reach the API (here: no Access at all).
+  net.instead = null;
+  await page.getByRole('link', { name: 'Sign in' }).click();
+  await page.waitForURL(/\/graph\/\?g=example$/);
+  await page.getByRole('button', { name: 'Sign out' }).waitFor();
+  assert.equal(await pickerOf(page).inputValue(), 'example');
+  const listed = await pickerOf(page).locator('option').allTextContents();
+  assert.deepEqual(listed, ['Example · public', 'Kmeans In Production'], 'the owner\'s own graphs, private ones included');
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await page.getByRole('button', { name: 'Done' }).waitFor();
+  assert.equal(await page.getByRole('combobox', { name: 'Public graph' }).count(), 0, 'not the gallery');
   assert.deepEqual(errors, []);
 });
 

@@ -2,10 +2,11 @@
 and the daily cron trigger (wrangler.jsonc ``triggers``) empties the trash of graphs
 that have been in it for 30 days (:func:`graph_notes.store.purge_trash`).
 
-Cloudflare Access sits in front of /graph/* and adds its signed assertion to
-every request it lets through; ``serve`` verifies that assertion on every route
-but the public read-only ones (``/graph/api/public/*``), and the same-origin
-rule on every write, before touching D1.
+Cloudflare Access sits in front of /graph/api/* and adds its signed assertion to
+every request it lets through; ``serve`` verifies that token (or the browser's
+``CF_Authorization`` cookie, which holds the same one) on every route but the
+public read-only ones (``/graph/api/public/*``), and the same-origin rule on
+every write, before touching D1.
 
 ``self.env.DB`` is the D1 binding as the workers SDK hands it to Python: ``None``
 binds as NULL, ``batch`` takes a list of statements, and rows come back as dicts,

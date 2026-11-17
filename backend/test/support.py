@@ -63,6 +63,11 @@ def write_headers(**extra) -> dict[str, str]:
     return {"origin": ORIGIN, "x-graph-notes": "1", "content-type": "application/json", **extra}
 
 
+def session_cookie(tok: str, *others: str) -> str:
+    """A browser's Cookie header holding ``tok`` as Access's CF_Authorization cookie, among ``others``."""
+    return "; ".join([*others, f"CF_Authorization={tok}"])
+
+
 def answer(db, method: str, path: str, body: object = None, *, headers: dict | None = None,
            signed: bool = True, now: float = NOW, keys: KeyCache | None = None, as_user: str = EMAIL):
     """The coroutine answering a request as ``as_user`` (signed by the stand-in Access), or signed out with ``signed=False``."""

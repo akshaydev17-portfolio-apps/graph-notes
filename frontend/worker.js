@@ -29,9 +29,10 @@
  * GitHub Pages 404. `graph*` also catches paths that are not ours (/graphfoo,
  * /graph.html), so those go on to the origin as the very request that came in,
  * exactly as when no Worker ran. /graph?<query> redirects to /graph/?<query>, the
- * app's canonical URL (its service worker's scope); Access guards /graph and
- * /graph/* alike, so the redirect never adds a sign-in. /graph alone is still
- * served in place.
+ * app's canonical URL (its service worker's scope); Access treats /graph and
+ * /graph/ alike (both signed in only, or both open signed out once the owner makes
+ * the change in docs/adr/0002-signed-out-graph-is-the-public-gallery.md), so the
+ * redirect never adds a sign-in. /graph alone is still served in place.
  */
 const PREFIX = /^\/graph(?=\/|$)/;
 

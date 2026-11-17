@@ -1,6 +1,8 @@
 # 1. Graphs have owners; public graphs are a fixed Access Bypass list, and the Worker still owns refusal
 
-Status: Accepted
+Status: Accepted; partly superseded by [ADR 0002](0002-signed-out-graph-is-the-public-gallery.md) (2026-11-18):
+the public Bypass list, the deploy guard's path lists and the rejected Bypass of `/graph/*`. Owners,
+visibility, the public routes and the Worker owning refusal stand.
 Date: 2026-11-13
 
 ## Context
@@ -48,6 +50,8 @@ the Worker still owns refusal").
   These are the only routes matched before the identity check.
 - **A second Access application, `graph-notes (public)`, with one Bypass policy
   (Include → Everyone), holds exactly these destinations and no others:**
+  *(Superseded by ADR 0002: it also takes `graph` and `graph/*`, and `graph-notes (/graph)` keeps
+  only `graph/signin` and `graph/api/*`; `/graph/public` is now only the old address.)*
 
   | Destination | What it serves |
   |---|---|
@@ -64,6 +68,7 @@ the Worker still owns refusal").
   `/_site/*` is outside `/graph` and needs no entry.
 - **The deploy guard enforces the list.** Both deploy jobs run
   `.github/scripts/access_check.py`, which refuses to deploy unless:
+  *(Superseded by ADR 0002, which lists the rules and paths it checks now.)*
   1. each signed-in-only probe path (`/graph`, `/graph/`, `/graph/signin`,
      `/graph/sw.js`, `/graph/api/graphs`, `/graph/api/graphs/<slug>`,
      `/graph/api/trash`, `/graph/api/export`) resolves to an application with an
@@ -103,7 +108,9 @@ the Worker still owns refusal").
 
 - **Bypass `/graph/*` and let the Worker decide everything.** Rejected: signed-in
   owners would then reach the Worker without an Access assertion, so it could not
-  tell who they are.
+  tell who they are. *(Superseded by ADR 0002: `/graph/*` is bypassed, with the sign-in
+  page and the private API kept behind the Allow policy by more specific destinations,
+  and the Worker also reads the token from the `CF_Authorization` cookie.)*
 - **Share graphs with named people.** Out of scope: the owner asked for owners and
   public graphs, with no sharing in this change.
 - **Put the public pages outside `/graph`.** Rejected: everything graph-notes

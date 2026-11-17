@@ -16,8 +16,9 @@ Environment:
                     graphs (default you@localhost); restart with another to be a second user
   FRONTEND_ORIGINS  origins allowed to write, comma-separated
                     (default http://localhost:3000,http://127.0.0.1:3000, the Next dev server)
-  LOCAL_ACCESS=off  send no assertion: a signed-out visitor, as the public pages see one
-                    once the Access Bypass is in place (only /graph/api/public/* answers)
+  LOCAL_ACCESS=off  send no assertion: a signed-out visitor, as /graph sees one once the
+                    owner's Access change is made (only /graph/api/public/* answers, so the
+                    page is the public gallery)
 """
 
 from __future__ import annotations

@@ -80,8 +80,9 @@ jobs:
         run: uv run pytest -q
 
       # The deploy jobs' Access check (.github/scripts/access_check.py) against
-      # fixture app lists: today's config and the planned public Bypass pass,
-      # every widening is refused, and the audience it reports.
+      # fixture app lists: today's live config, the planned one (ADR 0002) and
+      # each step between them pass, every widening is refused, and the audience
+      # it reports.
       - name: Access check — fixtures
         run: python3 -B .github/scripts/test_access_check.py
 
@@ -170,16 +171,17 @@ jobs:
     environment: production
     steps:
       # Refuse to deploy unless Cloudflare Access guards /graph as it should
-      # (.github/scripts/access_check.py, docs/adr/0001-signed-out-view-via-access-bypass.md):
-      # every signed-in-only path, /graph itself included, behind an application
-      # with an Allow policy and no Bypass policy; each public path behind Allow
-      # (before the owner adds the public Bypass app) or Bypass (after); and any
-      # Bypass application reaching /graph holding only the public allowlist.
+      # (.github/scripts/access_check.py, docs/adr/0002-signed-out-graph-is-the-public-gallery.md):
+      # every signed-in-only path (the sign-in page and the private API) behind
+      # one application with an Allow policy and no Bypass policy; each page of
+      # the app and the public API behind Allow (before the owner's Access change)
+      # or Bypass (after); and any Bypass application reaching /graph holding
+      # only the public allowlist.
       # Asks the Cloudflare API, not the site: Cloudflare answers GitHub's
       # runners with a bare 403 instead of the login redirect. The token needs
       # "Access: Apps and Policies · Read" (docs/deploy.md §D). It also outputs
-      # the /graph application's audience tag (the API Worker verifies assertions
-      # against it).
+      # the audience tag of the application guarding the sign-in page and the
+      # private API (the API Worker verifies Access tokens against it).
       - uses: actions/checkout@v6
 
       - name: Check the path is behind Cloudflare Access
@@ -194,7 +196,7 @@ jobs:
           ACCESS_AUD: ${{ steps.access.outputs.aud }}
         run: |
           if [ -z "$ACCESS_AUD" ]; then
-            echo "::error::The Cloudflare API listed no aud for the Access application covering /graph, so the API Worker could verify nobody and would refuse every signed-in request. Refusing to deploy."
+            echo "::error::The Cloudflare API listed no aud for the Access application covering /graph/signin and the private API, so the API Worker could verify nobody and would refuse every signed-in request. Refusing to deploy."
             exit 1
           fi
           echo "The API Worker will verify signed-in requests for audience $ACCESS_AUD."

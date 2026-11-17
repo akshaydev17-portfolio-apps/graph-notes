@@ -8,20 +8,27 @@ GitHub's runners with a 403 and no redirect to the Access login, so a curl
 check cannot pass in CI. The deploy token needs the account permission
 "Access: Apps and Policies Read" (docs/deploy.md §D).
 
-The rules (docs/adr/0001-signed-out-view-via-access-bypass.md):
+The rules (docs/adr/0002-signed-out-graph-is-the-public-gallery.md, which
+supersedes the lists in docs/adr/0001-signed-out-view-via-access-bypass.md):
 
-1. Every PROTECTED path resolves to an Access application with an Allow
-   policy and no Bypass policy. `/graph` itself is one of them: this is the
-   check the deploy has always made, now one of several.
-2. Every PUBLIC path resolves to an application with an Allow policy (signed
-   in only, before the Bypass exists) or a Bypass policy (public, after).
+1. Every PROTECTED path (the sign-in page and the private API) resolves to an
+   Access application with an Allow policy and no Bypass policy, and all of
+   them to the same one, so the session the sign-in mints is the one every
+   private route accepts.
+2. Every PUBLIC path (the app's pages and code, and the read-only public API)
+   resolves to an application with an Allow policy (signed in only: before the
+   owner's Access change, as today) or a Bypass policy (public, after it).
 3. Any application with a Bypass policy whose destinations touch /graph or
    /graph/* holds only PUBLIC_DESTINATIONS, so a Bypass can never widen past
-   the fixed allowlist.
+   the fixed allowlist: never the sign-in page or the private API by name,
+   never the whole host, never a glob such as `graph*`. A Bypass on /graph/*
+   is allowed; rule 1 then demands that the Allow application keeps the more
+   specific /graph/signin and /graph/api/* for itself.
 
 It also reports `aud` to $GITHUB_OUTPUT for the deploy job: the audience
-tag(s) of the application enforcing /graph, against which the API Worker
-verifies every signed-in request's Access assertion.
+tag(s) of the application enforcing the PROTECTED paths, against which the
+API Worker verifies every signed-in request's Access token. (Not /graph's:
+after the change /graph is the Bypass application's.)
 
 A path resolves to the most specific self-hosted application covering it,
 because that is the one Cloudflare enforces: "When multiple rules are set for
@@ -58,34 +65,49 @@ HOST = "akshayprabhakant.com"
 GRAPH = "/graph"
 PERMISSION = "Access: Apps and Policies Read"
 
-# Signed-in-only paths: the app's pages, then the API. A sample of every route
-# family the Worker refuses without a verified identity, so a Bypass reaching
-# any of them fails.
+# Signed-in-only paths, before and after the owner's Access change: the sign-in
+# page, where Access's login mints the session, then a sample of every route
+# family the API refuses without a verified identity, and one path under the API
+# that no route serves, so a Bypass reaching any part of the private API fails.
 PROTECTED_PATHS = [
-    "/graph",
-    "/graph/",
     "/graph/signin",
-    "/graph/sw.js",
     "/graph/api/graphs",
     "/graph/api/graphs/probe",
+    "/graph/api/graphs/probe/versions/1",
     "/graph/api/trash",
+    "/graph/api/trash/probe",
     "/graph/api/export",
+    "/graph/api/probe",
 ]
 
-# The only destinations a Bypass application may hold: the public page and its
-# Next.js data, the static code, the icons and manifest the page links, and the
-# read-only public API.
+# Paths anyone may reach once the change is made: the app's page with and
+# without its slash, its service worker, code, icons and manifest (no data: the
+# page reads that from the API), the old public address, and the public API.
+PUBLIC_PATHS = [
+    "/graph",
+    "/graph/",
+    "/graph/sw.js",
+    "/graph/_next/probe",
+    "/graph/icons/probe",
+    "/graph/manifest.webmanifest",
+    "/graph/public",
+    "/graph/api/public/graphs",
+]
+
+# The only destinations a Bypass application touching /graph may hold.
 PUBLIC_DESTINATIONS = [
+    # ADR 0002: the app's pages and code, and the read-only public API (which
+    # must out-rank the Allow application's /graph/api/*).
+    "/graph",
+    "/graph/*",
+    "/graph/api/public/*",
+    # ADR 0001's list, live until the change; /graph/* covers all but the API one after it.
     "/graph/public",
     "/graph/public.txt",
     "/graph/_next/*",
     "/graph/icons/*",
     "/graph/manifest.webmanifest",
-    "/graph/api/public/*",
 ]
-
-# One concrete path per public destination, to resolve like a request would.
-PUBLIC_PATHS = [d[:-2] + "/probe" if d.endswith("/*") else d for d in PUBLIC_DESTINATIONS]
 
 
 def normalize(uri):
@@ -160,20 +182,25 @@ def find_problems(apps):
         if extra:
             problems.append(
                 f"The Access application '{app['name']}' has a Bypass policy, reaches {HOST}{GRAPH}, and holds destinations outside the public allowlist: {', '.join(extra)}. "
-                f"Cloudflare evaluates Bypass before Allow, so anyone can reach them. A Bypass application touching /graph may hold only {', '.join(HOST + d for d in PUBLIC_DESTINATIONS)} (docs/adr/0001-signed-out-view-via-access-bypass.md)."
+                f"Cloudflare evaluates Bypass before Allow, so anyone can reach them. A Bypass application touching /graph may hold only {', '.join(HOST + d for d in PUBLIC_DESTINATIONS)} (docs/adr/0002-signed-out-graph-is-the-public-gallery.md)."
             )
 
+    signing_in = {}  # application name -> the signed-in-only paths it enforces
     for path in PROTECTED_PATHS:
         enforced = resolve(apps, path)
         if not enforced:
             problems.append(f"No Cloudflare Access self-hosted application covers {HOST}{path}. Create one (docs/deploy.md §A) before deploying.")
         for app in enforced:
+            signing_in.setdefault(app["name"], []).append(path)
             if "bypass" in app["decisions"]:
-                problems.append(f"The Access application '{app['name']}', the most specific one covering {HOST}{path}, has a Bypass policy, so anyone can reach a signed-in-only path. Remove {path} from it, or remove its Bypass policy, before deploying.")
+                problems.append(f"The Access application '{app['name']}', the most specific one covering {HOST}{path}, has a Bypass policy, so anyone can reach a signed-in-only path. Keep {path} on the Allow application with a more specific destination (docs/deploy.md §A.7), or remove the Bypass policy, before deploying.")
             elif "allow" not in app["decisions"]:
                 problems.append(f"The Access application '{app['name']}', the most specific one covering {HOST}{path}, has no Allow policy, so nobody can sign in. Add an Allow policy before deploying.")
             else:
                 notes.append(f"{HOST}{path}: signed in only, by '{app['name']}'.")
+    if len(signing_in) > 1:
+        split = "; ".join(f"'{name}' for {', '.join(paths)}" for name, paths in signing_in.items())
+        problems.append(f"The signed-in-only paths are enforced by more than one Access application ({split}). The session {HOST}/graph/signin mints must be the one every private API route accepts, and the API Worker verifies one audience: put them all on one application.")
 
     for path in PUBLIC_PATHS:
         enforced = resolve(apps, path)
@@ -191,8 +218,8 @@ def find_problems(apps):
 
 
 def deploy_aud(apps):
-    """The audience tags of the application(s) enforcing /graph, comma-joined."""
-    enforcing = resolve(apps, GRAPH)
+    """The audience tags of the application(s) enforcing the signed-in-only paths, comma-joined."""
+    enforcing = [app for path in PROTECTED_PATHS for app in resolve(apps, path)]
     return ",".join(sorted({app.get("aud") for app in enforcing if app.get("aud")}))
 
 

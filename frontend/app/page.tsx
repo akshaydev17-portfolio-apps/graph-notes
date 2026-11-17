@@ -10,6 +10,14 @@
  * deletes graphs, shows a graph's history and the trash (restore a graph, or
  * delete it forever), and downloads every graph for Obsidian. Offline, it is the
  * read-only viewer it always was.
+ *
+ * Signed out (the list's first answer is Access turning the reader away), it is the
+ * public gallery instead (components/PublicGallery.tsx), with Sign in: once the owner
+ * makes /graph open signed out, that is what a visitor without an account sees here
+ * (docs/adr/0002-signed-out-graph-is-the-public-gallery.md). Until that first answer,
+ * the bar shows no control that only a signed-in reader has, and the service worker
+ * (the installed app's offline copy) is registered only for a reader who is not
+ * signed out.
  */
 import { ReactFlowProvider } from '@xyflow/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -21,6 +29,7 @@ import { EditToolbar, VisibilityIcon } from '@/components/EditToolbar';
 import { GraphView, type Rect, type Selection } from '@/components/GraphView';
 import { Inspector } from '@/components/Inspector';
 import { HistoryPanel, TrashPanel, when } from '@/components/Panels';
+import { PublicGallery } from '@/components/PublicGallery';
 import { useEditor } from '@/components/useEditor';
 import {
   createGraph,
@@ -142,6 +151,9 @@ export default function Page() {
   const [listToken, setListToken] = useState(0);
   // Who a fresh list says is reading: set only while the server confirms a session; Sign out shows while it is set and the page is online.
   const [reader, setReader] = useState<string | null>(null);
+  // The list's first answer: `listed` once it came and was not Access turning the reader away, `signedOut` when it was.
+  const [listed, setListed] = useState(false);
+  const [signedOut, setSignedOut] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [graphToken, setGraphToken] = useState(0);
   const online = useOnline();
@@ -164,7 +176,6 @@ export default function Page() {
   const editor = ed.editor && ed.editor.slug === slug ? ed.editor : null;
 
   useEffect(() => {
-    registerServiceWorker(setUpdate);
     if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
       navigator.serviceWorker.ready.then(() => setOfflineReady(true)).catch(() => {});
     }
@@ -183,6 +194,15 @@ export default function Page() {
   useEffect(() => {
     (async () => {
       const { fresh, saved, anotherReader } = await loadGraphList();
+      if (listToken === 0) {
+        // Online, turned away by Access: nothing saved is drawn (loadGraphList), and the page is the public gallery.
+        if (fresh.kind === 'signin') {
+          setSignedOut(true);
+          return;
+        }
+        registerServiceWorker(setUpdate);
+        setListed(true);
+      }
       if (anotherReader) forget();
       setReader(fresh.kind === 'ok' ? (fresh.data.me ?? null) : null);
       if (fresh.kind === 'ok') {
@@ -560,62 +580,82 @@ export default function Page() {
   const title = editor?.title ?? data?.title ?? '';
   const showInspector = editing && panel === null && (selection.nodes.length > 0 || selection.edges.length > 0) && editor !== null;
 
+  // The site path (site-shell fills it at the edge, see worker.js). Empty as built, so the line
+  // stays hidden when site-shell is absent; graph notes is one page, so no tail crumbs. The same
+  // element, first in <main>, whether the page is the app or the gallery, so React keeps what
+  // site-shell put in it when the page turns into the gallery.
+  const sitePath = <site-slot name="site-path" data-tail="[]" dangerouslySetInnerHTML={SITE_PATH_FALLBACK} suppressHydrationWarning />;
+
+  if (signedOut) {
+    return (
+      <main className="app">
+        {sitePath}
+        <PublicGallery />
+      </main>
+    );
+  }
+
   return (
     <main className="app">
-      {/* The site path (site-shell fills it at the edge, see worker.js). Empty as built, so the
-          line stays hidden when site-shell is absent; graph notes is one page, so no tail crumbs. */}
-      <site-slot name="site-path" data-tail="[]" dangerouslySetInnerHTML={SITE_PATH_FALLBACK} suppressHydrationWarning />
+      {sitePath}
       <div className="stage">
         <header className="bar">
-          <select className="graph-picker" name="graph" value={slug ?? ''} onChange={(e) => pick(e.target.value)} aria-label="Graph">
-            {ownGraphs.map((g) => (
-              <option key={g.slug} value={g.slug}>
-                {g.slug === slug && editor ? editor.title : g.title}
-                {g.visibility === 'public' ? ' · public' : ''}
-              </option>
-            ))}
-            {othersGraphs.length > 0 && (
-              <optgroup label="Public, from others">
-                {othersGraphs.map((g) => (
+          {/* Until the list has answered, nobody knows who is reading: no control only a signed-in reader has. */}
+          {!listed ? (
+            <span className="bar-title" />
+          ) : (
+            <>
+              <select className="graph-picker" name="graph" value={slug ?? ''} onChange={(e) => pick(e.target.value)} aria-label="Graph">
+                {ownGraphs.map((g) => (
                   <option key={g.slug} value={g.slug}>
-                    {g.title}
+                    {g.slug === slug && editor ? editor.title : g.title}
+                    {g.visibility === 'public' ? ' · public' : ''}
                   </option>
                 ))}
-              </optgroup>
-            )}
-          </select>
-          <button
-            className={`chip edit-toggle${editing ? ' on' : ''}`}
-            onClick={() => setEditing((on) => !on)}
-            disabled={!canEdit && !editing}
-            aria-pressed={editing}
-            title={canEdit || editing ? undefined : mine ? 'Editing needs a connection' : 'Someone else’s public graph: you can view it, not edit it'}
-          >
-            {editing ? 'Done' : 'Edit'}
-          </button>
-          <div className="menu-anchor">
-            <button className="chip icon-chip" aria-label="Graph menu" aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((o) => !o)}>
-              ⋯
-            </button>
-            {menuOpen && (
-              <div className="menu" role="menu" onClick={() => setMenuOpen(false)}>
-                {!writable && sync !== 'loading' && <p className="menu-note">Offline: these need a connection.</p>}
-                <button role="menuitem" disabled={!writable} onClick={() => setDialog('new')}>New graph…</button>
-                <button role="menuitem" disabled={!writable || !editor || !mine} onClick={() => setDialog('rename')}>Rename…</button>
-                <button role="menuitem" disabled={!writable || !editor || !mine || dirty} onClick={() => setDialog('visibility')}>
-                  {visibility === 'public' ? 'Make private…' : 'Make public…'}
+                {othersGraphs.length > 0 && (
+                  <optgroup label="Public, from others">
+                    {othersGraphs.map((g) => (
+                      <option key={g.slug} value={g.slug}>
+                        {g.title}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+              <button
+                className={`chip edit-toggle${editing ? ' on' : ''}`}
+                onClick={() => setEditing((on) => !on)}
+                disabled={!canEdit && !editing}
+                aria-pressed={editing}
+                title={canEdit || editing ? undefined : mine ? 'Editing needs a connection' : 'Someone else’s public graph: you can view it, not edit it'}
+              >
+                {editing ? 'Done' : 'Edit'}
+              </button>
+              <div className="menu-anchor">
+                <button className="chip icon-chip" aria-label="Graph menu" aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((o) => !o)}>
+                  ⋯
                 </button>
-                <button role="menuitem" disabled={!writable || !slug || !mine} onClick={() => setPanel('history')}>History</button>
-                <button role="menuitem" disabled={!writable || ownGraphs.length === 0} onClick={download}>Download for Obsidian</button>
-                <hr />
-                <button role="menuitem" disabled={!writable || !editor || !mine} onClick={() => setDialog('trash')}>Move to trash…</button>
-                <button role="menuitem" disabled={!writable} onClick={() => setPanel('trash')}>Trash</button>
+                {menuOpen && (
+                  <div className="menu" role="menu" onClick={() => setMenuOpen(false)}>
+                    {!writable && sync !== 'loading' && <p className="menu-note">Offline: these need a connection.</p>}
+                    <button role="menuitem" disabled={!writable} onClick={() => setDialog('new')}>New graph…</button>
+                    <button role="menuitem" disabled={!writable || !editor || !mine} onClick={() => setDialog('rename')}>Rename…</button>
+                    <button role="menuitem" disabled={!writable || !editor || !mine || dirty} onClick={() => setDialog('visibility')}>
+                      {visibility === 'public' ? 'Make private…' : 'Make public…'}
+                    </button>
+                    <button role="menuitem" disabled={!writable || !slug || !mine} onClick={() => setPanel('history')}>History</button>
+                    <button role="menuitem" disabled={!writable || ownGraphs.length === 0} onClick={download}>Download for Obsidian</button>
+                    <hr />
+                    <button role="menuitem" disabled={!writable || !editor || !mine} onClick={() => setDialog('trash')}>Move to trash…</button>
+                    <button role="menuitem" disabled={!writable} onClick={() => setPanel('trash')}>Trash</button>
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-          <button className="chip" onClick={() => setPanel((p) => (p === 'clusters' ? null : 'clusters'))}>
-            Clusters{graph ? ` (${graph.clusters.length})` : ''}
-          </button>
+              <button className="chip" onClick={() => setPanel((p) => (p === 'clusters' ? null : 'clusters'))}>
+                Clusters{graph ? ` (${graph.clusters.length})` : ''}
+              </button>
+            </>
+          )}
           {/* Defined by site-shell's site.js; an empty element where site-shell is absent (next dev). */}
           <site-theme-picker hide-label="" />
           {reader && online && (
@@ -627,9 +667,9 @@ export default function Page() {
 
         <div className="status">
           {graph && !preview && visibility === 'public' && (mine ? (
-            <a className="badge public" href={`/graph/public?g=${encodeURIComponent(slug ?? '')}`} title="Anyone can view this graph. Open its public page">
+            <span className="badge public" title="Anyone can view this graph at this address, signed in or not">
               <VisibilityIcon visibility="public" /> Public
-            </a>
+            </span>
           ) : (
             <span className="badge public" title="Someone else’s public graph">
               <VisibilityIcon visibility="public" /> Public · view only

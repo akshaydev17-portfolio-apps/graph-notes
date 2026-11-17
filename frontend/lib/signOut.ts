@@ -18,8 +18,13 @@
  * application domain in the same Access account, URL-encoded) is where it sends
  * the reader after. So it is a top-level navigation, not a background call; it
  * replaces /graph in the tab's history, so Back cannot return to the reader's
- * graphs, and it returns to the public graphs, whose bar confirms the session is
- * gone (checkSession) before offering Sign in.
+ * graphs, and it returns to the public graphs.
+ *
+ * It returns to /graph/public, the old address of the public graphs, because that
+ * address shows them signed out whether or not the owner has made /graph itself open
+ * signed out yet (docs/adr/0002-signed-out-graph-is-the-public-gallery.md): once
+ * /graph opens signed out (opensSignedOut), the old address goes on to /graph/,
+ * which shows the public gallery; until then it shows the gallery itself.
  */
 import { API_BASE, classifyResponse, graphsUrl, setSavingForOffline } from './graphData.ts';
 
@@ -79,6 +84,22 @@ export async function checkSession(): Promise<'signed-in' | 'signed-out' | 'unkn
   if (verdict === 'error') return 'unknown';
   // A 200 that is Access's HTML login page is a signed-out answer too.
   return (res.headers.get('content-type') ?? '').includes('application/json') ? 'signed-in' : 'signed-out';
+}
+
+/**
+ * Whether this site's page at `path` opens for someone with no session: asked without this browser's
+ * cookies, so Access judges it as it would a signed-out visitor. Access's Allow
+ * policy answers with a redirect to its login (an `opaqueredirect` here); a path
+ * Access lets anyone through answers with the page. HEAD, so the service worker
+ * (GET only) never answers it from the app's cache. False when there is no answer.
+ */
+export async function opensSignedOut(path: string): Promise<boolean> {
+  try {
+    const res = await fetch(path, { method: 'HEAD', credentials: 'omit', redirect: 'manual', cache: 'no-store' });
+    return res.type !== 'opaqueredirect' && res.ok;
+  } catch {
+    return false;
+  }
 }
 
 /** Clears this browser's copy of the reader's graphs, then ends the session at Access, which returns to the public graphs. */

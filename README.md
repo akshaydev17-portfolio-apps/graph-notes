@@ -6,15 +6,16 @@ A personal knowledge graph at **akshayprabhakant.com/graph**.
   master copy: every save is a version you can go back to (⋯ → History), and a deleted graph waits
   in ⋯ → Trash for 30 days.
 - **Your graphs are yours**: each graph has an owner, and only the owner sees a private graph or
-  changes any graph. **Make one public** and anyone, signed in or not, can view its current version
-  at `/graph/public` (once the public Access Bypass is added, [docs/deploy.md §A.7](docs/deploy.md)).
+  changes any graph. **Make one public** and anyone, signed in or not, can view its current version:
+  signed out, `/graph` is the gallery of public graphs (once the owner makes the Access change in
+  [docs/deploy.md §A.7](docs/deploy.md); until then, signed out, at `/graph/public`).
 - **Read** anywhere, including offline, from the installed PWA on iOS or Android (read-only offline).
   Online, the app shows a saved copy only once the server confirms the same person is signed in;
   offline (or while the server cannot check sign-ins) it shows whatever this device last saved,
   whoever saved it, so the device's holder can read it.
 - **Sign out** (top bar, signed in): forgets this browser's saved copy of your graphs, ends the
-  Access session through Cloudflare's logout, and returns (its `returnTo`) to `/graph/public`,
-  whose **Sign in** leads back to `/graph`.
+  Access session through Cloudflare's logout, and returns (its `returnTo`) to the public graphs,
+  whose **Sign in** leads back to your graphs.
 - **Obsidian**: ⋯ → **Download for Obsidian** saves a zip of every graph as `.canvas` files (Advanced
   Canvas attributes kept). Unzip it and open the folder as a vault to read it offline on the laptop;
   edits made there are not sent back.
@@ -24,7 +25,7 @@ A personal knowledge graph at **akshayprabhakant.com/graph**.
 > **v1.5 decision (2026-11-13).** This replaces the v1 rule that the `canvas/*.canvas` files in the
 > repo were the source of truth and D1 a mirror CI rebuilt on every push, never written by hand or
 > through any endpoint. Now D1 is the master copy and the web app writes to it through write routes
-> behind the Cloudflare Access login, each verifying the Access assertion itself. The two v1 canvas
+> behind the Cloudflare Access login, each verifying the Access token itself. The two v1 canvas
 > files were imported into D1 once, by the first v1.5 deploy, and then removed: graphs no longer
 > live in the repo (`backend/test/fixtures/` holds test data, which nothing publishes). The design
 > is summarized here and in [docs/deploy.md](docs/deploy.md); the full spec is kept locally,
@@ -60,16 +61,20 @@ other people's public graphs.
 
 - **Private** (the default for new and imported graphs): only you see it, anywhere — list, graph,
   history, trash, the Obsidian download. To anyone else it does not exist (the API answers 404).
-- **Public**: anyone can also view its current version, read-only, signed in or not, at
-  `/graph/public` (the list) and `/graph/public?g=<slug>`. They never see its history, its trash,
-  older versions, the Obsidian download or anyone's email. Only you can edit it, and only you can
-  make it private again. Each change of visibility is a version in its history ("Made public").
+- **Public**: anyone can also view its current version, read-only, signed in or not. Signed out,
+  `/graph` (and `/graph/`) is the gallery of public graphs, and `/graph/?g=<slug>` opens one, with
+  **Sign in** to come back to it signed in. They never see its history, its trash, older versions,
+  the Obsidian download or anyone's email. Only you can edit it, and only you can make it private
+  again. Each change of visibility is a version in its history ("Made public").
 - Signed in, other people's public graphs open read-only in the app too (labelled **Public · view
   only**, no Edit). The Obsidian download holds only your own graphs.
 
-Until the owner adds the public Access Bypass ([ADR 0001](docs/adr/0001-signed-out-view-via-access-bypass.md),
-[docs/deploy.md §A.7](docs/deploy.md)), `/graph/public` is behind the sign-in like the rest of
-`/graph`, and works the same there.
+Signed out, the app's pages open to anyone, while the sign-in page (`/graph/signin`) and every
+private API route stay behind the Access login ([ADR 0002](docs/adr/0002-signed-out-graph-is-the-public-gallery.md)).
+That needs the owner's Access change ([docs/deploy.md §A.7](docs/deploy.md)); until it is made,
+`/graph` asks for the sign-in as before, and the public graphs open signed out at `/graph/public`.
+`/graph/public` is now only their old address: it goes on to `/graph/`, `?g=` kept, whenever that
+opens for the reader, and shows the same gallery itself until then.
 
 Not editable in the app: new *file* cards (graph-notes stores paths, not files) and the stacking
 order of cards. Keys the editor does not know are carried through untouched, so a graph keeps
@@ -150,7 +155,8 @@ cd mcp-server && uv sync
 **Sign in**: nothing to set up. The first tool call opens the browser on the app's Cloudflare
 Access sign-in (your email, then the code sent to it); `cloudflared` keeps that session under
 `~/.cloudflared` for 24 hours and the server reuses it, signing in again when it has run out. To
-sign in ahead of time: `cloudflared access login https://akshayprabhakant.com/graph`. The session
+sign in ahead of time: `cloudflared access login https://akshayprabhakant.com/graph/signin` (the
+sign-in page, which Access always guards; `/graph` itself opens signed out). The session
 stays in the server's memory and goes only into the request header: it is never printed, logged or
 written anywhere.
 
@@ -183,7 +189,7 @@ frontend/    Next.js static export (basePath /graph), React Flow viewer and edit
 mcp-server/  the local MCP server (its own uv project; never part of a deploy), and its tests
 akshay-docs/superpowers/   spec and phased plan (local only; not tracked)
 docs/deploy.md             one-time Cloudflare setup, deploy order, recovery
-docs/adr/                  decisions (0001: owners, public graphs and the Access Bypass)
+docs/adr/                  decisions (0001: owners, public graphs and the Access Bypass; 0002: signed out, /graph is the public gallery)
 .github/scripts/           the deploy's Access check and its fixture tests
 ```
 
@@ -199,7 +205,8 @@ live in memory) and stands in for Cloudflare Access: it signs each request's ass
 made at start-up, naming `LOCAL_EMAIL` (default `you@localhost`, who also owns the seeded graphs),
 so the Worker's verification runs locally too. Restart it with another `LOCAL_EMAIL` on the same
 `DB` to be a second user, or with `LOCAL_ACCESS=off` to be a signed-out visitor: then only
-`/graph/api/public/*` answers, as on the public page once the Bypass is in place.
+`/graph/api/public/*` answers, and `/graph` is the public gallery, as once the owner's Access change
+is made.
 
 `backend/pylock.toml` pins `workers-runtime-sdk`, the runtime SDK pywrangler ships with the Worker.
 That SDK is what hands D1 to the Python code (`None` bound as NULL, a list of statements to
@@ -221,7 +228,10 @@ Worker against the real site-shell in `wrangler dev`, including a headless Chrom
 `npm run test:edit` (after `NEXT_PUBLIC_API_BASE='' npm run build`) drives the editor in that
 Chrome against `backend/local_server.py`: it draws a relationship from a card that is still
 selected, trashes, restores and switches graphs, cancels and confirms Delete forever, and makes
-the list refresh, Undo and Load theirs fail to see that the page says so and stays usable. It also watches every
+the list refresh, Undo and Load theirs fail to see that the page says so and stays usable. Signed out, it checks that
+`/graph` and `/graph/` (with and without `?g=`) are the public gallery with no signed-in control and no private
+graph, that the old `/graph/public` goes on to `/graph/` only once that opens signed out, and that Sign in comes
+back to the same graph in the full app. It also watches every
 animation frame while a relationship is labelled, cards and relationships are selected, a
 card is resized and a group collapses, and fails on any frame that drops a relationship
 whose two cards are on screen (`frontend/lib/flow.ts` keeps React Flow's measured sizes so
