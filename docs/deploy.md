@@ -140,8 +140,8 @@ Paste the printed `database_id` into `backend/wrangler.jsonc`, replacing
 There is still no secret to set. Access authenticates every private API request
 before it arrives, and the API Worker verifies who is asking for itself, because graphs
 belong to someone: every request except the public read-only routes
-(`/graph/api/public/*`) must carry a valid Access token, in the `Cf-Access-Jwt-Assertion`
-header Access adds or in the browser's `CF_Authorization` cookie, which holds the same one (RS256,
+(`/graph/api/public/*`) must carry a valid Access token in the `Cf-Access-Jwt-Assertion`
+header Access adds, the only place the Worker reads it (RS256,
 signed by a key from `https://shiny-moon-6b37.cloudflareaccess.com/cdn-cgi/access/certs`,
 issued by that team, for the `/graph` application's audience, not expired, naming
 an email). That email, lowercased, is the owner whose graphs it may see and change.

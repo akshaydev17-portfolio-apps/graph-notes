@@ -11,15 +11,11 @@ Access application token that is
 * about someone (an ``email`` claim: the owner of the graphs it may see and change,
   lowercased, and recorded as who saved each version).
 
-The token is read from Access's ``Cf-Access-Jwt-Assertion`` header, which Access
-adds to every request its Allow policy lets through (the private API's routes
-stay behind it, docs/adr/0002-signed-out-graph-is-the-public-gallery.md), and
-otherwise from the browser's ``CF_Authorization`` cookie, which holds the same
-token ("Requests made through a browser will also pass the token as a
-CF_Authorization cookie"; Cloudflare recommends the header, "since the cookie is
-not guaranteed to be passed"). The cookie is what a request reaching the API past
-Access (a Bypass destination) still carries. Each token goes through the same
-checks; one that fails them, whatever the reason, identifies nobody.
+The token is read only from Access's ``Cf-Access-Jwt-Assertion`` header, which
+Access adds to every request its Allow policy lets through; every private route
+stays behind that policy (docs/adr/0002-signed-out-graph-is-the-public-gallery.md),
+so sign-out and revocation stay Access's to enforce. A request without the header,
+or whose token fails any check, identifies nobody.
 https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/
 
 The RSA check is plain Python (``pow`` over the key's modulus and a full
@@ -43,8 +39,6 @@ from dataclasses import dataclass
 from typing import Awaitable, Callable
 
 CERTS_PATH = "/cdn-cgi/access/certs"
-ASSERTION_HEADER = "cf-access-jwt-assertion"
-SESSION_COOKIE = "CF_Authorization"
 WRITE_HEADER = "x-graph-notes"
 LEEWAY_SECONDS = 60
 MIN_KEY_BITS = 2048
@@ -170,22 +164,13 @@ class KeyCache:
         return self._jwks
 
 
-def access_tokens(headers: dict[str, str]) -> list[str]:
-    """The Access tokens a request carries: Access's header first, then each ``CF_Authorization`` cookie.
-
-    A browser can hold more than one cookie of that name (another application's on the
-    same host, say), so every one is a candidate; repeats are tried once.
-    """
-    found = [headers.get(ASSERTION_HEADER, "").strip()]
-    for part in headers.get("cookie", "").split(";"):
-        name, eq, value = part.strip().partition("=")
-        if eq and name == SESSION_COOKIE:
-            found.append(value.strip())
-    return list(dict.fromkeys(token for token in found if token))
-
-
-async def verified_email(token: str, access: AccessConfig, keys: KeyCache, now: float) -> str:
-    """The lowercased email of a token that passes every check; ``Refusal(401)`` otherwise (503 without keys)."""
+async def authenticate(headers: dict[str, str], access: AccessConfig, keys: KeyCache, now: float) -> str:
+    """The email of whoever Access let through; raises ``Refusal`` for anyone else."""
+    if not access.team_domain or not access.audiences:
+        raise Refusal(503, "the API has no Access team or audience configured, so it can tell no one who is asking")
+    token = headers.get("cf-access-jwt-assertion")
+    if not token:
+        raise Refusal(401, "no Cloudflare Access assertion; sign in")
     header, _, _, _ = jwt_parts(token)
     try:
         jwks = await keys.get(now)
@@ -195,30 +180,6 @@ async def verified_email(token: str, access: AccessConfig, keys: KeyCache, now: 
         raise Refusal(503, "could not fetch the Access signing keys; try again") from None
     claims = verify_access_jwt(token, jwks, access.audiences, f"https://{access.team_domain}", now)
     return claims["email"].strip().lower()
-
-
-async def authenticate(headers: dict[str, str], access: AccessConfig, keys: KeyCache, now: float) -> str:
-    """The email of the first token the request carries that verifies; raises ``Refusal`` when none does.
-
-    No token, or only tokens that fail (forged, expired, another application's), is a 401:
-    the caller is signed out, whatever else it sent. The refusal names the first token's
-    problem, which describes only what the caller sent.
-    """
-    if not access.team_domain or not access.audiences:
-        raise Refusal(503, "the API has no Access team or audience configured, so it can tell no one who is asking")
-    tokens = access_tokens(headers)
-    if not tokens:
-        raise Refusal(401, "no Cloudflare Access assertion; sign in")
-    # Only the message is kept: a caught exception held past its except block would hold its frames.
-    why = ""
-    for token in tokens:
-        try:
-            return await verified_email(token, access, keys, now)
-        except Refusal as refusal:
-            if refusal.status != 401:
-                raise
-            why = why or refusal.message
-    raise Refusal(401, why)
 
 
 def write_problem(method: str, headers: dict[str, str], origins: frozenset[str]) -> str | None:

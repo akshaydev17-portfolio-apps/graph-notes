@@ -110,7 +110,7 @@ the Worker still owns refusal").
   owners would then reach the Worker without an Access assertion, so it could not
   tell who they are. *(Superseded by ADR 0002: `/graph/*` is bypassed, with the sign-in
   page and the private API kept behind the Allow policy by more specific destinations,
-  and the Worker also reads the token from the `CF_Authorization` cookie.)*
+  so the Worker still identifies owners from Access's assertion header alone.)*
 - **Share graphs with named people.** Out of scope: the owner asked for owners and
   public graphs, with no sharing in this change.
 - **Put the public pages outside `/graph`.** Rejected: everything graph-notes

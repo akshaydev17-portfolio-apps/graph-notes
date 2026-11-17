@@ -42,7 +42,8 @@ Both have a 24-hour session and no cookie path attribute.
    traffic that meets the defined rule criteria" and its requests "are not logged"
    ([policies](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/)).
    Cloudflare does not say it adds `Cf-Access-Jwt-Assertion` there, so nothing relies on it.
-3. **The cookie holds the same token and rides along everywhere on the host.** "Requests made
+3. **The cookie holds the same token and rides along everywhere on the host, but is not the way to
+   read it.** "Requests made
    through a browser will also pass the token as a `CF_Authorization` cookie", and the application
    token "is stored as a cookie on the protected domain"; with the path attribute off (as on both
    applications) it is scoped to the host, so a browser sends it to Bypass paths too. Cloudflare
@@ -65,7 +66,9 @@ Conclusion: the likely shape (a Bypass on the app's paths, a sign-in path kept b
 Worker identifying the caller from the Access session) holds for the pages, but not for the private
 API. The pages and their code hold no data, so they may open to anyone; the private API stays behind
 the Allow policy, so every private request still passes Access (its revocations, its log, and the
-MCP server's header), and the Worker still verifies the token itself, now from the cookie too.
+MCP server's header) and carries Access's header, and the Worker still verifies that header's token
+itself. The cookie (3) is not read: under this layout no private request lacks the header, and
+reading it would let a token Access has revoked keep working at the Worker until its `exp` (4).
 
 ## Decision
 
@@ -95,15 +98,14 @@ MCP server's header), and the Worker still verifies the token itself, now from t
   change, it shows the same gallery itself, so an old link never ends at a login. Sign out still
   returns there (Access's `returnTo`), for the same reason. It cannot be a 308 from the Worker: no
   request to `/graph/public` tells the Worker whether `/graph` opens signed out.
-- **The Worker reads the token from Access's header, or from the cookie.** `auth.py` tries the
-  `Cf-Access-Jwt-Assertion` header first, then each `CF_Authorization` cookie, with exactly the
-  rules of ADR 0001 (RS256 against the team's certs, the issuer, the `/graph` application's
-  audience, `exp`/`nbf`, an email). The first that passes names the caller. A token that fails any
-  check (forged, expired, another application's, not a token) identifies nobody, so with no valid
-  one every private route is a `401`, as without any. Writes keep the same-origin rule. The public
-  routes do not look at identity. With the Access layout above every private request carries
-  Access's header; the cookie is what keeps an owner identified on a request that reaches the
-  Worker past Access, and it never lets in anyone the header would not.
+- **The Worker reads only Access's header, as before.** `auth.py` verifies the
+  `Cf-Access-Jwt-Assertion` header with exactly the rules of ADR 0001 (RS256 against the team's
+  certs, the issuer, the `/graph` application's audience, `exp`/`nbf`, an email); the
+  `CF_Authorization` cookie is never read. No header, or a token that fails any check (forged,
+  expired, another application's, not a token), identifies nobody, so every private route is a
+  `401`. Writes keep the same-origin rule. The public routes do not look at identity. With the
+  Access layout above every private request passes Access and carries its header, so sign-out and
+  revocation stay Access's to enforce.
 - **The deploy guard** (`.github/scripts/access_check.py`) refuses to deploy unless:
   1. each signed-in-only path (`/graph/signin`, and `/graph/api/graphs`, `…/graphs/<slug>`,
      `…/graphs/<slug>/versions/<n>`, `…/trash`, `…/trash/<slug>`, `…/export` and an unrouted
@@ -130,9 +132,9 @@ MCP server's header), and the Worker still verifies the token itself, now from t
 - Before the change everything behaves as under ADR 0001: `/graph` asks for the sign-in, and
   `/graph/public` shows the public gallery signed out.
 - After it, a signed-out visitor sees the public graphs at `/graph` and `/graph/`, and the old links
-  lead there. Every private route still needs Access's Allow policy and a verified token: a Bypass
-  widened by mistake is refused at deploy, and even live, the API answers nothing private without a
-  token Access issued for the `/graph` application.
+  lead there. Every private route still needs Access's Allow policy and a verified header: a Bypass
+  widened by mistake is refused at deploy, and even live, the API answers nothing private without
+  Access's header carrying a token it issued for the `/graph` application.
 - The app's page and code are fetched by anyone; they were already half public (`/graph/_next/*`
   under ADR 0001) and hold no graph. The service worker script is public too; it caches nothing
   private (graph data is cached by the page, for a signed-in reader only).
@@ -145,11 +147,12 @@ MCP server's header), and the Worker still verifies the token itself, now from t
 
 ## Alternatives considered
 
-- **Bypass everything under `/graph` but the sign-in page, and identify callers by the cookie
-  alone** (the likely shape taken to the letter). Rejected: the API would then pass no Access
-  check, so a revoked session would keep working for up to 24 hours, private requests would go
+- **Bypass everything under `/graph` but the sign-in page** (the likely shape taken to the
+  letter). Rejected: the API would then pass no Access check and carry no Access header, so the
+  Worker would have had to identify callers from the `CF_Authorization` cookie, which this design
+  avoids: a revoked session would keep working for up to 24 hours, private requests would go
   unlogged, and the MCP server's `cf-access-token` would reach a Worker that cannot read it. The
-  Worker's cookie check keeps that layout from leaking anything, but the guard refuses it.
+  guard refuses that layout, and a Worker that reads only the header would answer it with `401`s.
 - **Bypass only the exact pages, `graph` and `graph/`.** No Access destination is known to cover
   `/graph/` without everything below it: an exact destination does not cover its slash form, as
   `graph/public` shows live.
