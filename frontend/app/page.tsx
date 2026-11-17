@@ -196,7 +196,7 @@ export default function Page() {
       const { fresh, saved, anotherReader } = await loadGraphList();
       if (listToken === 0) {
         // Online, turned away by Access: nothing saved is drawn (loadGraphList). A browser that has signed
-        // in before passes once per tab through /graph/signin, where Access renews a lapsed session;
+        // in before passes once per lapse through /graph/signin, where Access renews a lapsed session;
         // otherwise the page is the public gallery.
         if (fresh.kind === 'signin') {
           if (shouldTryRenewal()) window.location.replace(signInUrl(new URLSearchParams(window.location.search).get('g')));

@@ -144,15 +144,26 @@ test('a browser that has never signed in makes no renewal pass', () => {
   assert.equal(tabStorage.size, 0, 'nothing recorded either');
 });
 
-test('a browser that has signed in before makes one renewal pass per tab, and the flag names nobody', () => {
+test('a browser that has signed in before makes one renewal pass per lapse, and the flag names nobody', () => {
   rememberSignedIn();
   assert.deepEqual([...storage.entries()], [[`${STORAGE_PREFIX}signed-in-before`, '1']], 'a flag only, never the email');
   assert.equal(shouldTryRenewal(), true);
+  // No reader confirmed since: the pass did not bring the session back, so the tab never tries again.
   assert.equal(shouldTryRenewal(), false, 'not again in the same tab');
   assert.equal(shouldTryRenewal(), false);
+  assert.equal(tabStorage.get(`${STORAGE_PREFIX}renewal-tried`), '1', 'the attempt stays recorded');
   // A new tab (its own session storage) may try once more.
   tabStorage = new Map();
   assert.equal(shouldTryRenewal(), true);
+});
+
+test('a reader confirmed after a pass clears the attempt, so a later lapse in the same tab renews once again', () => {
+  rememberSignedIn();
+  assert.equal(shouldTryRenewal(), true);
+  rememberSignedIn();
+  assert.equal(tabStorage.has(`${STORAGE_PREFIX}renewal-tried`), false, 'the pass worked');
+  assert.equal(shouldTryRenewal(), true, 'the second lapse');
+  assert.equal(shouldTryRenewal(), false, 'and only once for it');
 });
 
 test('storage that throws means no flag and no renewal pass', () => {

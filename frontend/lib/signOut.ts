@@ -22,7 +22,7 @@
  *
  * A browser that has signed in before keeps a flag of it (rememberSignedIn, no
  * identity) so that, once /graph opens signed out, a lapsed /graph session gets one
- * silent pass through /graph/signin per tab (shouldTryRenewal) instead of the gallery;
+ * silent pass through /graph/signin per lapse (shouldTryRenewal) instead of the gallery;
  * Sign out drops the flag with the rest.
  *
  * It returns to /graph/public, the old address of the public graphs, because that
@@ -77,7 +77,8 @@ const RENEWAL_KEY = `${STORAGE_PREFIX}renewal-tried`;
 
 /**
  * Notes that this browser has had a signed-in reader: a flag, never who. Sign out
- * clears it with the rest of the page's local storage (clearPrivateData).
+ * clears it with the rest of the page's local storage (clearPrivateData). A reader
+ * confirmed also means any renewal pass this tab made worked, so a later lapse may try again.
  */
 export function rememberSignedIn(): void {
   try {
@@ -85,12 +86,19 @@ export function rememberSignedIn(): void {
   } catch {
     /* storage blocked: nothing is remembered */
   }
+  try {
+    sessionStorage.removeItem(RENEWAL_KEY);
+  } catch {
+    /* storage blocked: no pass was recorded */
+  }
 }
 
 /**
  * Whether to make the one silent pass through /graph/signin that renews a lapsed
- * /graph session: only on a browser that has signed in before, and once per tab,
- * recorded before the caller navigates so it can never loop. False when storage is blocked.
+ * /graph session: only on a browser that has signed in before, and once per lapse,
+ * recorded before the caller navigates and cleared only when a reader is confirmed
+ * (rememberSignedIn), so a pass that did not bring the session back is never retried
+ * in that tab and it can never loop. False when storage is blocked.
  */
 export function shouldTryRenewal(): boolean {
   try {

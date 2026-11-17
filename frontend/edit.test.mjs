@@ -766,7 +766,7 @@ test('signed out, /graph and /graph/ (and ?g= on either) are the public gallery,
   assert.deepEqual(errors, []);
 });
 
-test('a browser that has signed in before passes once through /graph/signin when its session lapsed, and is back in the full app', async (t) => {
+test('a browser that has signed in before passes once through /graph/signin each time its session lapses, and is back in the full app', async (t) => {
   const { page, errors, net, base } = await openApp(t, { publish: ['example'] });
   await page.getByRole('button', { name: 'Sign out' }).waitFor();
   await pickerOf(page).selectOption('kmeans-in-production');
@@ -785,6 +785,15 @@ test('a browser that has signed in before passes once through /graph/signin when
   assert.equal(await pickerOf(page).inputValue(), 'example', 'the same graph');
   assert.deepEqual(await pickerOf(page).locator('option').allTextContents(), ['Example · public', 'Kmeans In Production']);
   assert.deepEqual(signIns, ['/graph/signin?g=example'], 'exactly one pass');
+
+  // Later in the same tab the session lapses again: the pass that worked left room for one more.
+  net.instead = signedOutApi;
+  await page.goto(`${base}/graph/?g=example`);
+  await eventually(() => signIns.length, (n) => n > 1);
+  await page.waitForURL(/\/graph\/\?g=example$/);
+  await page.getByRole('button', { name: 'Sign out' }).waitFor();
+  assert.equal(await pickerOf(page).inputValue(), 'example', 'the same graph again');
+  assert.deepEqual(signIns, ['/graph/signin?g=example', '/graph/signin?g=example'], 'exactly one more pass');
   assert.deepEqual(errors, []);
 });
 

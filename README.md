@@ -63,9 +63,9 @@ other people's public graphs.
   history, trash, the Obsidian download. To anyone else it does not exist (the API answers 404).
 - **Public**: anyone can also view its current version, read-only, signed in or not. Signed out,
   `/graph` (and `/graph/`) is the gallery of public graphs, and `/graph/?g=<slug>` opens one, with
-  **Sign in** to come back to it signed in. (A browser that has signed in before passes once per tab
-  through the sign-in when its session lapsed, so you land back in the full app; if your Access
-  session itself expired, that pass shows the Access login once.) They never see its history, its trash, older versions,
+  **Sign in** to come back to it signed in. (A browser that has signed in before passes once through
+  the sign-in each time its session lapses, so you land back in the full app; if your Access
+  session itself expired, that pass shows the Access login once, and is not retried in that tab.) They never see its history, its trash, older versions,
   the Obsidian download or anyone's email. Only you can edit it, and only you can make it private
   again. Each change of visibility is a version in its history ("Made public").
 - Signed in, other people's public graphs open read-only in the app too (labelled **Public · view
