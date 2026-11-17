@@ -243,9 +243,12 @@ before the Worker step. A database the v1 app never filled passes.
   online launch shows it, and the offline copy follows.
 - **Android (Chrome):** the same, via the Install prompt / ⋮ → Install app.
 - Let the Access session expire (or clear its cookie): online, the app shows nothing
-  saved, only the public graphs and **Sign in** (after §A.7; before it, Access asks for the
-  login at `/graph` first); Sign in goes through the login and back, and the graphs return.
-  Offline it still opens from the saved copy.
+  saved. Before §A.7, Access asks for the login at `/graph` first. After it, this browser
+  (signed in before) passes once through `/graph/signin`: back to the graphs at once if only
+  the cookie went, or through the login and back if the session expired; a tab whose pass did
+  not bring the session back shows only the public graphs and **Sign in**
+  ([ADR 0002](adr/0002-signed-out-graph-is-the-public-gallery.md), Consequences). Offline it
+  still opens from the saved copy.
 - **Sign out** (top bar, shown only while the server confirms a session): clears the
   saved copy, then goes through Cloudflare's `/cdn-cgi/access/logout`, whose `returnTo`
   parameter (Cloudflare's "Log out as a user" docs) brings the reader back to
