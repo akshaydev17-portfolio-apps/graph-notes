@@ -135,6 +135,15 @@ reading it would let a token Access has revoked keep working at the Worker until
   lead there. Every private route still needs Access's Allow policy and a verified header: a Bypass
   widened by mistake is refused at deploy, and even live, the API answers nothing private without
   Access's header carrying a token it issued for the `/graph` application.
+- After it, no page navigation passes Access any more, so a lapsed `/graph` session (its 24-hour
+  token expired, or the cookie is another application's on the same host) is no longer renewed by
+  the visit itself. A browser that has signed in before (a `graph-notes:signed-in-before` flag in
+  local storage, set when the list names a reader, holding no identity, and cleared by Sign out)
+  therefore makes one silent pass through `/graph/signin` per tab when the list is turned away
+  (a `graph-notes:renewal-tried` flag in session storage, set before leaving, so it never loops),
+  and comes back to the full app on the same graph. A browser without the flag, a tab that already
+  tried, or blocked storage gets the gallery. The one remaining edge: an owner whose Access session
+  itself expired lands on the Access login once per tab instead of the gallery.
 - The app's page and code are fetched by anyone; they were already half public (`/graph/_next/*`
   under ADR 0001) and hold no graph. The service worker script is public too; it caches nothing
   private (graph data is cached by the page, for a signed-in reader only).

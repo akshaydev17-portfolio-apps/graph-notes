@@ -29,7 +29,7 @@ import { EditToolbar, VisibilityIcon } from '@/components/EditToolbar';
 import { GraphView, type Rect, type Selection } from '@/components/GraphView';
 import { Inspector } from '@/components/Inspector';
 import { HistoryPanel, TrashPanel, when } from '@/components/Panels';
-import { PublicGallery } from '@/components/PublicGallery';
+import { PublicGallery, signInUrl } from '@/components/PublicGallery';
 import { useEditor } from '@/components/useEditor';
 import {
   createGraph,
@@ -60,7 +60,7 @@ import {
 } from '@/lib/graphData';
 import { chooseGraph, withGraphParam } from '@/lib/graphSelection';
 import { applyUpdate, registerServiceWorker } from '@/lib/serviceWorker';
-import { signOut, STORAGE_PREFIX } from '@/lib/signOut';
+import { rememberSignedIn, shouldTryRenewal, signOut, STORAGE_PREFIX } from '@/lib/signOut';
 
 const LAST_GRAPH_KEY = `${STORAGE_PREFIX}last-graph`;
 const BUILD_VERSION = process.env.NEXT_PUBLIC_BUILD_VERSION ?? 'dev';
@@ -195,9 +195,12 @@ export default function Page() {
     (async () => {
       const { fresh, saved, anotherReader } = await loadGraphList();
       if (listToken === 0) {
-        // Online, turned away by Access: nothing saved is drawn (loadGraphList), and the page is the public gallery.
+        // Online, turned away by Access: nothing saved is drawn (loadGraphList). A browser that has signed
+        // in before passes once per tab through /graph/signin, where Access renews a lapsed session;
+        // otherwise the page is the public gallery.
         if (fresh.kind === 'signin') {
-          setSignedOut(true);
+          if (shouldTryRenewal()) window.location.replace(signInUrl(new URLSearchParams(window.location.search).get('g')));
+          else setSignedOut(true);
           return;
         }
         registerServiceWorker(setUpdate);
@@ -206,6 +209,7 @@ export default function Page() {
       if (anotherReader) forget();
       setReader(fresh.kind === 'ok' ? (fresh.data.me ?? null) : null);
       if (fresh.kind === 'ok') {
+        rememberSignedIn();
         const graphs = fresh.data.graphs;
         setList(graphs);
         if (graphs.length === 0) setSync('fresh');

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 
 import { cacheGraph, fetchFresh, graphUrl, graphsUrl, loadGraphList, publicGraphsUrl, readCachedGraph, setSavingForOffline, type GraphResponse } from './graphData.ts';
-import { checkSession, clearPrivateData, opensSignedOut, signOut, STORAGE_PREFIX } from './signOut.ts';
+import { checkSession, clearPrivateData, opensSignedOut, rememberSignedIn, shouldTryRenewal, signOut, STORAGE_PREFIX } from './signOut.ts';
 
 const ORIGIN = 'https://example.test';
 /** Access's logout, told to come back to the public graphs at their old address, which shows them
@@ -15,6 +15,7 @@ const ORIGIN = 'https://example.test';
 const LOGOUT_TO_PUBLIC = '/cdn-cgi/access/logout?returnTo=https%3A%2F%2Fexample.test%2Fgraph%2Fpublic';
 let caches: Map<string, Map<string, string>>;
 let storage: Map<string, string>;
+let tabStorage: Map<string, string>;
 let online: boolean;
 let signedIn: boolean;
 let calls: string[];
@@ -38,6 +39,7 @@ function cacheNamed(name: string) {
 beforeEach(() => {
   caches = new Map();
   storage = new Map();
+  tabStorage = new Map();
   online = true;
   signedIn = true;
   calls = [];
@@ -54,6 +56,11 @@ beforeEach(() => {
     setItem: (k: string, v: string) => void storage.set(k, v),
     removeItem: (k: string) => void storage.delete(k),
   };
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: {
+    getItem: (k: string) => tabStorage.get(k) ?? null,
+    setItem: (k: string, v: string) => void tabStorage.set(k, v),
+    removeItem: (k: string) => void tabStorage.delete(k),
+  } });
   setStorage(new Proxy(methods, {
     ownKeys: () => [...storage.keys()],
     getOwnPropertyDescriptor: (_, k) => (storage.has(String(k)) ? { enumerable: true, configurable: true, value: storage.get(String(k)) } : undefined),
@@ -129,6 +136,41 @@ test('a graph download, or an editor save, finishing after Sign out began puts n
   await cacheGraph(graph('saved-late'));
 
   assert.deepEqual(cachedUrls(), []);
+});
+
+test('a browser that has never signed in makes no renewal pass', () => {
+  assert.equal(shouldTryRenewal(), false);
+  assert.equal(shouldTryRenewal(), false);
+  assert.equal(tabStorage.size, 0, 'nothing recorded either');
+});
+
+test('a browser that has signed in before makes one renewal pass per tab, and the flag names nobody', () => {
+  rememberSignedIn();
+  assert.deepEqual([...storage.entries()], [[`${STORAGE_PREFIX}signed-in-before`, '1']], 'a flag only, never the email');
+  assert.equal(shouldTryRenewal(), true);
+  assert.equal(shouldTryRenewal(), false, 'not again in the same tab');
+  assert.equal(shouldTryRenewal(), false);
+  // A new tab (its own session storage) may try once more.
+  tabStorage = new Map();
+  assert.equal(shouldTryRenewal(), true);
+});
+
+test('storage that throws means no flag and no renewal pass', () => {
+  const blocked = { get: () => { throw new DOMException('blocked', 'SecurityError'); } };
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, ...blocked });
+  rememberSignedIn();
+  assert.equal(shouldTryRenewal(), false);
+  setStorage({ getItem: () => '1', setItem: () => undefined });
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, ...blocked });
+  assert.equal(shouldTryRenewal(), false);
+});
+
+test('signing out drops the signed-in flag, so the next visit makes no renewal pass', async () => {
+  await visitSignedIn();
+  rememberSignedIn();
+  await signOut(() => undefined);
+  assert.equal(storage.has(`${STORAGE_PREFIX}signed-in-before`), false);
+  assert.equal(shouldTryRenewal(), false);
 });
 
 test('clearing works with no Cache API and with storage that throws', async () => {

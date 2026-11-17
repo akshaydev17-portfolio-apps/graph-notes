@@ -645,6 +645,15 @@ test('on phones from 320px to 640px wide, the edit toolbar fits the canvas, and 
 /** Access's answer to a signed-out request: a redirect to its login. */
 const toLogin = (route) => route.fulfill({ status: 302, headers: { location: 'https://team.cloudflareaccess.invalid/cdn-cgi/access/login' } });
 const signedOutApi = async (route, call) => !call.includes('/graph/api/public/') && (await toLogin(route), true);
+/** Every top-level visit the tab makes to /graph/signin from now on (path and query; a redirect it answers with is not a second visit). */
+function signInVisits(page) {
+  const visits = [];
+  page.on('request', (req) => {
+    const url = new URL(req.url());
+    if (req.isNavigationRequest() && !req.redirectedFrom() && url.pathname.startsWith('/graph/signin')) visits.push(url.pathname + url.search);
+  });
+  return visits;
+}
 
 test('Sign out shows only when signed in, clears the saved graphs, ends the session and lands on the public graphs', async (t) => {
   const { page, errors, net, base } = await openApp(t, { cameFrom: '/graph/?from=before' });
@@ -657,6 +666,7 @@ test('Sign out shows only when signed in, clears the saved graphs, ends the sess
     storage: Object.keys(localStorage).filter((k) => k.startsWith('graph-notes:')),
   }));
   assert.ok((await eventually(saved, (s) => s.data > 0 && s.storage.length > 0)).data > 0, 'the visit saved graphs for offline');
+  assert.ok((await saved()).storage.includes('graph-notes:signed-in-before'), 'the browser remembers that someone signed in');
 
   // Access's logout clears its cookie, then sends the reader to its returnTo; from then on it turns the API's private routes away.
   let loggedOut = false;
@@ -672,7 +682,7 @@ test('Sign out shows only when signed in, clears the saved graphs, ends the sess
   await page.waitForURL(/\/graph\/$/);
   await page.getByRole('heading', { name: 'Public graphs' }).waitFor();
   assert.ok(loggedOut, 'the session was ended at Access');
-  assert.deepEqual(await saved(), { data: 0, storage: [] });
+  assert.deepEqual(await saved(), { data: 0, storage: [] }, 'the signed-in flag went with the rest');
   // Signed out, the way back is Sign in, which goes through /graph/signin to /graph.
   assert.equal(await page.getByRole('link', { name: 'Sign in' }).getAttribute('href'), '/graph/signin');
 
@@ -703,6 +713,7 @@ const signedInControls = (page) => Promise.all([
 
 test('signed out, /graph and /graph/ (and ?g= on either) are the public gallery, read-only, with Sign in and nothing private', async (t) => {
   const { page, errors, requests, net, base } = await openApp(t, { signedOut: true, publish: ['example'] });
+  const signIns = signInVisits(page);
   // /graph/?g=example, the public graph: drawn read-only, its own picker, Sign in back to it.
   await page.getByText('Public · view only').waitFor();
   assert.equal(await page.getByRole('combobox', { name: 'Public graph' }).inputValue(), 'example');
@@ -750,6 +761,49 @@ test('signed out, /graph and /graph/ (and ?g= on either) are the public gallery,
   const privateCalls = requests.filter((r) => !r.includes('/graph/api/public/'));
   assert.ok(privateCalls.length > 0 && privateCalls.every((r) => r === 'GET /graph/api/graphs'),
     `signed out, the page asks the private API only who is reading: ${[...new Set(privateCalls)].join(', ')}`);
+  assert.deepEqual(signIns, [], 'a browser that never signed in is never sent to the sign-in');
+  assert.equal(await page.evaluate(() => localStorage.getItem('graph-notes:signed-in-before')), null);
+  assert.deepEqual(errors, []);
+});
+
+test('a browser that has signed in before passes once through /graph/signin when its session lapsed, and is back in the full app', async (t) => {
+  const { page, errors, net, base } = await openApp(t, { publish: ['example'] });
+  await page.getByRole('button', { name: 'Sign out' }).waitFor();
+  await pickerOf(page).selectOption('kmeans-in-production');
+  const signIns = signInVisits(page);
+  // The /graph session lapsed: Access turns the API away until a visit to the sign-in page, which its
+  // Allow policy guards, renews it (silently, while the reader's Access session lasts).
+  net.instead = signedOutApi;
+  await page.context().route((url) => url.pathname.startsWith('/graph/signin'), (route) => {
+    net.instead = null;
+    return route.fallback();
+  });
+  await page.goto(`${base}/graph/?g=example`);
+  await eventually(() => signIns.length, (n) => n > 0);
+  await page.waitForURL(/\/graph\/\?g=example$/);
+  await page.getByRole('button', { name: 'Sign out' }).waitFor();
+  assert.equal(await pickerOf(page).inputValue(), 'example', 'the same graph');
+  assert.deepEqual(await pickerOf(page).locator('option').allTextContents(), ['Example · public', 'Kmeans In Production']);
+  assert.deepEqual(signIns, ['/graph/signin?g=example'], 'exactly one pass');
+  assert.deepEqual(errors, []);
+});
+
+test('when the one pass through /graph/signin does not bring the session back, the tab shows the gallery and never tries again', async (t) => {
+  const { page, errors, net, base } = await openApp(t, { publish: ['example'] });
+  await page.getByRole('button', { name: 'Sign out' }).waitFor();
+  const signIns = signInVisits(page);
+  // Access keeps turning the API away (here, even after the sign-in page).
+  net.instead = signedOutApi;
+  await page.goto(`${base}/graph/?g=example`);
+  await page.getByText('Public · view only').waitFor();
+  assert.match(page.url(), /\/graph\/\?g=example$/);
+  assert.equal(await signedInControls(page), 0);
+  assert.deepEqual(signIns, ['/graph/signin?g=example'], 'one pass');
+  await page.goto(`${base}/graph/`);
+  await page.getByRole('heading', { name: 'Public graphs' }).waitFor();
+  await page.reload();
+  await page.getByRole('heading', { name: 'Public graphs' }).waitFor();
+  assert.deepEqual(signIns, ['/graph/signin?g=example'], 'no second pass in the same tab');
   assert.deepEqual(errors, []);
 });
 
