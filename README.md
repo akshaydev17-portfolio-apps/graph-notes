@@ -7,8 +7,8 @@ A personal knowledge graph at **akshayprabhakant.com/graph**.
   in ⋯ → Trash for 30 days.
 - **Your graphs are yours**: each graph has an owner, and only the owner sees a private graph or
   changes any graph. **Make one public** and anyone, signed in or not, can view its current version:
-  signed out, `/graph` is the gallery of public graphs (once the owner makes the Access change in
-  [docs/deploy.md §A.7](docs/deploy.md); until then, signed out, at `/graph/public`).
+  signed out, `/graph` is the gallery of public graphs, and a public graph's address is
+  `/graph/?g=<slug>`.
 - **Follow a relationship**: hover a link's line or its label and it stands out, thicker and in its
   colour, the other links faded and the two cards it joins ringed; click it to keep that until you
   click elsewhere (hovering another link meanwhile previews it). The same in every view, read-only
@@ -77,10 +77,10 @@ other people's public graphs.
 
 Signed out, the app's pages open to anyone, while the sign-in page (`/graph/signin`) and every
 private API route stay behind the Access login ([ADR 0002](docs/adr/0002-signed-out-graph-is-the-public-gallery.md)).
-That needs the owner's Access change ([docs/deploy.md §A.7](docs/deploy.md)); until it is made,
-`/graph` asks for the sign-in as before, and the public graphs open signed out at `/graph/public`.
-`/graph/public` is now only their old address: it goes on to `/graph/`, `?g=` kept, whenever that
-opens for the reader, and shows the same gallery itself until then.
+The owner made the Access change for this ([docs/deploy.md §A.7](docs/deploy.md)) on 2026-11-18.
+`/graph/public` is now only the public graphs' old address: it goes on to `/graph/`, `?g=` kept,
+whenever that opens for the reader (always, since that change; after a rollback of it, it would
+show the same gallery itself).
 
 Not editable in the app: new *file* cards (graph-notes stores paths, not files) and the stacking
 order of cards. Keys the editor does not know are carried through untouched, so a graph keeps

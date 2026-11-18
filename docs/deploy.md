@@ -46,8 +46,8 @@ answer exactly as when no Worker ran (Access does not cover them, before or afte
 > to the site owner (the one email the §A policy allowed when they were imported); a new graph belongs to
 > whoever made it. Only its owner sees a private graph or changes any graph. An
 > owner can make a graph public: anyone, signed in or not, can then view its
-> current version at `/graph/?g=<slug>`, once §A.7 is done; until then, signed out,
-> at `/graph/public?g=<slug>` ([ADR 0002](adr/0002-signed-out-graph-is-the-public-gallery.md)).
+> current version at `/graph/?g=<slug>`, signed out since §A.7 was done on 2026-11-18
+> ([ADR 0002](adr/0002-signed-out-graph-is-the-public-gallery.md)).
 
 ---
 
@@ -82,6 +82,11 @@ Use a **new** application, not quiz-app's: one app has one policy.
    release with ADR 0002 (its deploy check and the page's signed-out view) is deployed: the
    check before it refuses this layout. Until then, skip it: `/graph` asks for the sign-in, and
    `/graph/public` shows the public graphs signed out, as under ADR 0001.
+
+   **Done on 2026-11-18**, after the ADR 0002 release (PR 25) was deployed: `graph-notes (/graph)`
+   now holds exactly `graph/signin` and `graph/api/*` (Allow), and `graph-notes (public)` holds
+   `graph` and `graph/*` plus its older entries, including `graph/api/public/*` (Bypass). The
+   deploy check passed on this layout with audience `14a2761e…`.
 
    It changes destinations only; both policies stay as they are. Live on 2026-11-18:
    `graph-notes (/graph)` (aud `14a2761e…`, policy `portfolio-app sign-in`: Allow, Include →
