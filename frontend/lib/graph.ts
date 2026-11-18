@@ -77,19 +77,9 @@ const PRESETS: Record<string, string> = {
   '6': '#8e4ec6', // purple
 };
 
-/** Fallback cluster colors for tag-only clusters, which carry no color of their own. */
-const CLUSTER_PALETTE = ['#3e63dd', '#e54666', '#12a594', '#f76b15', '#8e4ec6', '#ad7f58', '#d6409f', '#46a758'];
-
 export function canvasColor(color: string | null, fallback: string): string {
   if (!color) return fallback;
   return PRESETS[color] ?? color;
-}
-
-export function clusterColor(cluster: Cluster): string {
-  if (cluster.color) return canvasColor(cluster.color, CLUSTER_PALETTE[0]);
-  let hash = 0;
-  for (const ch of cluster.name) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
-  return CLUSTER_PALETTE[hash % CLUSTER_PALETTE.length];
 }
 
 export function isInside(inner: Rect, outer: Rect): boolean {
@@ -178,15 +168,12 @@ export function clustersByNode(clusters: Cluster[]): Map<string, string[]> {
   return out;
 }
 
-/** What one cluster outline must wrap and steer around. Hidden nodes take no part. */
-export function outlineInput(cluster: Cluster, nodes: GraphNode[], hidden: Set<string>): { members: Rect[]; others: Rect[] } {
+/** The cards of a cluster on screen, for "focus this cluster": no group boxes, none hidden in a collapsed group. */
+export function visibleMembers(cluster: Cluster, nodes: GraphNode[], hidden: Set<string>): Rect[] {
   const memberIds = new Set(cluster.members);
-  const visible = nodes.filter((n) => n.type !== 'group' && !hidden.has(n.id));
-  const rect = (n: GraphNode): Rect => ({ x: n.x, y: n.y, width: n.width, height: n.height });
-  return {
-    members: visible.filter((n) => memberIds.has(n.id)).map(rect),
-    others: visible.filter((n) => !memberIds.has(n.id)).map(rect),
-  };
+  return nodes
+    .filter((n) => n.type !== 'group' && !hidden.has(n.id) && memberIds.has(n.id))
+    .map((n) => ({ x: n.x, y: n.y, width: n.width, height: n.height }));
 }
 
 /** The bounding box of some rects, padded, for "focus this cluster". */

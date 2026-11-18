@@ -45,7 +45,7 @@ import {
 } from '@/lib/api';
 import { addEdge, addNode, freeSpot, NEW_CARDS, newCard, newId, patchEdge, patchNode, placeNodes, removeItems, type NewCard, type Patch } from '@/lib/canvas';
 import { isDirty } from '@/lib/editor';
-import { clusterColor, clustersByNode, hiddenNodeIds, type GraphSummary, type Side } from '@/lib/graph';
+import { clustersByNode, hiddenNodeIds, type GraphSummary, type Side } from '@/lib/graph';
 import {
   cacheGraph,
   dropCachedGraph,
@@ -138,7 +138,6 @@ export default function Page() {
   const [offlineReady, setOfflineReady] = useState(false);
   const [update, setUpdate] = useState<ServiceWorker | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const [hiddenClusters, setHiddenClusters] = useState<Set<string>>(new Set());
   const [focusCluster, setFocusCluster] = useState<{ name: string } | null>(null);
   const [openNote, setOpenNote] = useState<string | null>(null);
   const [panel, setPanel] = useState<Panel>(null);
@@ -250,7 +249,6 @@ export default function Page() {
       setData(g);
       if (shownSlug.current !== g.slug) {
         shownSlug.current = g.slug;
-        setHiddenClusters(new Set());
         setCollapsed(new Set(toGraph(g).nodes.filter((n) => n.type === 'group' && n.collapsed).map((n) => n.id)));
       }
     };
@@ -304,7 +302,6 @@ export default function Page() {
 
   const hidden = useMemo(() => (graph ? hiddenNodeIds(graph.nodes, collapsed) : new Set<string>()), [graph, collapsed]);
   const memberships = useMemo(() => clustersByNode(graph?.clusters ?? []), [graph]);
-  const shownCluster = useCallback((name: string) => !hiddenClusters.has(name), [hiddenClusters]);
   const toggleGroup = useCallback(
     (id: string) =>
       setCollapsed((prev) => {
@@ -314,12 +311,6 @@ export default function Page() {
       }),
     [],
   );
-  const toggleCluster = (name: string) =>
-    setHiddenClusters((prev) => {
-      const next = new Set(prev);
-      if (!next.delete(name)) next.add(name);
-      return next;
-    });
 
   // ── editing ──────────────────────────────────────────────────────────────
   const { edit, undo, redo } = ed;
@@ -756,7 +747,6 @@ export default function Page() {
                 doc={editor?.doc ?? null}
                 collapsed={collapsed}
                 hidden={hidden}
-                shownCluster={shownCluster}
                 focusCluster={focusCluster}
                 onToggleGroup={toggleGroup}
                 onOpenNote={setOpenNote}
@@ -812,25 +802,16 @@ export default function Page() {
               <ul>
                 {graph.clusters.map((c) => (
                   <li key={c.name}>
-                    <label>
-                      <input type="checkbox" checked={shownCluster(c.name)} onChange={() => toggleCluster(c.name)} />
-                      <span className="swatch" style={{ background: clusterColor(c) }} />#{c.name}
+                    <span className="cluster-name">
+                      #{c.name}
                       <span className="muted"> {c.members.length}</span>
-                    </label>
+                    </span>
                     <button className="link" onClick={() => setFocusCluster({ name: c.name })}>
                       focus
                     </button>
                   </li>
                 ))}
               </ul>
-              <div className="drawer-actions">
-                <button className="link" onClick={() => setHiddenClusters(new Set())}>
-                  show all
-                </button>
-                <button className="link" onClick={() => setHiddenClusters(new Set(graph.clusters.map((c) => c.name)))}>
-                  hide all
-                </button>
-              </div>
               <p className="muted small">
                 App {BUILD_VERSION.slice(0, 7)}
                 {BUILD_DATE ? ` · built ${formatDate(BUILD_DATE)}` : ''}

@@ -43,7 +43,7 @@ A personal knowledge graph at **akshayprabhakant.com/graph**.
 | A note | **＋ Note**, or double-click the canvas; type Markdown in the panel on the right |
 | A group box (also a cluster) | **＋ Group**; the cards wholly inside it join the cluster named by its label, and move with it |
 | A link card | **＋ Link**, then its URL |
-| Clusters (overlapping allowed) | the **Clusters** field of a note (stored as `#tags` on its last line, as in Obsidian) |
+| Clusters (overlapping allowed) | the **Clusters** field of a note (stored as `#tags` on its last line, as in Obsidian). Clusters are not drawn on the canvas: **Clusters** in the top bar lists them, and **focus** pans to one |
 | A relationship | drag from a dot on a card's side to another card; label, colour, line, arrows and path in the panel |
 | A style | colour, border, shape and text alignment of the selected card |
 | To move, resize or delete | drag a card, drag a corner of the selected card, or press Delete |
