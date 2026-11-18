@@ -152,10 +152,11 @@ reading it would let a token Access has revoked keep working at the Worker until
 - Every signed-out load of `/graph/` asks `/graph/api/graphs` once and is turned away by Access; that
   is the only private route it calls.
 - Sign out, the session-expired notice, the owner's **Public** badge (a link to
-  `/graph/public?g=<slug>`) and the MCP server's `public_url` still point at `/graph/public`, the
+  `/graph/public?g=<slug>`) still point at `/graph/public`, the
   one address that shows the public graphs signed out in both states: served in place before the
   change, sent on to `/graph/` with the same `?g=` after it, one extra redirect. A later change may
-  point them straight at `/graph/?g=<slug>` once the Access change has landed.
+  point them straight at `/graph/?g=<slug>` once the Access change has landed, as the MCP server's
+  `public_url` now does.
 - Adding a public page needs nothing in Access any more; a new private surface belongs under
   `/graph/api/`, which Access keeps behind the Allow policy.
 
