@@ -286,10 +286,21 @@ const emphasised = (link, cards) => ({ link, cards, faded: 4 });
 const emphasisSettlesAs = async (page, want) =>
   eventually(() => emphasisOf(page), (now) => JSON.stringify(now) === JSON.stringify(want));
 
-/** The middle of a relationship's label. */
+/** The middle of a relationship's label, once the view has stopped moving. */
 async function labelOf(page, link) {
-  const box = await page.locator(`.link-label[data-link="${link}"]`).boundingBox();
-  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const find = async () => {
+    const box = await page.locator(`.link-label[data-link="${link}"]`).boundingBox();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+  let at = await find();
+  for (let i = 0; i < 20; i++) {
+    await page.waitForTimeout(150);
+    const next = await find();
+    const still = JSON.stringify(next) === JSON.stringify(at);
+    at = next;
+    if (still) break;
+  }
+  return at;
 }
 
 /** The point of a relationship's line nearest its label, out from under the label, where the pointer reaches that line. */
@@ -408,6 +419,22 @@ test('editing, a relationship deleted from under the pointer and brought back by
   const empty = await pointOn(page, { empty: true });
   await page.mouse.click(empty.x, empty.y);
   assert.deepEqual(await emphasisSettlesAs(page, NO_EMPHASIS), NO_EMPHASIS, 'a click on the empty canvas clears it');
+  assert.deepEqual(errors, []);
+});
+
+test('a click on a group\'s collapse toggle is a click elsewhere: the clicked relationship is not emphasised once the group is expanded again', async (t) => {
+  const { page, errors } = await openApp(t);
+  const at = await pointOn(page, { edge: 'e2' });
+  await page.mouse.click(at.x, at.y);
+  assert.deepEqual(await emphasisSettlesAs(page, emphasised('e2', ['d1', 'ingest'])), emphasised('e2', ['d1', 'ingest']));
+  const toggle = page.locator('.react-flow__node[data-id="grp-backend"] .group-label');
+  await toggle.click();
+  await page.locator('.react-flow__node[data-id="api"]').waitFor({ state: 'detached' });
+  await toggle.click();
+  await page.locator('.react-flow__node[data-id="api"]').waitFor();
+  await page.locator('.react-flow__edge[data-id="e2"]').waitFor();
+  await page.waitForTimeout(200);
+  assert.deepEqual(await emphasisOf(page), NO_EMPHASIS, 'expanded again, nothing is emphasised');
   assert.deepEqual(errors, []);
 });
 
@@ -1028,6 +1055,7 @@ test('signed out, a public graph\'s relationships emphasise as they do signed in
 
   const phone = await openApp(t, { signedOut: true, publish: ['example'], phone: true });
   await phone.page.getByText('Public · view only').waitFor();
+  const at = await labelOf(phone.page, 'e2');
   // pointOn keeps clear of the inspector's column, which a phone does not have.
   const empty = await phone.page.evaluate(() => {
     const pane = document.querySelector('.react-flow__pane').getBoundingClientRect();
@@ -1035,7 +1063,6 @@ test('signed out, a public graph\'s relationships emphasise as they do signed in
       for (let x = pane.left + 20; x < pane.right - 20; x += 20) if (document.elementFromPoint(x, y)?.classList.contains('react-flow__pane')) return { x, y };
     }
   });
-  const at = await labelOf(phone.page, 'e2');
   await phone.page.touchscreen.tap(at.x, at.y);
   assert.deepEqual(await emphasisSettlesAs(phone.page, emphasised('e2', ['d1', 'ingest'])), emphasised('e2', ['d1', 'ingest']), 'a tapped label');
   await phone.page.touchscreen.tap(empty.x, empty.y);

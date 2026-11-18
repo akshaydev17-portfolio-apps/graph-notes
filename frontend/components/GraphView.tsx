@@ -244,7 +244,8 @@ function flowNodes(
 
 /**
  * A relationship is hidden with either of its cards (inside a collapsed group), in the same render.
- * The emphasised one (`focus`) is drawn last, so it crosses over the others.
+ * They keep the document's order even while one is emphasised: moving the emphasised one's
+ * element under the pointer would lose the browser's mouseleave for it, and its emphasis with it.
  */
 function flowEdges(
   graph: Graph,
@@ -253,7 +254,7 @@ function flowEdges(
   focus: LinkFocus | null,
 ): Edge<LinkData>[] {
   const byId = new Map(graph.nodes.map((n) => [n.id, n]));
-  const drawn = graph.edges.flatMap((e): Edge<LinkData>[] => {
+  return graph.edges.flatMap((e): Edge<LinkData>[] => {
     const from = byId.get(e.from);
     const to = byId.get(e.to);
     if (!from || !to) return [];
@@ -280,7 +281,6 @@ function flowEdges(
       style: { stroke: color, strokeWidth: isSelected || focused ? 3.5 : 2, strokeDasharray: edgeDash(e.style) },
     }];
   });
-  return focus ? [...drawn.filter((e) => e.id !== focus.link), ...drawn.filter((e) => e.id === focus.link)] : drawn;
 }
 
 function outlinePath(cluster: Cluster, graph: Graph, hidden: Set<string>): string | null {
@@ -408,10 +408,18 @@ export function GraphView(props: {
   if (hovered !== null && focus?.link !== hovered) setHovered(null);
   const lit = useMemo<ReadonlySet<string>>(() => new Set(focus?.ends), [focus]);
   const pin = useCallback((link: string) => setPinned({ slug: graph.slug, link }), [graph.slug]);
+  // The toggle's click does not reach onNodeClick, but it is a click elsewhere all the same.
+  const toggleGroup = useCallback(
+    (id: string) => {
+      setPinned(null);
+      onToggleGroup(id);
+    },
+    [onToggleGroup],
+  );
 
   const built = useMemo(
-    () => flowNodes(graph, collapsed, hidden, editing, selectedNodes, lit, onToggleGroup, onResized),
-    [graph, collapsed, hidden, editing, selectedNodes, lit, onToggleGroup, onResized],
+    () => flowNodes(graph, collapsed, hidden, editing, selectedNodes, lit, toggleGroup, onResized),
+    [graph, collapsed, hidden, editing, selectedNodes, lit, toggleGroup, onResized],
   );
   // One source of truth per field (lib/flow.ts). The document and the selection are the page's;
   // React Flow's nodes add only what React Flow owns: the size it measured, and a drag or resize
