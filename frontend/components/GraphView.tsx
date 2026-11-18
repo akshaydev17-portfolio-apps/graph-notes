@@ -14,11 +14,11 @@
  * overlapping boxes. Cluster outlines are SVG paths in flow coordinates, inside
  * the viewport, so they pan and zoom with the graph.
  *
- * In every view, hovering a relationship (its line or its label) emphasises it: thicker, in
- * its colour (the accent if it has none), every other relationship faded, its two cards ringed
- * in that colour. A click keeps that until a click elsewhere (the empty canvas or a card) or on
- * another relationship; while one is kept, hovering another previews it, and moving off returns
- * to the kept one (lib/graph.ts linkFocus).
+ * In every view, clicking a relationship (its line or its label) emphasises it: thicker, in
+ * its colour (the accent if it has none), every other relationship faded, its two cards' own
+ * borders glowing, each in its own colour. It stays until a click elsewhere (the empty canvas, a card or a group's
+ * collapse toggle); a click on another relationship moves it there (lib/graph.ts linkFocus).
+ * Hovering emphasises nothing: in a dense graph the pointer crosses lines all the time.
  */
 import {
   Background,
@@ -83,7 +83,7 @@ type NoteData = { node: GraphNode; editing: boolean; onResized: Resized };
 type GroupData = NoteData & { collapsed: boolean; onToggle: (id: string) => void };
 
 const MIN_SIZE = 40;
-/** How wide, in flow units, the invisible stroke a relationship is hovered and clicked by is. */
+/** How wide, in flow units, the invisible stroke a relationship is clicked by is. */
 const LINK_HIT_WIDTH = 24;
 const SIDES = [
   ['top', Position.Top],
@@ -122,6 +122,8 @@ function NoteNode({ id, data, selected }: NodeProps<Node<NoteData>>) {
       className="note"
       style={{
         borderColor: accent,
+        // The colour it glows in while a clicked relationship joins it (globals.css .lit).
+        '--card-colour': accent,
         borderStyle: borderStyle(n.style),
         borderRadius: shapeRadius(n.style),
         textAlign: (n.style.textAlign as 'left' | 'center' | 'right') ?? 'left',
@@ -129,7 +131,7 @@ function NoteNode({ id, data, selected }: NodeProps<Node<NoteData>>) {
         background: invisible
           ? 'transparent'
           : `color-mix(in srgb, ${n.color ? `color-mix(in srgb, ${accent} 10%, var(--card))` : 'var(--card)'} 80%, transparent)`,
-      }}
+      } as CSSProperties}
     >
       <Resizer id={id} data={data} selected={selected} />
       <SideHandles editing={data.editing} />
@@ -143,7 +145,7 @@ function GroupNode({ id, data, selected }: NodeProps<Node<GroupData>>) {
   const n = data.node;
   const accent = canvasColor(n.color, 'var(--muted)');
   return (
-    <div className="group" style={{ borderColor: accent, background: `color-mix(in srgb, ${accent} 6%, transparent)` }}>
+    <div className="group" style={{ borderColor: accent, '--card-colour': accent, background: `color-mix(in srgb, ${accent} 6%, transparent)` } as CSSProperties}>
       <Resizer id={id} data={data} selected={selected} keepHeight={data.collapsed} />
       <SideHandles editing={data.editing} />
       <button
@@ -172,10 +174,9 @@ const LINK_PATHS = { default: getBezierPath, straight: getStraightPath, smoothst
 /**
  * A relationship: React Flow's own line for its path type, with its label drawn in React Flow's
  * label layer rather than in the line's SVG. That layer lies over every line, so a label is
- * always hovered and clicked as its own relationship, even where another relationship's line
- * runs under it. The label is rendered inside the line's own element (React Flow's edge wrapper)
- * and React passes its events up to it, so hovering or clicking the label is hovering or
- * clicking the line: the pointer can move between the two without leaving the relationship.
+ * always clicked as its own relationship, even where another relationship's line runs under it.
+ * The label is rendered inside the line's own element (React Flow's edge wrapper) and React
+ * passes its events up to it, so clicking the label is clicking the line.
  */
 function LinkEdge({ id, data, label, selected, style, markerStart, markerEnd, interactionWidth, ...at }: EdgeProps<Edge<LinkData>>) {
   const [path, labelX, labelY] = LINK_PATHS[data!.path](at);
@@ -242,11 +243,7 @@ function flowNodes(
   });
 }
 
-/**
- * A relationship is hidden with either of its cards (inside a collapsed group), in the same render.
- * They keep the document's order even while one is emphasised: moving the emphasised one's
- * element under the pointer would lose the browser's mouseleave for it, and its emphasis with it.
- */
+/** A relationship is hidden with either of its cards (inside a collapsed group), in the same render. */
 function flowEdges(
   graph: Graph,
   selected: Set<string>,
@@ -398,14 +395,12 @@ export function GraphView(props: {
   const selectedEdges = useMemo(() => new Set(selection.edges), [selection.edges]);
   const onResized = useCallback<Resized>((id, rect) => onPlace(new Map([[id, rect]])), [onPlace]);
 
-  // The relationship under the pointer, and the one clicked last (for this graph only).
-  const [hovered, setHovered] = useState<string | null>(null);
+  // The relationship clicked last (for this graph only).
   const [pinned, setPinned] = useState<{ slug: string; link: string } | null>(null);
   const focus = useMemo(
-    () => linkFocus(graph, hidden, hovered, pinned?.slug === graph.slug ? pinned.link : null),
-    [graph, hidden, hovered, pinned],
+    () => linkFocus(graph, hidden, pinned?.slug === graph.slug ? pinned.link : null),
+    [graph, hidden, pinned],
   );
-  if (hovered !== null && focus?.link !== hovered) setHovered(null);
   const lit = useMemo<ReadonlySet<string>>(() => new Set(focus?.ends), [focus]);
   const pin = useCallback((link: string) => setPinned({ slug: graph.slug, link }), [graph.slug]);
   // The toggle's click does not reach onNodeClick, but it is a click elsewhere all the same.
@@ -539,7 +534,7 @@ export function GraphView(props: {
   return (
     <ReactFlow
       className={editing ? 'editing' : undefined}
-      // The ring on the emphasised relationship's two cards takes its colour.
+      // The ring on the emphasised relationship's label takes its colour.
       style={{ '--link-focus': canvasColor(focus?.color ?? null, 'var(--accent)') } as CSSProperties}
       nodes={nodes}
       edges={edges}
@@ -564,8 +559,6 @@ export function GraphView(props: {
       }}
       onDelete={({ nodes: ns, edges: es }) => props.onDelete(ns.map((n) => n.id), es.map((e) => e.id))}
       onDoubleClick={onDoubleClick}
-      onEdgeMouseEnter={(_, edge) => setHovered(edge.id)}
-      onEdgeMouseLeave={() => setHovered(null)}
       onEdgeClick={(_, edge) => pin(edge.id)}
       onPaneClick={() => setPinned(null)}
       onNodeClick={(_, node) => {

@@ -280,8 +280,15 @@ const emphasisOf = (page) =>
     cards: [...document.querySelectorAll('.react-flow__node.lit')].map((n) => n.dataset.id).sort(),
     faded: document.querySelectorAll('.react-flow__edge.faded').length,
   }));
+/** Whether each card's shadow starts with a 1px spread in its own border colour (the glow), not the old ring's card-coloured gap. */
+const glowOf = (page, cards) =>
+  page.evaluate((cards) => cards.map((id) => {
+    const card = document.querySelector(`.react-flow__node[data-id="${id}"] > .note, .react-flow__node[data-id="${id}"] > .group`);
+    const { boxShadow, borderTopColor } = getComputedStyle(card);
+    return boxShadow.startsWith(`${borderTopColor} 0px 0px 0px 1px`) && boxShadow.split('px, ').length >= 3;
+  }), cards);
 const NO_EMPHASIS = { link: null, cards: [], faded: 0 };
-/** The example graph's relationship `link`, emphasised: its two cards ringed and the other four faded. */
+/** The example graph's relationship `link`, emphasised: its two cards lit and the other four faded. */
 const emphasised = (link, cards) => ({ link, cards, faded: 4 });
 const emphasisSettlesAs = async (page, want) =>
   eventually(() => emphasisOf(page), (now) => JSON.stringify(now) === JSON.stringify(want));
@@ -320,58 +327,66 @@ const lineByLabel = (page, link) =>
   }, link);
 
 /**
- * Hovering and clicking relationships of the example graph, by their lines and by their labels:
- * what each view (signed in, editing, signed out) shares. Ends with nothing emphasised.
+ * Clicking relationships of the example graph, by their lines and by their labels, and hovering
+ * them: what each view (signed in, editing, signed out) shares. Ends with nothing emphasised.
  */
 async function walkEmphasis(page) {
   const empty = await pointOn(page, { empty: true });
   const line = (link) => pointOn(page, { edge: link });
   assert.deepEqual(await emphasisOf(page), NO_EMPHASIS, 'at rest nothing is emphasised');
   assert.equal(await page.locator('.react-flow__edge[data-id="e2"] .react-flow__edge-path').evaluate((p) => p.style.strokeWidth), '2', 'lines at rest are as before');
-  assert.equal(await page.locator('.react-flow__edge[data-id="e2"] .react-flow__edge-interaction').getAttribute('stroke-width'), '24', 'a line is hovered by a wider invisible stroke');
+  assert.equal(await page.locator('.react-flow__edge[data-id="e2"] .react-flow__edge-interaction').getAttribute('stroke-width'), '24', 'a line is clicked by a wider invisible stroke');
 
-  // Hovering a line, or a label, emphasises that relationship; moving off restores the view.
+  // Hovering a line, or a label, emphasises nothing.
   let at = await line('e2');
   await page.mouse.move(at.x, at.y, { steps: 4 });
-  assert.deepEqual(await emphasisSettlesAs(page, emphasised('e2', ['d1', 'ingest'])), emphasised('e2', ['d1', 'ingest']), 'hovering a line');
+  await page.waitForTimeout(200);
+  assert.deepEqual(await emphasisOf(page), NO_EMPHASIS, 'hovering a line');
+  assert.equal(await page.locator('.react-flow__edge[data-id="e2"] .react-flow__edge-path').evaluate((p) => p.style.strokeWidth), '2', 'a hovered line is as at rest');
+  const label = await labelOf(page, 'e3');
+  await page.mouse.move(label.x, label.y, { steps: 4 });
+  await page.waitForTimeout(200);
+  assert.deepEqual(await emphasisOf(page), NO_EMPHASIS, 'hovering a label');
+
+  // A click on a line emphasises it, and it stays once the pointer moves off.
+  await page.mouse.click(at.x, at.y);
+  await page.mouse.move(empty.x, empty.y, { steps: 4 });
+  assert.deepEqual(await emphasisSettlesAs(page, emphasised('e2', ['d1', 'ingest'])), emphasised('e2', ['d1', 'ingest']), 'a clicked line');
   assert.equal(await page.locator('.react-flow__edge[data-id="e2"] .react-flow__edge-path').evaluate((p) => p.style.strokeWidth), '3.5', 'the emphasised line is thicker');
-  // e5's line runs under e3's label: the label still belongs to e3.
-  at = await labelOf(page, 'e3');
+  assert.deepEqual(await glowOf(page, ['d1', 'ingest']), [true, true], 'its two cards glow in their own border colour, with no ring in the card colour around them');
+
+  // e5's line runs under e3's label: a click on the label still belongs to e3, and moves the emphasis there.
   assert.ok(
-    await page.evaluate(({ x, y }) => document.elementsFromPoint(x, y).some((el) => el.closest('.react-flow__edge')?.dataset.id === 'e5'), at),
+    await page.evaluate(({ x, y }) => document.elementsFromPoint(x, y).some((el) => el.closest('.react-flow__edge')?.dataset.id === 'e5'), label),
     'another relationship\'s line runs under the label',
   );
+  await page.mouse.click(label.x, label.y);
+  await page.mouse.move(empty.x, empty.y, { steps: 4 });
+  assert.deepEqual(await emphasisSettlesAs(page, emphasised('e3', ['api', 'd1'])), emphasised('e3', ['api', 'd1']), 'a clicked label');
+
+  // While one is kept, hovering another changes nothing.
+  at = await line('e1');
   await page.mouse.move(at.x, at.y, { steps: 4 });
-  assert.deepEqual(await emphasisSettlesAs(page, emphasised('e3', ['api', 'd1'])), emphasised('e3', ['api', 'd1']), 'hovering a label');
+  await page.waitForTimeout(200);
+  assert.deepEqual(await emphasisOf(page), emphasised('e3', ['api', 'd1']), 'hovering another keeps the clicked one');
   const along = await lineByLabel(page, 'e3');
   assert.ok(along, 'the pointer can reach e3\'s line beside its label');
   await page.mouse.move(along.x, along.y, { steps: 4 });
-  await page.waitForTimeout(200);
-  assert.deepEqual(await emphasisOf(page), emphasised('e3', ['api', 'd1']), 'from a label onto its own line, it stays emphasised');
-  await page.mouse.move(empty.x, empty.y, { steps: 4 });
-  assert.deepEqual(await emphasisSettlesAs(page, NO_EMPHASIS), NO_EMPHASIS, 'moving off');
-
-  // A click keeps it; hovering another previews that one, and moving off returns to the clicked one.
-  await page.mouse.click(at.x, at.y);
   await page.mouse.move(empty.x, empty.y, { steps: 4 });
   await page.waitForTimeout(200);
-  assert.deepEqual(await emphasisOf(page), emphasised('e3', ['api', 'd1']), 'a clicked label stays emphasised');
-  at = await line('e1');
-  await page.mouse.move(at.x, at.y, { steps: 4 });
-  assert.deepEqual(await emphasisSettlesAs(page, emphasised('e1', ['canvas', 'ingest'])), emphasised('e1', ['canvas', 'ingest']), 'hovering another previews it');
-  await page.mouse.move(empty.x, empty.y, { steps: 4 });
-  assert.deepEqual(await emphasisSettlesAs(page, emphasised('e3', ['api', 'd1'])), emphasised('e3', ['api', 'd1']), 'and moving off returns to the clicked one');
+  assert.deepEqual(await emphasisOf(page), emphasised('e3', ['api', 'd1']), 'moving over its own line and off keeps it');
 
   // A click on another line moves it there; a click on the empty canvas clears it.
   at = await line('e4');
   await page.mouse.click(at.x, at.y);
   await page.mouse.move(empty.x, empty.y, { steps: 4 });
   assert.deepEqual(await emphasisSettlesAs(page, emphasised('e4', ['access', 'api'])), emphasised('e4', ['access', 'api']), 'a click on another line');
+  assert.deepEqual(await glowOf(page, ['access', 'api']), [true, true], 'a red card glows red and a green one green');
   await page.mouse.click(empty.x, empty.y);
   assert.deepEqual(await emphasisSettlesAs(page, NO_EMPHASIS), NO_EMPHASIS, 'a click on the empty canvas');
 }
 
-test('hovering or clicking a relationship, its line or its label, emphasises it and its cards; a click keeps it until a click elsewhere', async (t) => {
+test('clicking a relationship, its line or its label, emphasises it and its cards until a click elsewhere; hovering one emphasises nothing', async (t) => {
   const { page, errors } = await openApp(t);
   await walkEmphasis(page);
   // A click on a card is a click elsewhere too (and opens its note, as before).
@@ -397,8 +412,9 @@ test('editing, a click on a relationship\'s label selects it as a click on its l
   assert.deepEqual(await emphasisSettlesAs(page, emphasised('e3', ['api', 'd1'])), emphasised('e3', ['api', 'd1']));
   const line = await pointOn(page, { edge: 'e1' });
   await page.mouse.move(line.x, line.y, { steps: 4 });
-  await emphasisSettlesAs(page, emphasised('e1', ['canvas', 'ingest']));
-  assert.deepEqual(await selectionOf(page), e3, 'hovering another relationship leaves the selection alone');
+  await page.waitForTimeout(200);
+  assert.deepEqual(await emphasisOf(page), emphasised('e3', ['api', 'd1']), 'hovering another relationship leaves the emphasis alone');
+  assert.deepEqual(await selectionOf(page), e3, 'and the selection');
   await page.mouse.click(empty.x, empty.y);
   const nothing = { edges: [], cards: [], inspector: null };
   assert.deepEqual(await settlesAs(nothing), nothing);

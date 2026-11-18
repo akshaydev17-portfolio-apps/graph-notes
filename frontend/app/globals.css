@@ -134,15 +134,19 @@ a.badge.public:hover { background: color-mix(in srgb, var(--accent) 8%, var(--ca
   font-size: 10px; line-height: 12px; white-space: nowrap; pointer-events: all; cursor: pointer; transition: opacity .12s; }
 .react-flow.editing .link-label.selected { font-weight: 600; }
 
-/* An emphasised relationship (hovered, or clicked until a click elsewhere): thicker and in
-   its colour (set inline), the others faded with their labels, its two cards and its label ringed
-   in that colour. The line is hovered and clicked by a wider invisible stroke (React Flow's
-   interaction path), and by its label. */
+/* An emphasised relationship (clicked, until a click elsewhere): thicker and in its colour
+   (set inline), the others faded with their labels, its label ringed in that colour, and its two
+   cards' own borders glowing outward, each in the card's own colour (--card-colour, set inline:
+   its canvas colour, or the plain card-line grey). The line is clicked by a wider invisible stroke (React Flow's interaction path), and by
+   its label; hovering changes nothing but the cursor. */
 .react-flow .react-flow__edge { cursor: pointer; transition: opacity .12s; }
 .react-flow .react-flow__edge.faded, .link-label.faded { opacity: .2; }
 .link-label.focused { font-weight: 600; box-shadow: 0 0 0 1.5px var(--link-focus); }
 .react-flow__node.lit > .note,
-.react-flow__node.lit > .group { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--link-focus); }
+.react-flow__node.lit > .group {
+  box-shadow: 0 0 0 1px var(--card-colour), 0 0 10px 2px color-mix(in srgb, var(--card-colour) 70%, transparent),
+    0 0 26px 6px color-mix(in srgb, var(--card-colour) 35%, transparent);
+}
 
 .edit-toolbar {
   position: absolute; z-index: 5; left: 12px; top: 12px; display: flex; align-items: center; gap: 4px; padding: 4px;
