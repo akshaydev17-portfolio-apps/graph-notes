@@ -10,10 +10,10 @@ A personal knowledge graph at **akshayprabhakant.com/graph**.
   signed out, `/graph` is the gallery of public graphs, and a public graph's address is
   `/graph/?g=<slug>`.
 - **Follow a relationship**: click a link's line or its label and it stands out, thicker and in its
-  colour, the other links faded and the two cards it joins glowing, each in its own colour, until you click elsewhere (a click
-  on another link moves it there). Hovering a link changes nothing, so moving across a dense graph
-  stays calm. The same in every view, read-only and signed out included; editing, the click also
-  selects it for the panel.
+  colour, the other links faded and the two cards it joins glowing, each in its own colour, until
+  you click elsewhere (a click on another link moves it there). Hovering a link changes nothing, so
+  moving across a dense graph stays calm. The same in every view, read-only and signed out
+  included; editing, the click also selects it for the panel.
 - **Read** anywhere, including offline, from the installed PWA on iOS or Android (read-only offline).
   Online, the app shows a saved copy only once the server confirms the same person is signed in;
   offline (or while the server cannot check sign-ins) it shows whatever this device last saved,

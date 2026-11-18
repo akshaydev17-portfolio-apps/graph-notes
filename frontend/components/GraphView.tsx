@@ -16,8 +16,9 @@
  *
  * In every view, clicking a relationship (its line or its label) emphasises it: thicker, in
  * its colour (the accent if it has none), every other relationship faded, its two cards' own
- * borders glowing, each in its own colour. It stays until a click elsewhere (the empty canvas, a card or a group's
- * collapse toggle); a click on another relationship moves it there (lib/graph.ts linkFocus).
+ * borders glowing, each in its own colour. It stays until a click elsewhere (the empty canvas, a
+ * card or a group's collapse toggle); a click on another relationship moves it there
+ * (lib/graph.ts linkFocus).
  * Hovering emphasises nothing: in a dense graph the pointer crosses lines all the time.
  */
 import {
