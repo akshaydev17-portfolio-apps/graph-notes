@@ -273,6 +273,107 @@ test('a relationship that is clicked becomes the selection, and Delete removes i
   assert.deepEqual(errors, [], 'the page raised no error');
 });
 
+/** What the canvas emphasises: the relationship, the cards it joins, and how many relationships are faded. */
+const emphasisOf = (page) =>
+  page.evaluate(() => ({
+    link: [...document.querySelectorAll('.react-flow__edge.focused')].map((e) => e.dataset.id).join() || null,
+    cards: [...document.querySelectorAll('.react-flow__node.lit')].map((n) => n.dataset.id).sort(),
+    faded: document.querySelectorAll('.react-flow__edge.faded').length,
+  }));
+const NO_EMPHASIS = { link: null, cards: [], faded: 0 };
+/** The example graph's relationship `link`, emphasised: its two cards ringed and the other four faded. */
+const emphasised = (link, cards) => ({ link, cards, faded: 4 });
+const emphasisSettlesAs = async (page, want) =>
+  eventually(() => emphasisOf(page), (now) => JSON.stringify(now) === JSON.stringify(want));
+
+/** The middle of a relationship's label. */
+async function labelOf(page, link) {
+  const box = await page.locator(`.link-label[data-link="${link}"]`).boundingBox();
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+/**
+ * Hovering and clicking relationships of the example graph, by their lines and by their labels:
+ * what each view (signed in, editing, signed out) shares. Ends with nothing emphasised.
+ */
+async function walkEmphasis(page) {
+  const empty = await pointOn(page, { empty: true });
+  const line = (link) => pointOn(page, { edge: link });
+  assert.deepEqual(await emphasisOf(page), NO_EMPHASIS, 'at rest nothing is emphasised');
+  assert.equal(await page.locator('.react-flow__edge[data-id="e2"] .react-flow__edge-path').evaluate((p) => p.style.strokeWidth), '2', 'lines at rest are as before');
+  assert.equal(await page.locator('.react-flow__edge[data-id="e2"] .react-flow__edge-interaction').getAttribute('stroke-width'), '24', 'a line is hovered by a wider invisible stroke');
+
+  // Hovering a line, or a label, emphasises that relationship; moving off restores the view.
+  let at = await line('e2');
+  await page.mouse.move(at.x, at.y, { steps: 4 });
+  assert.deepEqual(await emphasisSettlesAs(page, emphasised('e2', ['d1', 'ingest'])), emphasised('e2', ['d1', 'ingest']), 'hovering a line');
+  assert.equal(await page.locator('.react-flow__edge[data-id="e2"] .react-flow__edge-path').evaluate((p) => p.style.strokeWidth), '3.5', 'the emphasised line is thicker');
+  // e5's line runs under e3's label: the label still belongs to e3.
+  at = await labelOf(page, 'e3');
+  assert.ok(
+    await page.evaluate(({ x, y }) => document.elementsFromPoint(x, y).some((el) => el.closest('.react-flow__edge')?.dataset.id === 'e5'), at),
+    'another relationship\'s line runs under the label',
+  );
+  await page.mouse.move(at.x, at.y, { steps: 4 });
+  assert.deepEqual(await emphasisSettlesAs(page, emphasised('e3', ['api', 'd1'])), emphasised('e3', ['api', 'd1']), 'hovering a label');
+  await page.mouse.move(empty.x, empty.y, { steps: 4 });
+  assert.deepEqual(await emphasisSettlesAs(page, NO_EMPHASIS), NO_EMPHASIS, 'moving off');
+
+  // A click keeps it; hovering another previews that one, and moving off returns to the clicked one.
+  await page.mouse.click(at.x, at.y);
+  await page.mouse.move(empty.x, empty.y, { steps: 4 });
+  await page.waitForTimeout(200);
+  assert.deepEqual(await emphasisOf(page), emphasised('e3', ['api', 'd1']), 'a clicked label stays emphasised');
+  at = await line('e1');
+  await page.mouse.move(at.x, at.y, { steps: 4 });
+  assert.deepEqual(await emphasisSettlesAs(page, emphasised('e1', ['canvas', 'ingest'])), emphasised('e1', ['canvas', 'ingest']), 'hovering another previews it');
+  await page.mouse.move(empty.x, empty.y, { steps: 4 });
+  assert.deepEqual(await emphasisSettlesAs(page, emphasised('e3', ['api', 'd1'])), emphasised('e3', ['api', 'd1']), 'and moving off returns to the clicked one');
+
+  // A click on another line moves it there; a click on the empty canvas clears it.
+  at = await line('e4');
+  await page.mouse.click(at.x, at.y);
+  await page.mouse.move(empty.x, empty.y, { steps: 4 });
+  assert.deepEqual(await emphasisSettlesAs(page, emphasised('e4', ['access', 'api'])), emphasised('e4', ['access', 'api']), 'a click on another line');
+  await page.mouse.click(empty.x, empty.y);
+  assert.deepEqual(await emphasisSettlesAs(page, NO_EMPHASIS), NO_EMPHASIS, 'a click on the empty canvas');
+}
+
+test('hovering or clicking a relationship, its line or its label, emphasises it and its cards; a click keeps it until a click elsewhere', async (t) => {
+  const { page, errors } = await openApp(t);
+  await walkEmphasis(page);
+  // A click on a card is a click elsewhere too (and opens its note, as before).
+  const at = await labelOf(page, 'e2');
+  await page.mouse.click(at.x, at.y);
+  await emphasisSettlesAs(page, emphasised('e2', ['d1', 'ingest']));
+  await page.locator('.react-flow__node[data-id="pwa"]').click();
+  await page.locator('.sheet').waitFor();
+  assert.deepEqual(await emphasisSettlesAs(page, NO_EMPHASIS), NO_EMPHASIS, 'a click on a card');
+  assert.deepEqual(errors, []);
+});
+
+test('editing, a click on a relationship\'s label selects it as a click on its line does, and emphasises it until a click elsewhere', async (t) => {
+  const { page, errors } = await openApp(t);
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await walkEmphasis(page);
+  const settlesAs = async (want) => eventually(() => selectionOf(page), (now) => JSON.stringify(now) === JSON.stringify(want));
+  const e3 = { edges: ['e3'], cards: [], inspector: 'Edge' };
+  const empty = await pointOn(page, { empty: true });
+  const at = await labelOf(page, 'e3');
+  await page.mouse.click(at.x, at.y);
+  assert.deepEqual(await settlesAs(e3), e3, 'the label\'s relationship is the selection, its panel open');
+  assert.deepEqual(await emphasisSettlesAs(page, emphasised('e3', ['api', 'd1'])), emphasised('e3', ['api', 'd1']));
+  const line = await pointOn(page, { edge: 'e1' });
+  await page.mouse.move(line.x, line.y, { steps: 4 });
+  await emphasisSettlesAs(page, emphasised('e1', ['canvas', 'ingest']));
+  assert.deepEqual(await selectionOf(page), e3, 'hovering another relationship leaves the selection alone');
+  await page.mouse.click(empty.x, empty.y);
+  const nothing = { edges: [], cards: [], inspector: null };
+  assert.deepEqual(await settlesAs(nothing), nothing);
+  assert.deepEqual(await emphasisSettlesAs(page, NO_EMPHASIS), NO_EMPHASIS);
+  assert.deepEqual(errors, []);
+});
+
 test('a notice about one graph is gone once another graph is opened', async (t) => {
   const { page, errors } = await openApp(t);
   const notice = page.locator('.status .badge', { has: page.locator('.badge-close') });
@@ -881,4 +982,26 @@ test('on phones from 320px to 640px wide, Sign out shares the first row with the
     assert.ok(at.picker.width >= 180, `at ${width}px the picker keeps room for a title (${at.picker.width}px)`);
   }
   assert.deepEqual(errors, []);
+});
+
+test('signed out, a public graph\'s relationships emphasise as they do signed in, and a tap keeps it on a phone', async (t) => {
+  const { page, errors } = await openApp(t, { signedOut: true, publish: ['example'] });
+  await page.getByText('Public · view only').waitFor();
+  await walkEmphasis(page);
+
+  const phone = await openApp(t, { signedOut: true, publish: ['example'], phone: true });
+  await phone.page.getByText('Public · view only').waitFor();
+  // pointOn keeps clear of the inspector's column, which a phone does not have.
+  const empty = await phone.page.evaluate(() => {
+    const pane = document.querySelector('.react-flow__pane').getBoundingClientRect();
+    for (let y = pane.top + 20; y < pane.bottom - 200; y += 20) {
+      for (let x = pane.left + 20; x < pane.right - 20; x += 20) if (document.elementFromPoint(x, y)?.classList.contains('react-flow__pane')) return { x, y };
+    }
+  });
+  const at = await labelOf(phone.page, 'e2');
+  await phone.page.touchscreen.tap(at.x, at.y);
+  assert.deepEqual(await emphasisSettlesAs(phone.page, emphasised('e2', ['d1', 'ingest'])), emphasised('e2', ['d1', 'ingest']), 'a tapped label');
+  await phone.page.touchscreen.tap(empty.x, empty.y);
+  assert.deepEqual(await emphasisSettlesAs(phone.page, NO_EMPHASIS), NO_EMPHASIS, 'a tap on the empty canvas');
+  assert.deepEqual([...errors, ...phone.errors], []);
 });

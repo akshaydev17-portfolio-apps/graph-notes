@@ -9,6 +9,10 @@ A personal knowledge graph at **akshayprabhakant.com/graph**.
   changes any graph. **Make one public** and anyone, signed in or not, can view its current version:
   signed out, `/graph` is the gallery of public graphs (once the owner makes the Access change in
   [docs/deploy.md §A.7](docs/deploy.md); until then, signed out, at `/graph/public`).
+- **Follow a relationship**: hover a link's line or its label and it stands out, thicker and in its
+  colour, the other links faded and the two cards it joins ringed; click it to keep that until you
+  click elsewhere (hovering another link meanwhile previews it). The same in every view, read-only
+  and signed out included; editing, the click also selects it for the panel.
 - **Read** anywhere, including offline, from the installed PWA on iOS or Android (read-only offline).
   Online, the app shows a saved copy only once the server confirms the same person is signed in;
   offline (or while the server cannot check sign-ins) it shows whatever this device last saved,
@@ -238,7 +242,8 @@ animation frame while a relationship is labelled, cards and relationships are se
 card is resized and a group collapses, and fails on any frame that drops a relationship
 whose two cards are on screen (`frontend/lib/flow.ts` keeps React Flow's measured sizes so
 that never happens), and checks that on a phone a tapped relationship is moved into view
-above the inspector sheet.
+above the inspector sheet. In every view (signed in, editing, signed out, and a tap on a phone) it
+hovers and clicks relationships by their lines and labels, and checks which one is emphasised.
 
 The shared site theme comes only from site-shell (`akshayDev17/site-themes`, `shell/`):
 in production `frontend/worker.js` passes every HTML page through its `compose()` over

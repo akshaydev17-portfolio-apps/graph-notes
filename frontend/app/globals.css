@@ -128,7 +128,21 @@ a.badge.public:hover { background: color-mix(in srgb, var(--accent) 8%, var(--ca
 .react-flow.editing .react-flow__node-note { cursor: grab; }
 .resize-handle.react-flow__resize-control.handle { width: 10px; height: 10px; border-radius: 3px; background: var(--card); border: 2px solid var(--accent); }
 .resize-line.react-flow__resize-control.line { border-color: transparent; }
-.react-flow.editing .react-flow__edge.selected .react-flow__edge-text { font-weight: 600; }
+/* A relationship's label (LinkEdge), in React Flow's label layer: centred on the line, as React
+   Flow draws its own SVG labels (10px, padded 6px by 3px, 4px corners, on the card colour). */
+.link-label { position: absolute; left: 0; top: 0; padding: 3px 6px; border-radius: 4px; background: var(--card); color: var(--text);
+  font-size: 10px; line-height: 12px; white-space: nowrap; pointer-events: all; cursor: pointer; transition: opacity .12s; }
+.react-flow.editing .link-label.selected { font-weight: 600; }
+
+/* An emphasised relationship (hovered, or clicked until a click elsewhere): thicker and in
+   its colour (set inline), the others faded with their labels, its two cards and its label ringed
+   in that colour. The line is hovered and clicked by a wider invisible stroke (React Flow's
+   interaction path), and by its label. */
+.react-flow .react-flow__edge { cursor: pointer; transition: opacity .12s; }
+.react-flow .react-flow__edge.faded, .link-label.faded { opacity: .2; }
+.link-label.focused { font-weight: 600; box-shadow: 0 0 0 1.5px var(--link-focus); }
+.react-flow__node.lit > .note,
+.react-flow__node.lit > .group { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--link-focus); }
 
 .edit-toolbar {
   position: absolute; z-index: 5; left: 12px; top: 12px; display: flex; align-items: center; gap: 4px; padding: 4px;
@@ -250,10 +264,10 @@ textarea.input { resize: vertical; min-height: 120px; font-family: var(--font-mo
 .tags { display: flex; flex-wrap: wrap; gap: 6px; }
 .tag { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); }
 
-/* Phones only: React Flow sets edge labels at 10px, too small to read on a phone;
-   raise them to 12px there. Wider screens keep React Flow's size. */
+/* Phones only: relationship labels are 10px (as React Flow draws its own), too small to read on a phone;
+   raise them to 12px there. Wider screens keep 10px. */
 @media (max-width: 640px) {
-  .react-flow .react-flow__edge .react-flow__edge-text { font-size: 0.75rem; }
+  .link-label { font-size: 0.75rem; line-height: 15px; }
   /* Panels become bottom sheets, so the graph stays visible above them. */
   .panel {
     top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 60%;
