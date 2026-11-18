@@ -198,3 +198,20 @@ export function boundsOf(rects: Rect[], pad = 40): Rect | null {
   const y1 = Math.max(...rects.map((r) => r.y + r.height)) + pad;
   return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
 }
+
+/** The link the canvas emphasises and the two cards it joins. */
+export type LinkFocus = { link: string; color: string | null; ends: [string, string] };
+
+/**
+ * Which link to emphasise: the one under the pointer (`hovered`), else the one clicked last
+ * (`pinned`), so hovering previews another link and moving off it returns to the clicked one.
+ * A link that is not drawn emphasises nothing: one no longer in the graph, one missing a card,
+ * or one hidden with a card inside a collapsed group.
+ */
+export function linkFocus(graph: Pick<Graph, 'nodes' | 'edges'>, hidden: Set<string>, hovered: string | null, pinned: string | null): LinkFocus | null {
+  const cards = new Set(graph.nodes.map((n) => n.id));
+  const drawn = (id: string | null) =>
+    id === null ? undefined : graph.edges.find((e) => e.id === id && cards.has(e.from) && cards.has(e.to) && !hidden.has(e.from) && !hidden.has(e.to));
+  const edge = drawn(hovered) ?? drawn(pinned);
+  return edge ? { link: edge.id, color: edge.color, ends: [edge.from, edge.to] } : null;
+}

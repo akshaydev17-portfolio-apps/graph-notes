@@ -13,11 +13,19 @@
  * because canvas containment is geometric and a note may sit inside several
  * overlapping boxes. Cluster outlines are SVG paths in flow coordinates, inside
  * the viewport, so they pan and zoom with the graph.
+ *
+ * In every view, hovering a relationship (its line or its label) emphasises it: thicker, in
+ * its colour (the accent if it has none), every other relationship faded, its two cards ringed
+ * in that colour. A click keeps that until a click elsewhere (the empty canvas or a card) or on
+ * another relationship; while one is kept, hovering another previews it, and moving off returns
+ * to the kept one (lib/graph.ts linkFocus).
  */
 import {
   Background,
+  BaseEdge,
   ConnectionMode,
   Controls,
+  EdgeLabelRenderer,
   Handle,
   MarkerType,
   MiniMap,
@@ -26,10 +34,14 @@ import {
   ReactFlow,
   ViewportPortal,
   applyNodeChanges,
+  getBezierPath,
+  getSmoothStepPath,
+  getStraightPath,
   useReactFlow,
   type Connection,
   type Edge,
   type EdgeChange,
+  type EdgeProps,
   type Node,
   type NodeChange,
   type NodeProps,
@@ -37,7 +49,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { createOutline } from 'bubblesets-js';
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
@@ -52,12 +64,14 @@ import {
   edgeDash,
   edgeType,
   facingSides,
+  linkFocus,
   noteTitle,
   outlineInput,
   shapeRadius,
   type Cluster,
   type Graph,
   type GraphNode,
+  type LinkFocus,
   type Side,
 } from '@/lib/graph';
 
@@ -69,6 +83,8 @@ type NoteData = { node: GraphNode; editing: boolean; onResized: Resized };
 type GroupData = NoteData & { collapsed: boolean; onToggle: (id: string) => void };
 
 const MIN_SIZE = 40;
+/** How wide, in flow units, the invisible stroke a relationship is hovered and clicked by is. */
+const LINK_HIT_WIDTH = 24;
 const SIDES = [
   ['top', Position.Top],
   ['right', Position.Right],
@@ -147,6 +163,42 @@ function GroupNode({ id, data, selected }: NodeProps<Node<GroupData>>) {
 // 'canvasGroup', not 'group': React Flow styles its built-in 'group' type as a white box.
 const nodeTypes = { note: NoteNode, canvasGroup: GroupNode };
 
+type LinkData = {
+  path: ReturnType<typeof edgeType>;
+  look: 'focused' | 'faded' | undefined;
+};
+const LINK_PATHS = { default: getBezierPath, straight: getStraightPath, smoothstep: getSmoothStepPath };
+
+/**
+ * A relationship: React Flow's own line for its path type, with its label drawn in React Flow's
+ * label layer rather than in the line's SVG. That layer lies over every line, so a label is
+ * always hovered and clicked as its own relationship, even where another relationship's line
+ * runs under it. The label is rendered inside the line's own element (React Flow's edge wrapper)
+ * and React passes its events up to it, so hovering or clicking the label is hovering or
+ * clicking the line: the pointer can move between the two without leaving the relationship.
+ */
+function LinkEdge({ id, data, label, selected, style, markerStart, markerEnd, interactionWidth, ...at }: EdgeProps<Edge<LinkData>>) {
+  const [path, labelX, labelY] = LINK_PATHS[data!.path](at);
+  return (
+    <>
+      <BaseEdge id={id} path={path} style={style} markerStart={markerStart} markerEnd={markerEnd} interactionWidth={interactionWidth} />
+      {label ? (
+        <EdgeLabelRenderer>
+          <div
+            className={['link-label', 'nopan', selected && 'selected', data!.look].filter(Boolean).join(' ')}
+            data-link={id}
+            style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}
+          >
+            {label}
+          </div>
+        </EdgeLabelRenderer>
+      ) : null}
+    </>
+  );
+}
+
+const edgeTypes = { link: LinkEdge };
+
 /**
  * Where a card's side handles are, from its size alone: the middle of each side, as the
  * stylesheet places the 1px `.side-handle`s. React Flow measures the real handles once a card
@@ -165,6 +217,7 @@ function flowNodes(
   hidden: Set<string>,
   editing: boolean,
   selected: Set<string>,
+  lit: ReadonlySet<string>,
   onToggle: (id: string) => void,
   onResized: Resized,
 ): Node[] {
@@ -183,20 +236,31 @@ function flowNodes(
       zIndex: isGroup ? -1 : 1,
       selectable: editing || !isGroup,
       selected: editing && selected.has(n.id),
+      className: lit.has(n.id) ? 'lit' : undefined,
       data: isGroup ? { node: n, editing, collapsed: closed, onToggle, onResized } : { node: n, editing, onResized },
     };
   });
 }
 
-/** A relationship is hidden with either of its cards (inside a collapsed group), in the same render. */
-function flowEdges(graph: Graph, selected: Set<string>, hidden: Set<string>): Edge[] {
+/**
+ * A relationship is hidden with either of its cards (inside a collapsed group), in the same render.
+ * They keep the document's order even while one is emphasised: moving the emphasised one's
+ * element under the pointer would lose the browser's mouseleave for it, and its emphasis with it.
+ */
+function flowEdges(
+  graph: Graph,
+  selected: Set<string>,
+  hidden: Set<string>,
+  focus: LinkFocus | null,
+): Edge<LinkData>[] {
   const byId = new Map(graph.nodes.map((n) => [n.id, n]));
-  return graph.edges.flatMap((e) => {
+  return graph.edges.flatMap((e): Edge<LinkData>[] => {
     const from = byId.get(e.from);
     const to = byId.get(e.to);
     if (!from || !to) return [];
     const [autoFrom, autoTo] = facingSides(from, to);
-    const color = canvasColor(e.color, 'var(--edge)');
+    const focused = focus?.link === e.id;
+    const color = canvasColor(e.color, focused ? 'var(--accent)' : 'var(--edge)');
     const marker = { type: MarkerType.ArrowClosed, color, width: 18, height: 18 };
     const isSelected = selected.has(e.id);
     return [{
@@ -205,15 +269,16 @@ function flowEdges(graph: Graph, selected: Set<string>, hidden: Set<string>): Ed
       target: e.to,
       sourceHandle: e.from_side ?? autoFrom,
       targetHandle: e.to_side ?? autoTo,
-      type: edgeType(e.style),
+      type: 'link',
+      data: { path: edgeType(e.style), look: focus ? (focused ? 'focused' : 'faded') : undefined },
       label: e.label ?? undefined,
       hidden: hidden.has(e.from) || hidden.has(e.to),
       selected: isSelected,
       markerEnd: e.to_end === 'arrow' ? marker : undefined,
       markerStart: e.from_end === 'arrow' ? marker : undefined,
-      style: { stroke: color, strokeWidth: isSelected ? 3.5 : 2, strokeDasharray: edgeDash(e.style) },
-      labelBgPadding: [6, 3] as [number, number],
-      labelBgBorderRadius: 4,
+      className: focus ? (focused ? 'focused' : 'faded') : undefined,
+      interactionWidth: LINK_HIT_WIDTH,
+      style: { stroke: color, strokeWidth: isSelected || focused ? 3.5 : 2, strokeDasharray: edgeDash(e.style) },
     }];
   });
 }
@@ -332,9 +397,29 @@ export function GraphView(props: {
   const selectedNodes = useMemo(() => new Set(selection.nodes), [selection.nodes]);
   const selectedEdges = useMemo(() => new Set(selection.edges), [selection.edges]);
   const onResized = useCallback<Resized>((id, rect) => onPlace(new Map([[id, rect]])), [onPlace]);
+
+  // The relationship under the pointer, and the one clicked last (for this graph only).
+  const [hovered, setHovered] = useState<string | null>(null);
+  const [pinned, setPinned] = useState<{ slug: string; link: string } | null>(null);
+  const focus = useMemo(
+    () => linkFocus(graph, hidden, hovered, pinned?.slug === graph.slug ? pinned.link : null),
+    [graph, hidden, hovered, pinned],
+  );
+  if (hovered !== null && focus?.link !== hovered) setHovered(null);
+  const lit = useMemo<ReadonlySet<string>>(() => new Set(focus?.ends), [focus]);
+  const pin = useCallback((link: string) => setPinned({ slug: graph.slug, link }), [graph.slug]);
+  // The toggle's click does not reach onNodeClick, but it is a click elsewhere all the same.
+  const toggleGroup = useCallback(
+    (id: string) => {
+      setPinned(null);
+      onToggleGroup(id);
+    },
+    [onToggleGroup],
+  );
+
   const built = useMemo(
-    () => flowNodes(graph, collapsed, hidden, editing, selectedNodes, onToggleGroup, onResized),
-    [graph, collapsed, hidden, editing, selectedNodes, onToggleGroup, onResized],
+    () => flowNodes(graph, collapsed, hidden, editing, selectedNodes, lit, toggleGroup, onResized),
+    [graph, collapsed, hidden, editing, selectedNodes, lit, toggleGroup, onResized],
   );
   // One source of truth per field (lib/flow.ts). The document and the selection are the page's;
   // React Flow's nodes add only what React Flow owns: the size it measured, and a drag or resize
@@ -348,7 +433,10 @@ export function GraphView(props: {
     setNodes((ns) => mergeNodes(ns, built, merged));
   }
   // Relationships have nothing of React Flow's to keep: they come straight from the document.
-  const edges = useMemo<Edge[]>(() => flowEdges(graph, editing ? selectedEdges : new Set(), hidden), [graph, editing, selectedEdges, hidden]);
+  const edges = useMemo<Edge[]>(
+    () => flowEdges(graph, editing ? selectedEdges : new Set(), hidden, focus),
+    [graph, editing, selectedEdges, hidden, focus],
+  );
 
   const carry = useRef<Carry | null>(null);
 
@@ -451,9 +539,12 @@ export function GraphView(props: {
   return (
     <ReactFlow
       className={editing ? 'editing' : undefined}
+      // The ring on the emphasised relationship's two cards takes its colour.
+      style={{ '--link-focus': canvasColor(focus?.color ?? null, 'var(--accent)') } as CSSProperties}
       nodes={nodes}
       edges={edges}
       nodeTypes={nodeTypes}
+      edgeTypes={edgeTypes}
       connectionMode={ConnectionMode.Loose}
       onNodesChange={onNodesChange}
       onEdgesChange={onEdgesChange}
@@ -473,7 +564,14 @@ export function GraphView(props: {
       }}
       onDelete={({ nodes: ns, edges: es }) => props.onDelete(ns.map((n) => n.id), es.map((e) => e.id))}
       onDoubleClick={onDoubleClick}
-      onNodeClick={(_, node) => !editing && node.type === 'note' && props.onOpenNote(node.id)}
+      onEdgeMouseEnter={(_, edge) => setHovered(edge.id)}
+      onEdgeMouseLeave={() => setHovered(null)}
+      onEdgeClick={(_, edge) => pin(edge.id)}
+      onPaneClick={() => setPinned(null)}
+      onNodeClick={(_, node) => {
+        setPinned(null);
+        if (!editing && node.type === 'note') props.onOpenNote(node.id);
+      }}
       fitView
       fitViewOptions={{ maxZoom: 1 }}
       minZoom={0.05}
