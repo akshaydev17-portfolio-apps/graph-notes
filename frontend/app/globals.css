@@ -175,7 +175,6 @@ a.chip { color: var(--text); text-decoration: none; }
   border: 1px solid var(--card-line); background: var(--card); color: var(--text); text-decoration: none; box-shadow: var(--shadow-rest); }
 .public-card:hover { border-color: var(--card-line-hover); box-shadow: var(--shadow-hover); }
 .public-card-title { font-weight: 600; font-size: 16px; overflow-wrap: anywhere; }
-.outlines { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
 
 .react-flow { --xy-background-color: var(--bg); --xy-edge-label-background-color: var(--card); --xy-edge-label-color: var(--text);
   --xy-background-pattern-dots-color: var(--line-strong);
@@ -195,9 +194,7 @@ a.chip { color: var(--text); text-decoration: none; }
 .panel h2 { font-size: 15px; margin: 0 0 8px; }
 .drawer ul { list-style: none; margin: 0; padding: 0; }
 .drawer li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; }
-.drawer label { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
-.swatch { width: 12px; height: 12px; border-radius: 3px; flex: none; }
-.drawer-actions { display: flex; gap: 12px; padding-top: 8px; }
+.cluster-name { min-width: 0; overflow-wrap: anywhere; }
 .link { border: 0; background: none; color: var(--accent); padding: 0; text-decoration: none; }
 .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
 .panel-head h2 { margin: 0; }

@@ -11,8 +11,8 @@
  *
  * Groups are ordinary nodes drawn behind the notes (not React Flow parents),
  * because canvas containment is geometric and a note may sit inside several
- * overlapping boxes. Cluster outlines are SVG paths in flow coordinates, inside
- * the viewport, so they pan and zoom with the graph.
+ * overlapping boxes. Clusters draw nothing on the canvas: a card's clusters are listed
+ * in its note, and the Clusters drawer pans to one (`focusCluster`).
  *
  * In every view, clicking a relationship (its line or its label) emphasises it: thicker, in
  * its colour (the accent if it has none), every other relationship faded, its two cards' own
@@ -33,7 +33,6 @@ import {
   NodeResizer,
   Position,
   ReactFlow,
-  ViewportPortal,
   applyNodeChanges,
   getBezierPath,
   getSmoothStepPath,
@@ -49,7 +48,6 @@ import {
   type NodeSelectionChange,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { createOutline } from 'bubblesets-js';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -61,15 +59,13 @@ import {
   borderStyle,
   boundsOf,
   canvasColor,
-  clusterColor,
   edgeDash,
   edgeType,
   facingSides,
   linkFocus,
   noteTitle,
-  outlineInput,
   shapeRadius,
-  type Cluster,
+  visibleMembers,
   type Graph,
   type GraphNode,
   type LinkFocus,
@@ -281,44 +277,13 @@ function flowEdges(
   });
 }
 
-function outlinePath(cluster: Cluster, graph: Graph, hidden: Set<string>): string | null {
-  const { members, others } = outlineInput(cluster, graph.nodes, hidden);
-  if (members.length === 0) return null;
-  try {
-    return createOutline(members, others).sample(8).simplify(0).bSplines().simplify(0).toString();
-  } catch {
-    return null; // a degenerate layout; the cluster still lists in the drawer
-  }
-}
-
-function ClusterOutlines({ graph, hidden, shown }: { graph: Graph; hidden: Set<string>; shown: (name: string) => boolean }) {
-  const paths = useMemo(
-    () =>
-      graph.clusters
-        .filter((c) => shown(c.name))
-        .map((c) => ({ name: c.name, color: clusterColor(c), d: outlinePath(c, graph, hidden) })),
-    [graph, hidden, shown],
-  );
-  return (
-    <ViewportPortal>
-      <svg className="outlines" width={1} height={1}>
-        {paths.map((p) =>
-          p.d ? (
-            <path key={p.name} d={p.d} fill={p.color} fillOpacity={0.08} stroke={p.color} strokeWidth={2} strokeOpacity={0.6} />
-          ) : null,
-        )}
-      </svg>
-    </ViewportPortal>
-  );
-}
-
 /** Pans the viewport to a cluster's members whenever `focus` changes. */
 function FocusCluster({ graph, focus, hidden }: { graph: Graph; focus: { name: string } | null; hidden: Set<string> }) {
   const flow = useReactFlow();
   useEffect(() => {
     const cluster = graph.clusters.find((c) => c.name === focus?.name);
     if (!cluster) return;
-    const box = boundsOf(outlineInput(cluster, graph.nodes, hidden).members);
+    const box = boundsOf(visibleMembers(cluster, graph.nodes, hidden));
     if (box) flow.fitBounds(box, { duration: 400 });
     // Only a new focus request moves the view, not every edit of the graph.
   }, [focus, flow]);
@@ -378,7 +343,6 @@ export function GraphView(props: {
   doc: CanvasDoc | null;
   collapsed: Set<string>;
   hidden: Set<string>;
-  shownCluster: (name: string) => boolean;
   focusCluster: { name: string } | null;
   onToggleGroup: (id: string) => void;
   onOpenNote: (id: string) => void;
@@ -572,7 +536,6 @@ export function GraphView(props: {
       maxZoom={3}
       proOptions={{ hideAttribution: true }}
     >
-      <ClusterOutlines graph={graph} hidden={hidden} shown={props.shownCluster} />
       <FocusCluster graph={graph} focus={props.focusCluster} hidden={hidden} />
       <KeepSelectionInView graph={graph} editing={editing} selection={selection} />
       <Background gap={24} />

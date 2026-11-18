@@ -116,7 +116,6 @@ export function PublicGallery() {
       }),
     [],
   );
-  const shownCluster = useCallback(() => true, []);
   const note = drawn?.nodes.find((n) => n.id === openNote) ?? null;
   const graphs = list.kind === 'ok' ? list.data : [];
 
@@ -199,7 +198,6 @@ export function PublicGallery() {
               doc={null}
               collapsed={collapsed}
               hidden={hidden}
-              shownCluster={shownCluster}
               focusCluster={null}
               onToggleGroup={toggleGroup}
               onOpenNote={setOpenNote}
