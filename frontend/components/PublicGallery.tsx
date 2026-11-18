@@ -187,7 +187,7 @@ export function PublicGallery() {
         {slug && graph.kind === 'loading' && <p className="empty">Loading…</p>}
         {slug && graph.kind === 'missing' && (
           <p className="empty">
-            This graph is not public, or does not exist. <a href={signInUrl(slug)}>Sign in</a> if it is yours, or{' '}
+            This graph is not public, or does not exist. <a className="link" href={signInUrl(slug)}>Sign in</a> if it is yours, or{' '}
             <button className="link" onClick={() => open(null)}>see the public graphs</button>.
           </p>
         )}
