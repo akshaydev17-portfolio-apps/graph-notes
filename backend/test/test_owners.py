@@ -2,8 +2,8 @@
 and a public graph is readable by anyone, signed in or not, without any email in it.
 
 Two signed-in users: EMAIL (the site owner, who owns the seeded graphs) and
-OTHER. "Signed out" is a request with no Access assertion, as the public pages
-make once the Access Bypass is in place.
+OTHER. "Signed out" is a request with no Access token, as the public gallery
+makes for a visitor without a session.
 
 Run:  python3 test/test_owners.py
 """

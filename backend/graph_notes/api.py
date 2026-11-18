@@ -7,8 +7,8 @@ Every graph has an owner (the Access email that made it, or the site owner for
 the imported canvases) and is private or public. A route under
 ``/graph/api/public/`` answers anyone, signed in or not, read-only, with only
 public graphs and no email in them. Every other route needs a verified Access
-assertion (``auth.py``) naming who is asking, and writes must also pass the
-same-origin rule. Someone else's private graph answers 404 on every route, so a
+assertion (``auth.py``: Access's header, nothing else) naming who is asking, and
+writes must also pass the same-origin rule. Someone else's private graph answers 404 on every route, so a
 graph's existence is never revealed to anyone but its owner.
 
     GET    /graph/api/public/graphs                 {graphs: [public summary]}       anyone

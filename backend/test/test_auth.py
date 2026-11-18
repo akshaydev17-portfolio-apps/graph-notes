@@ -193,5 +193,111 @@ class ServeTest(unittest.TestCase):
         self.assertEqual(call(self.db, "OPTIONS", "/graph/api/graphs").status, 405)
 
 
+def forged(tok: str, email: str = "attacker@example.com") -> str:
+    """``tok`` claiming another email, under its original signature."""
+    head, body, sig = tok.split(".")
+    claims = json.loads(__import__("base64").urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+    return f"{head}.{b64url_encode(json.dumps({**claims, 'email': email}).encode())}.{sig}"
+
+
+# Tokens that must identify nobody.
+BAD_TOKENS = {
+    "forged signature": forged(token()),
+    "another application's audience": token(aud=["aud-of-the-quiz-app"]),
+    "expired": token(NOW - 7200),
+    "not a token": "not-a-jwt",
+}
+
+# Every route but the public ones, with a body a signed-in owner would send.
+READS = ["/graph/api/graphs", "/graph/api/graphs/x", "/graph/api/graphs/x/versions", "/graph/api/graphs/x/versions/1",
+         "/graph/api/trash", "/graph/api/export"]
+WRITES = [
+    ("POST", "/graph/api/graphs", {"slug": "y", "title": "Y"}),
+    ("PUT", "/graph/api/graphs/x", {"base": 1, "title": "Z"}),
+    ("POST", "/graph/api/graphs/x/visibility", {"base": 1, "visibility": "public"}),
+    ("POST", "/graph/api/graphs/x/restore", {"base": 1, "version": 1}),
+    ("DELETE", "/graph/api/graphs/x", None),
+    ("POST", "/graph/api/graphs/x/undelete", {}),
+    ("DELETE", "/graph/api/trash/x", None),
+]
+
+
+class WhereTheTokenComesFromTest(unittest.TestCase):
+    """Access's Cf-Access-Jwt-Assertion header, and nothing else, identifies the caller."""
+
+    def setUp(self):
+        self.db = fresh_db()
+        create(self.db, "x")
+
+    def me(self, headers: dict[str, str]):
+        reply = call(self.db, "GET", "/graph/api/graphs", headers=headers, signed=False)
+        return reply.status, reply.body.get("me")
+
+    def test_the_owner_is_identified_by_the_header(self):
+        self.assertEqual(self.me({"cf-access-jwt-assertion": token()}), (200, EMAIL))
+
+    def test_no_header_is_signed_out(self):
+        self.assertEqual(self.me({}), (401, None))
+        self.assertEqual(self.me({"cookie": f"CF_Authorization={token()}"}), (401, None), "Access's cookie is not read")
+
+    def test_a_token_that_fails_any_check_identifies_nobody(self):
+        for name, bad in BAD_TOKENS.items():
+            with self.subTest(name):
+                reply = call(self.db, "GET", "/graph/api/graphs", headers={"cf-access-jwt-assertion": bad}, signed=False)
+                self.assertEqual(reply.status, 401)
+                self.assertEqual(set(reply.body), {"error"}, "a refusal and nothing else")
+
+    def test_a_forged_token_never_lends_its_email(self):
+        headers = {"cf-access-jwt-assertion": forged(token(), EMAIL.upper())}
+        self.assertEqual(call(self.db, "GET", "/graph/api/graphs/x", headers=headers, signed=False).status, 401)
+
+    def test_every_owner_route_refuses_without_a_verified_header_and_writes_nothing(self):
+        refusals = {"no header": {}, **{name: {"cf-access-jwt-assertion": t} for name, t in BAD_TOKENS.items()}}
+        for name, identity in refusals.items():
+            for path in READS:
+                with self.subTest(f"{name}: GET {path}"):
+                    self.assertEqual(call(self.db, "GET", path, headers=identity, signed=False).status, 401)
+            for method, path, body in WRITES:
+                with self.subTest(f"{name}: {method} {path}"):
+                    self.assertEqual(call(self.db, method, path, body, headers={**write_headers(), **identity}, signed=False).status, 401)
+        graphs = call(self.db, "GET", "/graph/api/graphs").body["graphs"]
+        self.assertEqual([(g["slug"], g["version"]["n"], g["visibility"], g["deleted_at"]) for g in graphs], [("x", 1, "private", None)],
+                         "nothing was written")
+
+    def test_the_owner_is_identified_by_the_header_on_every_owner_route(self):
+        header = {"cf-access-jwt-assertion": token()}
+        for path in READS:
+            with self.subTest(f"GET {path}"):
+                self.assertEqual(call(self.db, "GET", path, headers=header, signed=False).status, 200)
+        steps = [
+            ("POST", "/graph/api/graphs", {"slug": "y", "title": "Y"}, 201),
+            ("PUT", "/graph/api/graphs/x", {"base": 1, "title": "Z"}, 200),
+            ("POST", "/graph/api/graphs/x/visibility", {"base": 2, "visibility": "public"}, 200),
+            ("POST", "/graph/api/graphs/x/restore", {"base": 3, "version": 1}, 200),
+            ("DELETE", "/graph/api/graphs/x", None, 200),
+            ("POST", "/graph/api/graphs/x/undelete", {}, 200),
+            ("DELETE", "/graph/api/graphs/y", None, 200),
+            ("DELETE", "/graph/api/trash/y", None, 200),
+        ]
+        for method, path, body, status in steps:
+            with self.subTest(f"{method} {path}"):
+                self.assertEqual(call(self.db, method, path, body, headers={**write_headers(), **header}, signed=False).status, status)
+        self.assertEqual({(m, p.replace("/y", "/x")) for m, p, *_ in steps}, {(m, p) for m, p, _ in WRITES}, "every write route")
+        history = call(self.db, "GET", "/graph/api/graphs/x/versions").body["versions"]
+        self.assertEqual([v["action"] for v in history], ["undelete", "delete", "restore", "publish", "rename", "create"])
+        self.assertEqual({v["saved_by"] for v in history}, {EMAIL})
+
+    def test_writes_still_need_the_same_origin_with_a_verified_header(self):
+        header = {"cf-access-jwt-assertion": token()}
+        for name, headers in {"another site": {**write_headers(origin="https://evil.example"), **header},
+                              "no custom header": {"origin": ORIGIN, "content-type": "application/json", **header}}.items():
+            with self.subTest(name):
+                self.assertEqual(call(self.db, "POST", "/graph/api/graphs", {"slug": "y", "title": "Y"}, headers=headers, signed=False).status, 403)
+
+    def test_the_public_routes_answer_the_same_whatever_header_comes(self):
+        for headers in ({}, {"cf-access-jwt-assertion": token()}, {"cf-access-jwt-assertion": BAD_TOKENS["forged signature"]}):
+            self.assertEqual(call(self.db, "GET", "/graph/api/public/graphs", headers=headers, signed=False).body, {"graphs": []})
+
+
 if __name__ == "__main__":
     unittest.main()

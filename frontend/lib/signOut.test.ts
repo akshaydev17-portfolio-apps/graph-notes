@@ -7,13 +7,15 @@ import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 
 import { cacheGraph, fetchFresh, graphUrl, graphsUrl, loadGraphList, publicGraphsUrl, readCachedGraph, setSavingForOffline, type GraphResponse } from './graphData.ts';
-import { checkSession, clearPrivateData, signOut, STORAGE_PREFIX } from './signOut.ts';
+import { checkSession, clearPrivateData, opensSignedOut, rememberSignedIn, shouldTryRenewal, signOut, STORAGE_PREFIX } from './signOut.ts';
 
 const ORIGIN = 'https://example.test';
-/** Access's logout, told to come back to the public graphs (the `returnTo` its docs describe). */
+/** Access's logout, told to come back to the public graphs at their old address, which shows them
+ *  signed out before the owner's Access change and goes on to /graph/ after it (the `returnTo` its docs describe). */
 const LOGOUT_TO_PUBLIC = '/cdn-cgi/access/logout?returnTo=https%3A%2F%2Fexample.test%2Fgraph%2Fpublic';
 let caches: Map<string, Map<string, string>>;
 let storage: Map<string, string>;
+let tabStorage: Map<string, string>;
 let online: boolean;
 let signedIn: boolean;
 let calls: string[];
@@ -37,6 +39,7 @@ function cacheNamed(name: string) {
 beforeEach(() => {
   caches = new Map();
   storage = new Map();
+  tabStorage = new Map();
   online = true;
   signedIn = true;
   calls = [];
@@ -53,6 +56,11 @@ beforeEach(() => {
     setItem: (k: string, v: string) => void storage.set(k, v),
     removeItem: (k: string) => void storage.delete(k),
   };
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: {
+    getItem: (k: string) => tabStorage.get(k) ?? null,
+    setItem: (k: string, v: string) => void tabStorage.set(k, v),
+    removeItem: (k: string) => void tabStorage.delete(k),
+  } });
   setStorage(new Proxy(methods, {
     ownKeys: () => [...storage.keys()],
     getOwnPropertyDescriptor: (_, k) => (storage.has(String(k)) ? { enumerable: true, configurable: true, value: storage.get(String(k)) } : undefined),
@@ -130,6 +138,52 @@ test('a graph download, or an editor save, finishing after Sign out began puts n
   assert.deepEqual(cachedUrls(), []);
 });
 
+test('a browser that has never signed in makes no renewal pass', () => {
+  assert.equal(shouldTryRenewal(), false);
+  assert.equal(shouldTryRenewal(), false);
+  assert.equal(tabStorage.size, 0, 'nothing recorded either');
+});
+
+test('a browser that has signed in before makes one renewal pass per lapse, and the flag names nobody', () => {
+  rememberSignedIn();
+  assert.deepEqual([...storage.entries()], [[`${STORAGE_PREFIX}signed-in-before`, '1']], 'a flag only, never the email');
+  assert.equal(shouldTryRenewal(), true);
+  // No reader confirmed since: the pass did not bring the session back, so the tab never tries again.
+  assert.equal(shouldTryRenewal(), false, 'not again in the same tab');
+  assert.equal(shouldTryRenewal(), false);
+  assert.equal(tabStorage.get(`${STORAGE_PREFIX}renewal-tried`), '1', 'the attempt stays recorded');
+  // A new tab (its own session storage) may try once more.
+  tabStorage = new Map();
+  assert.equal(shouldTryRenewal(), true);
+});
+
+test('a reader confirmed after a pass clears the attempt, so a later lapse in the same tab renews once again', () => {
+  rememberSignedIn();
+  assert.equal(shouldTryRenewal(), true);
+  rememberSignedIn();
+  assert.equal(tabStorage.has(`${STORAGE_PREFIX}renewal-tried`), false, 'the pass worked');
+  assert.equal(shouldTryRenewal(), true, 'the second lapse');
+  assert.equal(shouldTryRenewal(), false, 'and only once for it');
+});
+
+test('storage that throws means no flag and no renewal pass', () => {
+  const blocked = { get: () => { throw new DOMException('blocked', 'SecurityError'); } };
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, ...blocked });
+  rememberSignedIn();
+  assert.equal(shouldTryRenewal(), false);
+  setStorage({ getItem: () => '1', setItem: () => undefined });
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, ...blocked });
+  assert.equal(shouldTryRenewal(), false);
+});
+
+test('signing out drops the signed-in flag, so the next visit makes no renewal pass', async () => {
+  await visitSignedIn();
+  rememberSignedIn();
+  await signOut(() => undefined);
+  assert.equal(storage.has(`${STORAGE_PREFIX}signed-in-before`), false);
+  assert.equal(shouldTryRenewal(), false);
+});
+
 test('clearing works with no Cache API and with storage that throws', async () => {
   // @ts-expect-error: a browser without the Cache API
   delete globalThis.caches;
@@ -149,4 +203,29 @@ test('the session check reads the API, never the offline copy', async () => {
 test('an Access login page answering 200 counts as signed out', async () => {
   globalThis.fetch = (async () => new Response('<html>login</html>', { status: 200, headers: { 'content-type': 'text/html' } })) as typeof fetch;
   assert.equal(await checkSession(), 'signed-out');
+});
+
+test('whether /graph opens signed out is asked with HEAD and without this browser\'s cookies, whoever is signed in', async () => {
+  const asked: { input: string; init?: RequestInit }[] = [];
+  let accessAsksToSignIn = true;
+  globalThis.fetch = (async (input: string, init?: RequestInit) => {
+    asked.push({ input, init });
+    if (!online) throw new TypeError('Failed to fetch');
+    // Access's Allow policy turns a request without its cookie to the login: an opaqueredirect under redirect: 'manual'.
+    if (accessAsksToSignIn) return { type: 'opaqueredirect', status: 0, ok: false, headers: new Headers() } as Response;
+    return new Response(null, { status: 200, headers: { 'content-type': 'text/html' } });
+  }) as typeof fetch;
+
+  assert.equal(await opensSignedOut('/graph/'), false, 'before the Access change: the login');
+  accessAsksToSignIn = false;
+  assert.equal(await opensSignedOut('/graph/'), true, 'after it: the page');
+  online = false;
+  assert.equal(await opensSignedOut('/graph/'), false, 'no answer is no');
+  for (const { input, init } of asked) {
+    assert.equal(input, '/graph/');
+    assert.deepEqual([init?.method, init?.credentials, init?.redirect], ['HEAD', 'omit', 'manual'],
+      'HEAD passes the service worker by; omit asks as a stranger would; manual never follows the login');
+  }
+  globalThis.fetch = (async () => new Response('gone', { status: 404 })) as typeof fetch;
+  assert.equal(await opensSignedOut('/graph/'), false, 'only a page that answers counts');
 });

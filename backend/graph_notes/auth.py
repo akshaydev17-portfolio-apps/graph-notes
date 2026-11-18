@@ -1,16 +1,21 @@
 """Who is asking: the Cloudflare Access JWT, verified here, and the same-origin rule for writes.
 
-Access sits in front of /graph/* and adds ``Cf-Access-Jwt-Assertion`` to every
-request it lets through. Graphs belong to an owner, so every route except the
-public read-only ones (``/graph/api/public/*``) needs to know who is asking, and
-the API does not just trust that the assertion is there: each such request must
-carry one that is
+Graphs belong to an owner, so every route except the public read-only ones
+(``/graph/api/public/*``) needs to know who is asking, and the API does not just
+trust that Access let the request through: each such request must carry an
+Access application token that is
 
 * RS256, signed by a key from ``https://<team>/cdn-cgi/access/certs``,
 * issued by ``https://<team>`` for one of the /graph application's audience tags,
 * inside its ``nbf``/``exp`` window, and
 * about someone (an ``email`` claim: the owner of the graphs it may see and change,
   lowercased, and recorded as who saved each version).
+
+The token is read only from Access's ``Cf-Access-Jwt-Assertion`` header, which
+Access adds to every request its Allow policy lets through; every private route
+stays behind that policy (docs/adr/0002-signed-out-graph-is-the-public-gallery.md),
+so sign-out and revocation stay Access's to enforce. A request without the header,
+or whose token fails any check, identifies nobody.
 https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/
 
 The RSA check is plain Python (``pow`` over the key's modulus and a full

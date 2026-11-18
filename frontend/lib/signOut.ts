@@ -18,8 +18,18 @@
  * application domain in the same Access account, URL-encoded) is where it sends
  * the reader after. So it is a top-level navigation, not a background call; it
  * replaces /graph in the tab's history, so Back cannot return to the reader's
- * graphs, and it returns to the public graphs, whose bar confirms the session is
- * gone (checkSession) before offering Sign in.
+ * graphs, and it returns to the public graphs.
+ *
+ * A browser that has signed in before keeps a flag of it (rememberSignedIn, no
+ * identity) so that, once /graph opens signed out, a lapsed /graph session gets one
+ * silent pass through /graph/signin per lapse (shouldTryRenewal) instead of the gallery;
+ * Sign out drops the flag with the rest.
+ *
+ * It returns to /graph/public, the old address of the public graphs, because that
+ * address shows them signed out whether or not the owner has made /graph itself open
+ * signed out yet (docs/adr/0002-signed-out-graph-is-the-public-gallery.md): once
+ * /graph opens signed out (opensSignedOut), the old address goes on to /graph/,
+ * which shows the public gallery; until then it shows the gallery itself.
  */
 import { API_BASE, classifyResponse, graphsUrl, setSavingForOffline } from './graphData.ts';
 
@@ -62,6 +72,44 @@ export async function clearPrivateData(): Promise<void> {
   }
 }
 
+const SIGNED_IN_KEY = `${STORAGE_PREFIX}signed-in-before`;
+const RENEWAL_KEY = `${STORAGE_PREFIX}renewal-tried`;
+
+/**
+ * Notes that this browser has had a signed-in reader: a flag, never who. Sign out
+ * clears it with the rest of the page's local storage (clearPrivateData). A reader
+ * confirmed also means any renewal pass this tab made worked, so a later lapse may try again.
+ */
+export function rememberSignedIn(): void {
+  try {
+    localStorage.setItem(SIGNED_IN_KEY, '1');
+  } catch {
+    /* storage blocked: nothing is remembered */
+  }
+  try {
+    sessionStorage.removeItem(RENEWAL_KEY);
+  } catch {
+    /* storage blocked: no pass was recorded */
+  }
+}
+
+/**
+ * Whether to make the one silent pass through /graph/signin that renews a lapsed
+ * /graph session: only on a browser that has signed in before, and once per lapse,
+ * recorded before the caller navigates and cleared only when a reader is confirmed
+ * (rememberSignedIn), so a pass that did not bring the session back is never retried
+ * in that tab and it can never loop. False when storage is blocked.
+ */
+export function shouldTryRenewal(): boolean {
+  try {
+    if (localStorage.getItem(SIGNED_IN_KEY) === null || sessionStorage.getItem(RENEWAL_KEY) !== null) return false;
+    sessionStorage.setItem(RENEWAL_KEY, '1');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Who the API says is reading, without touching the offline copy: 'signed-out' when
  * Access turns the request away, 'signed-in' when it answers with the reader's list,
@@ -79,6 +127,22 @@ export async function checkSession(): Promise<'signed-in' | 'signed-out' | 'unkn
   if (verdict === 'error') return 'unknown';
   // A 200 that is Access's HTML login page is a signed-out answer too.
   return (res.headers.get('content-type') ?? '').includes('application/json') ? 'signed-in' : 'signed-out';
+}
+
+/**
+ * Whether this site's page at `path` opens for someone with no session: asked without this browser's
+ * cookies, so Access judges it as it would a signed-out visitor. Access's Allow
+ * policy answers with a redirect to its login (an `opaqueredirect` here); a path
+ * Access lets anyone through answers with the page. HEAD, so the service worker
+ * (GET only) never answers it from the app's cache. False when there is no answer.
+ */
+export async function opensSignedOut(path: string): Promise<boolean> {
+  try {
+    const res = await fetch(path, { method: 'HEAD', credentials: 'omit', redirect: 'manual', cache: 'no-store' });
+    return res.type !== 'opaqueredirect' && res.ok;
+  } catch {
+    return false;
+  }
 }
 
 /** Clears this browser's copy of the reader's graphs, then ends the session at Access, which returns to the public graphs. */
