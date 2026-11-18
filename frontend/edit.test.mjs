@@ -1085,3 +1085,86 @@ test('signed out, a public graph\'s relationships emphasise as they do signed in
   assert.deepEqual(await emphasisSettlesAs(phone.page, NO_EMPHASIS), NO_EMPHASIS, 'a tap on the empty canvas');
   assert.deepEqual([...errors, ...phone.errors], []);
 });
+
+/** Images the tests' notes show, served by the test itself: a 1280x720 photo and a 135x155 logo. */
+const PICTURES = { 'photo.svg': [1280, 720], 'logo.svg': [135, 155] };
+/** Saves a note holding both pictures, each with text after it, and a centred note holding the logo into
+ *  the example graph and reloads, once the page answers https://images.test/* itself. Returns the notes' ids. */
+async function addPictureNotes({ page, stored, saveElsewhere }) {
+  await page.route('https://images.test/**', (route) => {
+    const [w, h] = PICTURES[new URL(route.request().url()).pathname.slice(1)];
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="${w}" height="${h}" fill="#c0392b"/></svg>`;
+    return route.fulfill({ contentType: 'image/svg+xml', body: svg });
+  });
+  const doc = await stored('example');
+  const note = {
+    id: 'pictures', type: 'text', x: -800, y: -60, width: 260, height: 400,
+    text: '![photo](https://images.test/photo.svg)\nAfter the photo.\n\n![logo](https://images.test/logo.svg)\nAfter the logo.',
+  };
+  const centred = {
+    id: 'centred-picture', type: 'text', x: -800, y: 380, width: 260, height: 240,
+    styleAttributes: { textAlign: 'center' },
+    text: '![logo](https://images.test/logo.svg)\n\nCentred text.',
+  };
+  const nodes = [...doc.canvas.nodes, note, centred];
+  const saved = await saveElsewhere('example', { base: doc.version.n, canvas: { ...doc.canvas, nodes } });
+  assert.equal(saved.status, 200, 'the notes with pictures are saved');
+  await page.reload();
+  await page.locator('.react-flow__node[data-id="pictures"] img').first().waitFor();
+  // The view the page remembers may leave the new card out of sight; bring every card into view.
+  await page.getByRole('button', { name: 'Fit View' }).click();
+  return { card: note.id, centred: centred.id };
+}
+
+/** Each loaded image inside `within`: its drawn size, its own size and the width its box leaves for
+ *  content (layout sizes, so the canvas zoom does not count), and the space its line leaves either side of it. */
+const picturesIn = (page, within) =>
+  page.waitForFunction((sel) => {
+    const imgs = [...document.querySelectorAll(`${sel} img`)];
+    if (!imgs.length || imgs.some((i) => !i.complete || !i.naturalWidth)) return null;
+    return imgs.map((img) => {
+      const box = img.closest(sel);
+      const pad = getComputedStyle(box);
+      const room = box.clientWidth - parseFloat(pad.paddingLeft) - parseFloat(pad.paddingRight);
+      const line = img.parentElement.getBoundingClientRect();
+      const drawn = img.getBoundingClientRect();
+      return {
+        width: img.offsetWidth, height: img.offsetHeight, natural: [img.naturalWidth, img.naturalHeight], room,
+        sides: [drawn.left - line.left, line.right - drawn.right],
+      };
+    });
+  }, within).then((h) => h.jsonValue());
+
+/** Every picture fits the room it has, keeps its shape, and is never enlarged. */
+function assertFits(pictures, where) {
+  assert.equal(pictures.length, 2, `${where}: both pictures are drawn`);
+  for (const p of pictures) {
+    const name = `${where}, the ${p.natural[0]}x${p.natural[1]} picture`;
+    assert.ok(p.width <= p.room + 0.5, `${name} fits the ${p.room}px it has (drawn ${p.width}px wide)`);
+    assert.equal(p.width, Math.min(p.natural[0], Math.floor(p.room)), `${name} is as wide as it can be without growing`);
+    assert.ok(Math.abs(p.height - (p.width * p.natural[1]) / p.natural[0]) <= 1, `${name} keeps its shape (${p.width}x${p.height})`);
+  }
+}
+
+test('a note\'s pictures shrink to fit its card and its note sheet, keeping their shape, signed in and signed out', async (t) => {
+  const app = await openApp(t, { publish: ['example'] });
+  const { card, centred } = await addPictureNotes(app);
+  assertFits(await picturesIn(app.page, `.react-flow__node[data-id="${card}"] .note`), 'the card');
+  const [logo] = await picturesIn(app.page, `.react-flow__node[data-id="${centred}"] .note`);
+  assert.equal(logo.width, 135, 'the centred card\'s logo is drawn at its own size');
+  assert.ok(logo.sides[0] > 1, `the centred card's logo does not hug the left edge (${logo.sides})`);
+  assert.ok(Math.abs(logo.sides[0] - logo.sides[1]) <= 1, `the centred card's logo is centred (${logo.sides})`);
+  await app.page.locator(`.react-flow__node[data-id="${card}"]`).click();
+  assertFits(await picturesIn(app.page, '.sheet-body'), 'the note sheet');
+
+  // Signed out on a phone: the public graph, whose sheet is narrower than the photo too.
+  const phone = await openApp(t, { signedOut: true, publish: ['example'], phone: true });
+  await phone.page.getByText('Public · view only').waitFor();
+  await addPictureNotes(phone);
+  assertFits(await picturesIn(phone.page, `.react-flow__node[data-id="${card}"] .note`), 'signed out, the card');
+  await phone.page.locator(`.react-flow__node[data-id="${card}"]`).click();
+  const sheet = await picturesIn(phone.page, '.sheet-body');
+  assertFits(sheet, 'signed out, the note sheet');
+  assert.ok(sheet[0].room < 1280, 'the phone\'s sheet is narrower than the photo, so the photo shrank');
+  assert.deepEqual([...app.errors, ...phone.errors], []);
+});
