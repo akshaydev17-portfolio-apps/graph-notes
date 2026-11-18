@@ -292,6 +292,22 @@ async function labelOf(page, link) {
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
 
+/** The point of a relationship's line nearest its label, out from under the label, where the pointer reaches that line. */
+const lineByLabel = (page, link) =>
+  page.evaluate((link) => {
+    const path = document.querySelector(`.react-flow__edge[data-id="${link}"] .react-flow__edge-path`);
+    const label = document.querySelector(`.link-label[data-link="${link}"]`).getBoundingClientRect();
+    const length = path.getTotalLength();
+    for (let d = 0; d < length / 2; d += 2) {
+      for (const along of [length / 2 + d, length / 2 - d]) {
+        const at = path.getPointAtLength(along).matrixTransform(path.getScreenCTM());
+        const clear = at.x < label.left - 4 || at.x > label.right + 4 || at.y < label.top - 4 || at.y > label.bottom + 4;
+        if (clear && document.elementFromPoint(at.x, at.y)?.closest('.react-flow__edge')?.dataset.id === link) return { x: Math.round(at.x), y: Math.round(at.y) };
+      }
+    }
+    return null;
+  }, link);
+
 /**
  * Hovering and clicking relationships of the example graph, by their lines and by their labels:
  * what each view (signed in, editing, signed out) shares. Ends with nothing emphasised.
@@ -316,6 +332,11 @@ async function walkEmphasis(page) {
   );
   await page.mouse.move(at.x, at.y, { steps: 4 });
   assert.deepEqual(await emphasisSettlesAs(page, emphasised('e3', ['api', 'd1'])), emphasised('e3', ['api', 'd1']), 'hovering a label');
+  const along = await lineByLabel(page, 'e3');
+  assert.ok(along, 'the pointer can reach e3\'s line beside its label');
+  await page.mouse.move(along.x, along.y, { steps: 4 });
+  await page.waitForTimeout(200);
+  assert.deepEqual(await emphasisOf(page), emphasised('e3', ['api', 'd1']), 'from a label onto its own line, it stays emphasised');
   await page.mouse.move(empty.x, empty.y, { steps: 4 });
   assert.deepEqual(await emphasisSettlesAs(page, NO_EMPHASIS), NO_EMPHASIS, 'moving off');
 
@@ -371,6 +392,22 @@ test('editing, a click on a relationship\'s label selects it as a click on its l
   const nothing = { edges: [], cards: [], inspector: null };
   assert.deepEqual(await settlesAs(nothing), nothing);
   assert.deepEqual(await emphasisSettlesAs(page, NO_EMPHASIS), NO_EMPHASIS);
+  assert.deepEqual(errors, []);
+});
+
+test('editing, a relationship deleted from under the pointer and brought back by Undo is no longer emphasised after a click on the empty canvas', async (t) => {
+  const { page, errors } = await openApp(t);
+  await page.getByRole('button', { name: 'Edit' }).click();
+  const at = await pointOn(page, { edge: 'e3' });
+  await page.mouse.click(at.x, at.y);
+  assert.deepEqual(await emphasisSettlesAs(page, emphasised('e3', ['api', 'd1'])), emphasised('e3', ['api', 'd1']));
+  await page.keyboard.press('Delete');
+  assert.equal(await eventually(() => page.locator('.react-flow__edge[data-id="e3"]').count(), (n) => n === 0), 0, 'it is gone from the canvas');
+  await page.locator('.edit-toolbar').getByRole('button', { name: 'Undo', exact: true }).click();
+  await page.locator('.react-flow__edge[data-id="e3"]').waitFor();
+  const empty = await pointOn(page, { empty: true });
+  await page.mouse.click(empty.x, empty.y);
+  assert.deepEqual(await emphasisSettlesAs(page, NO_EMPHASIS), NO_EMPHASIS, 'a click on the empty canvas clears it');
   assert.deepEqual(errors, []);
 });
 

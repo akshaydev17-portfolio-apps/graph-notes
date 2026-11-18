@@ -38,7 +38,6 @@ import {
   getSmoothStepPath,
   getStraightPath,
   useReactFlow,
-  useStoreApi,
   type Connection,
   type Edge,
   type EdgeChange,
@@ -167,8 +166,6 @@ const nodeTypes = { note: NoteNode, canvasGroup: GroupNode };
 type LinkData = {
   path: ReturnType<typeof edgeType>;
   look: 'focused' | 'faded' | undefined;
-  onHover: (id: string | null) => void;
-  onPin: (id: string) => void;
 };
 const LINK_PATHS = { default: getBezierPath, straight: getStraightPath, smoothstep: getSmoothStepPath };
 
@@ -176,11 +173,11 @@ const LINK_PATHS = { default: getBezierPath, straight: getStraightPath, smoothst
  * A relationship: React Flow's own line for its path type, with its label drawn in React Flow's
  * label layer rather than in the line's SVG. That layer lies over every line, so a label is
  * always hovered and clicked as its own relationship, even where another relationship's line
- * runs under it. A click on the label does what a click on the line does: it selects the
- * relationship when editing, and keeps its emphasis.
+ * runs under it. The label is rendered inside the line's own element (React Flow's edge wrapper)
+ * and React passes its events up to it, so hovering or clicking the label is hovering or
+ * clicking the line: the pointer can move between the two without leaving the relationship.
  */
-function LinkEdge({ id, data, label, selected, selectable, style, markerStart, markerEnd, interactionWidth, ...at }: EdgeProps<Edge<LinkData>>) {
-  const store = useStoreApi();
+function LinkEdge({ id, data, label, selected, style, markerStart, markerEnd, interactionWidth, ...at }: EdgeProps<Edge<LinkData>>) {
   const [path, labelX, labelY] = LINK_PATHS[data!.path](at);
   return (
     <>
@@ -191,12 +188,6 @@ function LinkEdge({ id, data, label, selected, selectable, style, markerStart, m
             className={['link-label', 'nopan', selected && 'selected', data!.look].filter(Boolean).join(' ')}
             data-link={id}
             style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}
-            onMouseEnter={() => data!.onHover(id)}
-            onMouseLeave={() => data!.onHover(null)}
-            onClick={() => {
-              if (selectable) store.getState().addSelectedEdges([id]);
-              data!.onPin(id);
-            }}
           >
             {label}
           </div>
@@ -260,8 +251,6 @@ function flowEdges(
   selected: Set<string>,
   hidden: Set<string>,
   focus: LinkFocus | null,
-  onHover: LinkData['onHover'],
-  onPin: LinkData['onPin'],
 ): Edge<LinkData>[] {
   const byId = new Map(graph.nodes.map((n) => [n.id, n]));
   const drawn = graph.edges.flatMap((e): Edge<LinkData>[] => {
@@ -280,7 +269,7 @@ function flowEdges(
       sourceHandle: e.from_side ?? autoFrom,
       targetHandle: e.to_side ?? autoTo,
       type: 'link',
-      data: { path: edgeType(e.style), look: focus ? (focused ? 'focused' : 'faded') : undefined, onHover, onPin },
+      data: { path: edgeType(e.style), look: focus ? (focused ? 'focused' : 'faded') : undefined },
       label: e.label ?? undefined,
       hidden: hidden.has(e.from) || hidden.has(e.to),
       selected: isSelected,
@@ -416,6 +405,7 @@ export function GraphView(props: {
     () => linkFocus(graph, hidden, hovered, pinned?.slug === graph.slug ? pinned.link : null),
     [graph, hidden, hovered, pinned],
   );
+  if (hovered !== null && focus?.link !== hovered) setHovered(null);
   const lit = useMemo<ReadonlySet<string>>(() => new Set(focus?.ends), [focus]);
   const pin = useCallback((link: string) => setPinned({ slug: graph.slug, link }), [graph.slug]);
 
@@ -436,8 +426,8 @@ export function GraphView(props: {
   }
   // Relationships have nothing of React Flow's to keep: they come straight from the document.
   const edges = useMemo<Edge[]>(
-    () => flowEdges(graph, editing ? selectedEdges : new Set(), hidden, focus, setHovered, pin),
-    [graph, editing, selectedEdges, hidden, focus, pin],
+    () => flowEdges(graph, editing ? selectedEdges : new Set(), hidden, focus),
+    [graph, editing, selectedEdges, hidden, focus],
   );
 
   const carry = useRef<Carry | null>(null);
