@@ -90,19 +90,19 @@ const link = (id: string, from: string, to: string, extra: Partial<GraphEdge> = 
   id, from, to, from_side: null, to_side: null, from_end: 'none', to_end: 'arrow', label: null, color: null, style: {}, ...extra,
 });
 
-test('the hovered link is emphasised over the clicked one, with the two cards it joins', () => {
+test('the clicked link is emphasised, with the two cards it joins', () => {
   const graph = { nodes: [node('a', 0, 0), node('b', 200, 0), node('c', 400, 0)], edges: [link('ab', 'a', 'b', { color: '4' }), link('bc', 'b', 'c')] };
-  assert.deepEqual(linkFocus(graph, new Set(), 'bc', 'ab'), { link: 'bc', color: null, ends: ['b', 'c'] });
-  assert.deepEqual(linkFocus(graph, new Set(), null, 'ab'), { link: 'ab', color: '4', ends: ['a', 'b'] });
-  assert.equal(linkFocus(graph, new Set(), null, null), null);
+  assert.deepEqual(linkFocus(graph, new Set(), 'ab'), { link: 'ab', color: '4', ends: ['a', 'b'] });
+  assert.deepEqual(linkFocus(graph, new Set(), 'bc'), { link: 'bc', color: null, ends: ['b', 'c'] });
+  assert.equal(linkFocus(graph, new Set(), null), null);
 });
 
-test('a link that is not drawn emphasises nothing, and the clicked link shows through', () => {
+test('a link that is not drawn emphasises nothing', () => {
   const graph = { nodes: [node('a', 0, 0), node('b', 200, 0), node('c', 400, 0)], edges: [link('ab', 'a', 'b'), link('bc', 'b', 'c'), link('bx', 'b', 'gone')] };
   // hidden with a card inside a collapsed group
-  assert.equal(linkFocus(graph, new Set(['c']), 'bc', null), null);
-  assert.deepEqual(linkFocus(graph, new Set(['c']), 'bc', 'ab')?.link, 'ab');
+  assert.equal(linkFocus(graph, new Set(['c']), 'bc'), null);
+  assert.equal(linkFocus(graph, new Set(['c']), 'ab')?.link, 'ab');
   // gone from the graph (deleted, or another graph is open), or missing a card
-  assert.equal(linkFocus(graph, new Set(), 'deleted', null), null);
-  assert.equal(linkFocus(graph, new Set(), 'bx', null), null);
+  assert.equal(linkFocus(graph, new Set(), 'deleted'), null);
+  assert.equal(linkFocus(graph, new Set(), 'bx'), null);
 });
