@@ -1239,6 +1239,58 @@ test('the note sheet\'s x stays at its top right while a long note scrolls, clea
   }
 });
 
+test('on phones 320px to 430px wide, the note sheet\'s x is a whole circle inside the screen and the sheet, as far from its right edge as from its top, signed in and signed out', async (t) => {
+  for (const signedOut of [false, true]) {
+    const app = await openApp(t, signedOut ? { signedOut: true, publish: ['example'], phone: true } : { phone: true });
+    const { page } = app;
+    const id = await addLongNote(app);
+    // Fit View animates: tap the card once it has stopped moving.
+    const card = page.locator(`.react-flow__node[data-id="${id}"]`);
+    let b = await card.boundingBox();
+    for (let i = 0, last = null; i < 50 && JSON.stringify(b) !== last; i++) {
+      last = JSON.stringify(b);
+      await new Promise((r) => setTimeout(r, 200));
+      b = await card.boundingBox();
+    }
+    await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+    await page.locator('.sheet-body h1').waitFor();
+    for (const width of [320, 375, 390, 430]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const at of ['top', 'end']) {
+        if (at === 'end') await page.locator('.sheet-body p').last().scrollIntoViewIfNeeded();
+        else await page.evaluate(() => { document.querySelector('.sheet').scrollTop = 0; });
+        const where = `${signedOut ? 'signed out' : 'signed in'}, ${width}px wide, at the ${at} of the note`;
+        const x = await page.evaluate(() => {
+          const sheet = document.querySelector('.sheet').getBoundingClientRect();
+          const el = document.querySelector('.sheet-close');
+          const box = el.getBoundingClientRect();
+          const style = getComputedStyle(el);
+          return {
+            box: { left: box.left, top: box.top, right: box.right, bottom: box.bottom, width: box.width, height: box.height },
+            sheet: { left: sheet.left, top: sheet.top, right: sheet.right, bottom: sheet.bottom },
+            viewport: { width: innerWidth, height: innerHeight },
+            edge: { width: style.borderTopWidth, style: style.borderTopStyle, color: style.borderTopColor, fill: style.backgroundColor },
+            shadow: style.boxShadow,
+          };
+        });
+        const { box, sheet, viewport } = x;
+        assert.ok(box.left >= 0 && box.top >= 0 && box.right <= viewport.width && box.bottom <= viewport.height,
+          `${where}: the x (${JSON.stringify(box)}) is wholly on the ${viewport.width}x${viewport.height} screen`);
+        assert.ok(box.left >= sheet.left && box.top >= sheet.top && box.right <= sheet.right && box.bottom <= sheet.bottom,
+          `${where}: the x (${JSON.stringify(box)}) is wholly inside the sheet (${JSON.stringify(sheet)})`);
+        assert.ok(box.width >= 44 && box.height >= 44, `${where}: the x is a full tap target (${box.width}x${box.height})`);
+        const inset = { top: box.top - sheet.top, right: sheet.right - box.right };
+        assert.ok(inset.top > 0 && Math.abs(inset.top - inset.right) < 0.5, `${where}: the x is as far from the sheet's right edge as from its top (${JSON.stringify(inset)})`);
+        // The circle's outline shows where it passes onto the sheet's own colour beyond the note's column.
+        assert.ok(parseFloat(x.edge.width) >= 1 && x.edge.style === 'solid' && x.edge.color !== x.edge.fill,
+          `${where}: the circle has an edge of its own (${JSON.stringify(x.edge)})`);
+        assert.notEqual(x.shadow, 'none', `${where}: the circle casts a shadow`);
+      }
+    }
+    assert.deepEqual(app.errors, []);
+  }
+});
+
 /** The full view of a picture, or null while it is closed: the picture's drawn box and own size,
  *  the history the tab has, whether its top entry is the full view's, and what has focus. */
 const fullViewOf = (page) =>
