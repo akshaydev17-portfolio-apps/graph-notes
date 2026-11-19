@@ -1168,3 +1168,153 @@ test('a note\'s pictures shrink to fit its card and its note sheet, keeping thei
   assert.ok(sheet[0].room < 1280, 'the phone\'s sheet is narrower than the photo, so the photo shrank');
   assert.deepEqual([...app.errors, ...phone.errors], []);
 });
+
+/** The full view of a picture, or null while it is closed: the picture's drawn box and own size,
+ *  the history the tab has, whether its top entry is the full view's, and what has focus. */
+const fullViewOf = (page) =>
+  page.evaluate(() => {
+    const view = document.querySelector('.full-view');
+    const img = view?.querySelector('img');
+    const box = img?.getBoundingClientRect();
+    const focus = document.activeElement;
+    return {
+      open: !!view,
+      box: box ? { left: box.left, top: box.top, width: box.width, height: box.height } : null,
+      natural: img ? [img.naturalWidth, img.naturalHeight] : null,
+      history: history.length,
+      entry: history.state?.graphNotesFullView === true,
+      focus: focus?.getAttribute('aria-label') ?? focus?.getAttribute('alt') ?? focus?.tagName,
+      search: location.search,
+      sheet: !!document.querySelector('.sheet'),
+    };
+  });
+/** Waits until the full view is open (with its picture drawn at its fitted size) or closed. */
+const fullViewSettles = (page, open) =>
+  eventually(() => fullViewOf(page), (v) => v.open === open && (!open || (v.box && v.box.width > 0 && v.natural[0] > 0)));
+/** The picture in the note sheet with this alt text. */
+const sheetPicture = (page, alt) => page.locator(`.sheet-body img[alt="${alt}"]`);
+
+/** The picture fits the screen less its margins (16px at the sides, 60px above and below, clear of the
+ *  close button), as large as it can be without growing, its shape kept. */
+function assertWhole(view, screen, what) {
+  const [w, h] = view.natural;
+  const scale = Math.min(1, (screen.width - 32) / w, (screen.height - 120) / h);
+  assert.ok(Math.abs(view.box.width - w * scale) <= 1, `${what} is drawn ${w * scale}px wide (drawn ${view.box.width})`);
+  assert.ok(Math.abs(view.box.height - h * scale) <= 1, `${what} keeps its shape (${view.box.width}x${view.box.height})`);
+  const centre = [view.box.left + view.box.width / 2, view.box.top + view.box.height / 2];
+  assert.ok(Math.abs(centre[0] - screen.width / 2) <= 1 && Math.abs(centre[1] - screen.height / 2) <= 1, `${what} is centred (${centre})`);
+}
+
+test('a picture in the note sheet opens full size, whole and never enlarged, and Esc, the x, a click beside it and Back each close it through one history entry', async (t) => {
+  const app = await openApp(t);
+  const { page } = app;
+  const { card } = await addPictureNotes(app);
+  const screen = page.viewportSize();
+
+  // A click on a card's picture on the canvas opens the note sheet, as any click on the card does, and no full view.
+  await page.locator(`.react-flow__node[data-id="${card}"] img`).first().click();
+  await page.locator('.sheet-body img').first().waitFor();
+  assert.equal((await fullViewSettles(page, false)).open, false, 'a card\'s picture opens no full view');
+  const before = (await fullViewOf(page)).history;
+
+  const photo = sheetPicture(page, 'photo');
+  await photo.click();
+  let view = await fullViewSettles(page, true);
+  assert.deepEqual(view.natural, [1280, 720]);
+  assertWhole(view, screen, 'the photo');
+  assert.equal(view.history, before + 1, 'opening adds one history entry');
+  assert.ok(view.entry, 'the top entry is the full view\'s');
+  assert.equal(view.focus, 'Close picture', 'focus moves to the close button');
+  const cover = await page.evaluate(() => {
+    const close = document.querySelector('.full-view-close').getBoundingClientRect();
+    const picture = document.querySelector('.full-view img').getBoundingClientRect();
+    const overlaps = close.left < picture.right && close.right > picture.left && close.top < picture.bottom && close.bottom > picture.top;
+    return { backdrop: getComputedStyle(document.querySelector('.full-view')).backgroundColor, overlaps };
+  });
+  assert.deepEqual(cover, { backdrop: 'rgb(0, 0, 0)', overlaps: false }, 'a solid black backdrop, and the close button clear of the picture');
+
+  await page.keyboard.press('Escape');
+  view = await fullViewSettles(page, false);
+  assert.deepEqual([view.entry, view.sheet, view.focus], [false, true, 'photo (open full size)'], 'Esc closes it, back to the note sheet with focus on the picture');
+
+  // A picture smaller than the screen opens at its own size.
+  await sheetPicture(page, 'logo').click();
+  view = await fullViewSettles(page, true);
+  assert.deepEqual([view.box.width, view.box.height], [135, 155], 'the logo is never enlarged');
+  assertWhole(view, screen, 'the logo');
+  await page.mouse.click(40, screen.height / 2);
+  view = await fullViewSettles(page, false);
+  assert.deepEqual([view.entry, view.sheet], [false, true], 'a click beside the picture closes it');
+
+  // The wheel zooms in around the pointer, a drag moves the picture, and it never leaves the screen.
+  await photo.click();
+  const fitted = (await fullViewSettles(page, true)).box;
+  await page.mouse.move(screen.width / 2, screen.height / 2);
+  await page.mouse.wheel(0, -600);
+  const zoomed = (await eventually(() => fullViewOf(page), (v) => v.box.width > fitted.width * 1.5)).box;
+  assert.ok(zoomed.width > fitted.width * 1.5, `the wheel zooms in (${fitted.width} to ${zoomed.width}px wide)`);
+  assert.ok(Math.abs(zoomed.width / zoomed.height - 1280 / 720) < 0.01, 'zoomed, it keeps its shape');
+  await page.mouse.down();
+  await page.mouse.move(screen.width / 2 + 5000, screen.height / 2 + 5000, { steps: 10 });
+  await page.mouse.up();
+  const dragged = (await fullViewOf(page)).box;
+  assert.ok(Math.abs(dragged.left - 16) <= 1, `dragged far right, its left edge stops at the margin (${dragged.left})`);
+  assert.ok(dragged.left + dragged.width >= screen.width - 16, 'it still covers the screen');
+  assert.ok((await fullViewOf(page)).open, 'a drag that ends on the picture leaves it open');
+  await page.mouse.click(screen.width / 2, screen.height / 2);
+  assert.ok((await fullViewOf(page)).open, 'a click on the picture leaves it open');
+  await page.getByRole('button', { name: 'Close picture' }).click();
+  view = await fullViewSettles(page, false);
+  assert.deepEqual([view.entry, view.sheet], [false, true], 'the x closes it');
+
+  // Back closes it and stays on the graph, its note sheet still open.
+  await photo.click();
+  await fullViewSettles(page, true);
+  await page.goBack();
+  view = await fullViewSettles(page, false);
+  assert.deepEqual([view.search, view.sheet], ['?g=example', true], 'Back closes it and the graph and its note stay');
+  assert.equal(view.history, before + 1, 'however it closed, history never grew past the one entry');
+  assert.deepEqual(app.errors, []);
+});
+
+/** Two fingers on the touchscreen, from `from` to `to` (pairs of points), in `steps` moves. */
+async function pinchOn(page, from, to, steps = 8) {
+  const cdp = await page.context().newCDPSession(page);
+  const at = (k) => from.map((p, i) => ({ x: p.x + ((to[i].x - p.x) * k) / steps, y: p.y + ((to[i].y - p.y) * k) / steps, id: i }));
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(0) });
+  for (let k = 1; k <= steps; k++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(k) });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+
+test('signed out on a phone, a tapped picture opens full size across the screen, a pinch zooms it, and Back closes it and stays on the graph', async (t) => {
+  const phone = await openApp(t, { signedOut: true, publish: ['example'], phone: true });
+  const { page } = phone;
+  await page.getByText('Public · view only').waitFor();
+  const { card } = await addPictureNotes(phone);
+  const screen = page.viewportSize();
+
+  const cardPicture = page.locator(`.react-flow__node[data-id="${card}"] img`).first();
+  const onCard = await cardPicture.boundingBox();
+  await page.touchscreen.tap(onCard.x + onCard.width / 2, onCard.y + onCard.height / 2);
+  const photo = sheetPicture(page, 'photo');
+  await photo.waitFor();
+  assert.equal((await fullViewSettles(page, false)).open, false, 'a tap on a card\'s picture opens the note sheet, not the full view');
+
+  await photo.scrollIntoViewIfNeeded();
+  const inSheet = await photo.boundingBox();
+  await page.touchscreen.tap(inSheet.x + inSheet.width / 2, inSheet.y + inSheet.height / 2);
+  let view = await fullViewSettles(page, true);
+  assertWhole(view, screen, 'the photo on a phone');
+  assert.ok(Math.abs(view.box.width - (screen.width - 32)) <= 1, 'it spans the phone, less its margins');
+
+  const [cx, cy] = [screen.width / 2, screen.height / 2];
+  await pinchOn(page, [{ x: cx - 40, y: cy }, { x: cx + 40, y: cy }], [{ x: cx - 150, y: cy }, { x: cx + 150, y: cy }]);
+  const pinched = (await eventually(() => fullViewOf(page), (v) => v.box.width > view.box.width * 2)).box;
+  assert.ok(pinched.width > view.box.width * 2, `spreading two fingers zooms in (${view.box.width} to ${pinched.width}px wide)`);
+  assert.ok((await fullViewOf(page)).open, 'a pinch leaves it open');
+
+  await page.goBack();
+  view = await fullViewSettles(page, false);
+  assert.deepEqual([view.search, view.sheet], ['?g=example', true], 'Back closes it, on the same graph with its note sheet open');
+  assert.deepEqual(phone.errors, []);
+});

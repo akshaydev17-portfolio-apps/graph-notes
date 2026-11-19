@@ -1,0 +1,276 @@
+'use client';
+
+/**
+ * A note's pictures, full size. A picture in a note's Markdown, as the note sheet shows it
+ * (NoteMarkdown), opens on a click or a tap, or Enter, in a dark overlay over the whole
+ * screen: the picture whole and centred, its shape kept, never enlarged past its own size
+ * (lib/imageView.ts). Pinch or the wheel (a trackpad pinch or scroll) zooms, a drag moves it.
+ * The x button, a click or tap beside the picture, Esc, or Back closes it.
+ *
+ * It opens whatever the rendered <img> shows (its currentSrc), so a picture from any
+ * address opens the same way, the app's own included. Opening adds one history entry
+ * (same address) so that Back on a phone closes the overlay instead of leaving the
+ * graph; every other way of closing goes back through that entry, so history never grows.
+ * useFullView is the one way in: anything that holds a picture element can open it.
+ */
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import Markdown, { type Components } from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+
+import { fitScale, fittedView, panBy, pinch, wheelFactor, zoomAt, type Point, type Size, type View } from '@/lib/imageView';
+
+/** The picture on show, and the element it was opened from (focus goes back to it). */
+type Picture = { src: string; alt: string; from: HTMLElement; size: Size | null };
+
+/** Marks the history entry the overlay added. */
+const ENTRY = 'graphNotesFullView';
+/** Space kept clear around the fitted picture, in CSS pixels: 16 at the sides, and above and
+ *  below enough for the close button (44px, 8px from the top), so it never sits on the picture. */
+const MARGIN = { x: 16, y: 60 };
+/** How far a pointer moves before a press counts as a drag rather than a tap. */
+const TAP_SLOP = 6;
+
+const ownEntry = () => (window.history.state as Record<string, unknown> | null)?.[ENTRY] === true;
+
+/**
+ * Opens pictures full size: `show(img)` opens what that element shows; render `viewer`
+ * once anywhere (it draws over the whole screen). Unmounted while open, it closes too,
+ * taking its history entry back.
+ */
+export function useFullView(): { show: (img: HTMLImageElement) => void; viewer: ReactNode } {
+  const [shown, setShown] = useState<Picture | null>(null);
+  const closing = useRef(false);
+  const open = useRef(false);
+  open.current = shown !== null;
+
+  const show = useCallback((img: HTMLImageElement) => {
+    const src = img.currentSrc || img.src;
+    if (!src || open.current) return;
+    closing.current = false;
+    window.history.pushState({ ...((window.history.state as object | null) ?? {}), [ENTRY]: true }, '');
+    const size = img.complete && img.naturalWidth > 0 ? { w: img.naturalWidth, h: img.naturalHeight } : null;
+    setShown({ src, alt: img.alt, from: img, size });
+  }, []);
+
+  const close = useCallback(() => {
+    if (closing.current) return;
+    closing.current = true;
+    if (ownEntry()) window.history.back(); // its popstate closes the overlay
+    else setShown(null);
+  }, []);
+
+  useEffect(() => {
+    if (!shown) return;
+    const back = () => setShown(null);
+    window.addEventListener('popstate', back);
+    return () => window.removeEventListener('popstate', back);
+  }, [shown]);
+
+  useEffect(
+    () => () => {
+      if (open.current && ownEntry()) window.history.back();
+    },
+    [],
+  );
+
+  return { show, viewer: shown && <ImageViewer key={shown.src} picture={shown} onClose={close} /> };
+}
+
+/** A note's Markdown, as the note sheet shows it, with each picture opening full size. */
+export function NoteMarkdown({ text }: { text: string }) {
+  const { show, viewer } = useFullView();
+  // One stable component, so a re-render never reloads the pictures.
+  const components = useMemo<Components>(
+    () => ({
+      img: ({ node: _node, ...props }: ComponentProps<'img'> & { node?: unknown }) => (
+        <img
+          {...props}
+          role="button"
+          tabIndex={0}
+          aria-label={props.alt ? `${props.alt} (open full size)` : 'Open picture full size'}
+          onClick={(e) => {
+            if (!e.currentTarget.closest('a')) show(e.currentTarget); // a linked picture follows its link
+          }}
+          onKeyDown={(e: KeyboardEvent<HTMLImageElement>) => {
+            if (e.key !== 'Enter' && e.key !== ' ') return;
+            e.preventDefault();
+            show(e.currentTarget);
+          }}
+        />
+      ),
+    }),
+    [show],
+  );
+  return (
+    <>
+      <Markdown remarkPlugins={[remarkGfm]} components={components}>
+        {text}
+      </Markdown>
+      {viewer}
+    </>
+  );
+}
+
+/** Where a pointer is, from the centre of `el`. */
+function fromCentre(el: HTMLElement, e: { clientX: number; clientY: number }): Point {
+  const r = el.getBoundingClientRect();
+  return { x: e.clientX - (r.left + r.width / 2), y: e.clientY - (r.top + r.height / 2) };
+}
+
+/** The room the overlay leaves for the picture. */
+const roomIn = (el: HTMLElement): Size => ({ w: Math.max(1, el.clientWidth - 2 * MARGIN.x), h: Math.max(1, el.clientHeight - 2 * MARGIN.y) });
+
+function ImageViewer({ picture, onClose }: { picture: Picture; onClose: () => void }) {
+  const overlay = useRef<HTMLDivElement>(null);
+  const image = useRef<HTMLImageElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const [size, setSize] = useState<Size | null>(picture.size);
+  const [screen, setScreen] = useState<Size | null>(null);
+  const [view, setView] = useState<View | null>(null);
+  const [failed, setFailed] = useState(false);
+  // Pointers down on the overlay, and what the press they make up has done so far.
+  const pointers = useRef(new Map<number, Point>());
+  const press = useRef({ start: { x: 0, y: 0 }, onPicture: false, moved: false, pinched: false });
+
+  // The room it has, before the first paint, and again whenever the screen turns or resizes.
+  useLayoutEffect(() => {
+    const el = overlay.current!;
+    const measure = () => setScreen((was) => {
+      const now = roomIn(el);
+      return was && was.w === now.w && was.h === now.h ? was : now;
+    });
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
+
+  // Fitted afresh once both sizes are known, and whenever the room changes.
+  useLayoutEffect(() => {
+    if (size && screen) setView(fittedView(size, screen));
+  }, [size, screen]);
+
+  // Focus moves into the overlay, and back to the picture it came from once it closes.
+  useEffect(() => {
+    closeButton.current?.focus();
+    const from = picture.from;
+    return () => {
+      if (from.isConnected) from.focus({ preventScroll: true });
+    };
+  }, [picture.from]);
+
+  // Esc closes; Tab stays on the close button, the overlay's one control.
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      } else if (e.key === 'Tab') {
+        e.preventDefault();
+        closeButton.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [onClose]);
+
+  // The wheel zooms around the pointer; React's wheel listener is passive, so this one is the page's own.
+  useEffect(() => {
+    const el = overlay.current!;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      if (!size || !screen) return;
+      const at = fromCentre(el, e);
+      setView((v) => v && zoomAt(v, wheelFactor(e.deltaY, e.deltaMode, e.ctrlKey), at, size, screen));
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [size, screen]);
+
+  const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const at = fromCentre(e.currentTarget, e);
+    e.currentTarget.setPointerCapture(e.pointerId);
+    if (pointers.current.size === 0) press.current = { start: at, onPicture: e.target === image.current, moved: false, pinched: false };
+    pointers.current.set(e.pointerId, at);
+    if (pointers.current.size > 1) press.current.pinched = true;
+  };
+
+  const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    const was = pointers.current.get(e.pointerId);
+    if (!was) return;
+    const now = fromCentre(e.currentTarget, e);
+    const other = [...pointers.current].find(([id]) => id !== e.pointerId)?.[1];
+    pointers.current.set(e.pointerId, now);
+    const { start } = press.current;
+    if (Math.hypot(now.x - start.x, now.y - start.y) > TAP_SLOP) press.current.moved = true;
+    if (!size || !screen) return;
+    setView((v) => v && (other ? pinch(v, [was, other], [now, other], size, screen) : panBy(v, { x: now.x - was.x, y: now.y - was.y }, size, screen)));
+  };
+
+  const onPointerEnd = (e: PointerEvent<HTMLDivElement>) => {
+    if (!pointers.current.delete(e.pointerId) || pointers.current.size > 0) return;
+    const { onPicture, moved, pinched } = press.current;
+    // A tap or click beside the picture closes it; a drag, a pinch or a tap on the picture does not.
+    if (e.type === 'pointerup' && !onPicture && !moved && !pinched) onClose();
+  };
+
+  // A double-click zooms in where it is, or back out to the fit.
+  const onDoubleClick = (e: MouseEvent<HTMLImageElement>) => {
+    if (!size || !screen || !view) return;
+    const fit = fitScale(size, screen);
+    const at = fromCentre(overlay.current!, e);
+    setView(view.scale > fit * 1.01 ? fittedView(size, screen) : zoomAt(view, 2.5, at, size, screen));
+  };
+
+  const placed = size && view;
+  const larger = placed && screen && (size.w * view.scale > screen.w + 0.5 || size.h * view.scale > screen.h + 0.5);
+  return createPortal(
+    <div
+      ref={overlay}
+      className="full-view"
+      role="dialog"
+      aria-modal="true"
+      aria-label={picture.alt ? `Picture: ${picture.alt}` : 'Picture'}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerEnd}
+      onPointerCancel={onPointerEnd}
+    >
+      {failed ? (
+        <p className="full-view-error">The picture could not be loaded.</p>
+      ) : (
+        <img
+          ref={image}
+          className={`full-view-picture${larger ? ' can-drag' : ''}`}
+          src={picture.src}
+          alt={picture.alt}
+          draggable={false}
+          style={
+            placed
+              ? { width: size.w * view.scale, height: size.h * view.scale, transform: `translate(-50%, -50%) translate(${view.x}px, ${view.y}px)` }
+              : { maxWidth: `calc(100% - ${2 * MARGIN.x}px)`, maxHeight: `calc(100% - ${2 * MARGIN.y}px)`, transform: 'translate(-50%, -50%)' }
+          }
+          onLoad={(e) => {
+            const img = e.currentTarget;
+            if (!size && img.naturalWidth > 0) setSize({ w: img.naturalWidth, h: img.naturalHeight });
+          }}
+          onError={() => setFailed(true)}
+          onDoubleClick={onDoubleClick}
+        />
+      )}
+      <button
+        ref={closeButton}
+        className="full-view-close"
+        aria-label="Close picture"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={onClose}
+      >
+        ×
+      </button>
+    </div>,
+    document.body,
+  );
+}

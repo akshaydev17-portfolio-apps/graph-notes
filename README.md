@@ -14,6 +14,11 @@ A personal knowledge graph at **akshayprabhakant.com/graph**.
   you click elsewhere (a click on another link moves it there). Hovering a link changes nothing, so
   moving across a dense graph stays calm. The same in every view, read-only and signed out
   included; editing, the click also selects it for the panel.
+- **See a picture full size**: open a note (click or tap its card) and click or tap a picture in it.
+  It opens over the whole screen, whole and in its own shape, never enlarged past its own size;
+  pinch or scroll to zoom, drag to move it, and close it with ×, a click beside it, Esc, or Back
+  (which on a phone closes the picture, not the graph). Pictures on the cards themselves only
+  open the note, as any click on a card does.
 - **Read** anywhere, including offline, from the installed PWA on iOS or Android (read-only offline).
   Online, the app shows a saved copy only once the server confirms the same person is signed in;
   offline (or while the server cannot check sign-ins) it shows whatever this device last saved,
@@ -245,7 +250,9 @@ whose two cards are on screen (`frontend/lib/flow.ts` keeps React Flow's measure
 that never happens), and checks that on a phone a tapped relationship is moved into view
 above the inspector sheet. In every view (signed in, editing, signed out, and a tap on a phone) it
 clicks relationships by their lines and labels, checks which one is emphasised, and that hovering
-emphasises none.
+emphasises none. It opens a note's pictures full size, signed in and signed out on a phone: whole and
+never enlarged, zoomed by the wheel and by a two-finger pinch, never dragged off screen, never opened
+from a card, and closed by Esc, ×, a click beside the picture and Back, through one history entry.
 
 The shared site theme comes only from site-shell (`akshayDev17/site-themes`, `shell/`):
 in production `frontend/worker.js` passes every HTML page through its `compose()` over
