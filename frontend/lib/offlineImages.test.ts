@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { setSavingForOffline } from './graphData.ts';
+import { graphUrl, setSavingForOffline } from './graphData.ts';
 import {
   budgetFor,
   forgetAllOfflineImages,
   heldBytes,
+  IMAGES_CACHE,
   makeRoom,
   MAX_BUDGET,
   statusOf,
@@ -140,37 +141,49 @@ const E = 'img_00112233445566bb.png';
 const local = (slug: string, file: string) => `http://localhost/graph/api/graphs/${slug}/images/${file}`;
 
 /** A sync of graph `rag`, on screen, whose cards show `files` in order. `held` is already saved (and,
- *  being the graph on screen's, cannot be evicted); `sizes` are what the server answers each with;
- *  `library` is the graph's image list as the page holds it; `noRoom` what the last sync left stored. */
+ *  being the graph on screen's, cannot be evicted); `old` is saved for graph `old`, opened long ago, so
+ *  it may be evicted; `sizes` are what the server answers each with; `library` is the graph's image list
+ *  as the page holds it; `noRoom` what the last sync left stored. `atPut` is the stored index as each
+ *  download starts landing. */
 async function syncRag(opts: {
   files: string[];
   held: Record<string, number>;
+  old?: Record<string, number>;
   sizes: Record<string, number>;
   putFails?: Record<string, string>;
   unreachable?: string[];
   library?: Record<string, number>;
   noRoom?: number;
-}): Promise<{ cached: Set<string>; requested: string[]; status: OfflineImages; stored: OfflineIndex }> {
-  const cached = new Set(Object.keys(opts.held).map((f) => local('rag', f)));
+}): Promise<{ cached: Set<string>; requested: string[]; status: OfflineImages; stored: OfflineIndex; atPut: OfflineIndex[] }> {
+  const old = opts.old ?? {};
+  const cached = new Set([...Object.keys(opts.held).map((f) => local('rag', f)), ...Object.keys(old).map((f) => local('old', f))]);
   const requested: string[] = [];
+  const atPut: OfflineIndex[] = [];
   const storage = new Map<string, string>();
+  const stored = () => JSON.parse(storage.get(`${STORAGE_PREFIX}offline-images`)!) as OfflineIndex;
+  const oldGraph = { slug: 'old', title: 'Old', version: null, mine: true, canvas: graph('old', true, ...Object.keys(old).map((f) => `![p](attachments/old/${f})`)).canvas };
+  const graphData = {
+    match: async (url: string) => (url === graphUrl('old') && opts.old ? new Response(JSON.stringify(oldGraph)) : undefined),
+  };
   globalThis.localStorage = {
     getItem: (k: string) => storage.get(k) ?? null,
     setItem: (k: string, v: string) => void storage.set(k, v),
     removeItem: (k: string) => void storage.delete(k),
   } as unknown as Storage;
+  const images = {
+    keys: async () => [...cached].map((url) => new Request(url)),
+    match: async (url: string) => (cached.has(url) ? new Response('x') : undefined),
+    delete: async (url: string) => cached.delete(url),
+    put: async (url: string, res: Response) => {
+      atPut.push(stored());
+      const file = url.split('/').pop()!;
+      if (opts.putFails?.[file]) throw new DOMException('put failed', opts.putFails[file]);
+      await res.arrayBuffer();
+      cached.add(url);
+    },
+  };
   globalThis.caches = {
-    open: async () => ({
-      keys: async () => [...cached].map((url) => new Request(url)),
-      match: async (url: string) => (cached.has(url) ? new Response('x') : undefined),
-      delete: async (url: string) => cached.delete(url),
-      put: async (url: string, res: Response) => {
-        const file = url.split('/').pop()!;
-        if (opts.putFails?.[file]) throw new DOMException('put failed', opts.putFails[file]);
-        await res.arrayBuffer();
-        cached.add(url);
-      },
-    }),
+    open: async (name: string) => (name === IMAGES_CACHE ? images : graphData),
     delete: async () => true,
   } as unknown as CacheStorage;
   globalThis.fetch = (async (url: string) => {
@@ -184,8 +197,11 @@ async function syncRag(opts: {
   await forgetAllOfflineImages(); // a fresh start: nothing of an earlier test's index stays in memory
   setSavingForOffline(true);
   const seed: OfflineIndex = {
-    images: Object.fromEntries(Object.entries(opts.held).map(([f, bytes]) => [local('rag', f), { bytes, viewed: 1 }])),
-    graphs: { rag: 1 },
+    images: Object.fromEntries([
+      ...Object.entries(opts.held).map(([f, bytes]) => [local('rag', f), { bytes, viewed: 1 }]),
+      ...Object.entries(old).map(([f, bytes]) => [local('old', f), { bytes, viewed: 1 }]),
+    ]),
+    graphs: { rag: 1, old: 1 },
     ...(opts.noRoom === undefined ? {} : { last: { noRoom: opts.noRoom } }),
   };
   storage.set(`${STORAGE_PREFIX}offline-images`, JSON.stringify(seed));
@@ -193,8 +209,8 @@ async function syncRag(opts: {
   const onScreen = { slug: 'rag', title: 'RAG', version: null, mine: true, canvas: graph('rag', true, ...opts.files.map((f) => `![p](attachments/rag/${f})`)).canvas };
   const library = opts.library ? { slug: 'rag', images: Object.entries(opts.library).map(([file, bytes]) => ({ file, bytes })) } : null;
   let status: OfflineImages | null = null;
-  await syncOfflineImages(['rag'], onScreen, library, (s) => (status = s));
-  return { cached, requested, status: status!, stored: JSON.parse(storage.get(`${STORAGE_PREFIX}offline-images`)!) as OfflineIndex };
+  await syncOfflineImages(opts.old ? ['rag', 'old'] : ['rag'], onScreen, library, (s) => (status = s));
+  return { cached, requested, status: status!, stored: stored(), atPut };
 }
 
 test('a picture with no room is skipped and the sync goes on: 990 MB held of 1 GB, 20 MB pictures skipped, a 5 MB one saved', async () => {
@@ -239,4 +255,27 @@ test('a round cut off offline keeps the count the last whole round stored', asyn
   const { status, stored } = await syncRag({ files: [B, C], held: {}, sizes: { [B]: MB, [C]: MB }, unreachable: [B, C], noRoom: 28 });
   assert.equal(stored.last?.noRoom, 28);
   assert.equal(status.noRoom, 28, 'the status line still says what the whole round found');
+});
+
+test('a picture makes room only once it has landed: until then nothing is evicted, and a failed download evicts nothing', async () => {
+  const setup = { files: [A, B], held: { [A]: 390 * MB }, old: { [C]: 600 * MB }, sizes: { [B]: 20 * MB } };
+  const landed = await syncRag(setup);
+  assert.equal(landed.atPut.length, 1);
+  assert.equal(landed.atPut[0].images[local('rag', B)], undefined, 'not listed as saved while it downloads');
+  assert.ok(landed.atPut[0].images[local('old', C)], 'the picture it makes room with is still saved while it downloads');
+  assert.ok(landed.cached.has(local('rag', B)) && landed.stored.images[local('rag', B)], 'once landed, it is saved');
+  assert.ok(!landed.cached.has(local('old', C)) && !landed.stored.images[local('old', C)], 'and the least recently viewed picture went');
+
+  for (const failure of ['AbortError', 'QuotaExceededError']) {
+    const failed = await syncRag({ ...setup, putFails: { [B]: failure } });
+    assert.ok(failed.cached.has(local('old', C)), `${failure}: the picture that would have gone is still in the cache`);
+    assert.ok(failed.stored.images[local('old', C)], `${failure}: and still listed as saved`);
+    assert.equal(failed.stored.images[local('rag', B)], undefined, `${failure}: the room it took is given back`);
+  }
+});
+
+test('two downloads under way see each other\'s room: of two that fit only one at a time, one is saved', async () => {
+  const { cached, status } = await syncRag({ files: [A, B, D], held: { [A]: 980 * MB }, sizes: { [B]: 15 * MB, [D]: 15 * MB } });
+  assert.equal([local('rag', B), local('rag', D)].filter((url) => cached.has(url)).length, 1);
+  assert.equal(status.noRoom, 1);
 });
