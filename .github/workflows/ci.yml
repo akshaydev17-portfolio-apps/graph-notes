@@ -130,8 +130,7 @@ jobs:
       # contract: the export carries no theme of its own (site-shell adds it),
       # only the <site-theme-picker> element, an empty site path slot and the
       # :where(:root) Classic Light fallback, and the service worker precaches
-      # the page and its CSS. It also checks that no shipped script holds a
-      # regex lookbehind, which Safari before 16.4 cannot compile.
+      # the page and its CSS.
       - name: Frontend — installability contract of the export
         working-directory: frontend
         env:

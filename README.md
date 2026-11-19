@@ -28,6 +28,7 @@ A personal knowledge graph at **akshayprabhakant.com/graph**.
   Online, the app shows a saved copy only once the server confirms the same person is signed in;
   offline (or while the server cannot check sign-ins) it shows whatever this device last saved,
   whoever saved it, so the device's holder can read it.
+- **Browsers**: the page needs Safari/iOS 16.4 or newer (its third-party Markdown parsing uses regex lookbehind).
 - **Sign out** (top bar, signed in): forgets this browser's saved copy of your graphs and their
   pictures, ends the Access session through Cloudflare's logout, and returns (its `returnTo`) to the
   public graphs, whose **Sign in** leads back to your graphs.
