@@ -32,7 +32,7 @@ A personal knowledge graph at **akshayprabhakant.com/graph**.
   Access session through Cloudflare's logout, and returns (its `returnTo`) to the public graphs,
   whose **Sign in** leads back to your graphs.
 - **Obsidian**: ⋯ → **Download for Obsidian** saves a zip of every graph as `.canvas` files (Advanced
-  Canvas attributes kept). Unzip it and open the folder as a vault to read it offline on the laptop;
+  Canvas attributes kept), with each graph's pictures. Unzip it and open the folder as a vault to read it offline on the laptop;
   edits made there are not sent back.
 - **Push to `main`** deploys code only: CI tests, then redeploys `/graph` (the API at `/graph/api/*`
   and the viewer). Graph content no longer goes through the repo.
@@ -134,8 +134,7 @@ selected note (**Add to note**, in Edit mode) or **Delete…** it.
   carry scripts). Whether to add limits before a second user is
   [issue #34](https://github.com/akshayDev17/graph-notes/issues/34).
 
-Not yet: pictures in the installed app's offline copy, and pictures in the web app's Obsidian
-download (the MCP server's download already carries them). Each comes in its own later change.
+Not yet: pictures in the installed app's offline copy. It comes in its own later change.
 
 ## Version history and recovery
 
@@ -166,9 +165,10 @@ back: the bucket is not rewound.
 
 ```
 graph-notes/
-  README.md           what this is, how to open it, that editing happens online
-  <slug>.canvas       one per graph, exactly as stored, in Obsidian's own layout
-  <path>.md           a stub for each Markdown file a file card points at
+  README.md                  what this is, how to open it, that editing happens online
+  <slug>.canvas              one per graph, exactly as stored, in Obsidian's own layout
+  <path>.md                  a stub for each Markdown file a file card points at
+  attachments/<slug>/<file>  every picture in each graph's image library
 ```
 
 Unzip it and choose **Open folder as vault** in Obsidian. The core Canvas view draws every graph;
@@ -177,8 +177,13 @@ shapes, line styles and collapsed groups show too.
 
 - **Text and group cards** export as they are.
 - **Link cards** export as they are (their `url`); Obsidian shows the page when online.
-- **Pictures uploaded to a graph** are not in the download yet: their lines are, as text, so Obsidian
-  shows them as missing files until a later change adds `attachments/<slug>/` to the zip.
+- **Pictures uploaded to a graph** are all in it, at the path their lines already carry
+  (`attachments/<slug>/<file>`, from the vault's root), so Obsidian draws them on the cards as they
+  are. The whole library comes, pictures on no card included; deleted pictures and graphs in the
+  trash do not. The server zips the canvases and lists the pictures; the page adds each picture
+  itself, one at a time, streaming the zip into the file it asked for (a browser without that
+  picker, such as Safari, builds the zip in memory first). Open the folder as its own vault:
+  copied into another vault as a subfolder, the paths no longer start at the vault's root.
 - **File cards** keep their path. graph-notes stores the path, not the file, so a `.md` target gets
   a small stub note at that path (the card opens it instead of "file not found"), and any other
   target (an image, a PDF) is listed as missing in the zip's README. Absolute paths and paths with
