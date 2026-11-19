@@ -16,9 +16,11 @@ A personal knowledge graph at **akshayprabhakant.com/graph**.
   included; editing, the click also selects it for the panel.
 - **Pictures**: each graph has an image library (⋯ → **Images**). Drop or paste a picture onto a
   note, or use **＋ Upload…** in its panel: it goes into the library and a line for it goes into the
-  note. Location and other metadata are removed first, without touching a pixel. A picture stays in
-  the library until **Delete image**; removing it from a note or deleting the card keeps it. On a
-  public graph, only the pictures its cards show are public. See [Pictures](#pictures).
+  note. Location and other metadata are removed first, without touching a pixel; an HDR photo (Ultra
+  HDR from a Pixel or Samsung, an iPhone's) keeps its gain map, so an HDR screen still shows it in
+  HDR. A picture stays in the library until **Delete image**; removing it from a note or deleting
+  the card keeps it. On a public graph, only the pictures its cards show are public. See
+  [Pictures](#pictures).
 - **See a picture full size**: open a note (click or tap its card) and click or tap a picture in it.
   It opens over the whole screen, whole and in its own shape, never enlarged past its own size;
   pinch or scroll to zoom, drag to move it, and close it with ×, a click beside it, Esc, or Back
