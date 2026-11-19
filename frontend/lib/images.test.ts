@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { readdirSync } from 'node:fs';
 import { test } from 'node:test';
 
-import * as images from './images.ts';
 import {
   cardLabel,
   describeImage,
@@ -130,86 +127,6 @@ test('a path inside a web address is a web image, never a library one', () => {
   assert.equal(withoutImage(`${p} ./${p}`, 'rag', A), './');
   assert.equal(withoutImage(`see ${web('rag', A)} ${p} end`, 'rag', A), `see ${web('rag', A)} end`);
   assert.equal(rewriteImages(`(${p}) ${p}`, { [p]: `attachments/here/${A}` }), `(attachments/here/${A}) attachments/here/${A}`);
-});
-
-/**
- * An engine without regex lookbehind, `(?<=…)` and `(?<!…)`, as Safari before 16.4 (iOS 16.3 and
- * earlier) is, which Next still builds the page for: such a pattern is a SyntaxError there, so a module
- * that makes one fails to load, and the page with it. Here `RegExp` refuses one, and once `checkUses()`
- * is called so does every regex as it is used, a literal included.
- */
-const WITHOUT_LOOKBEHIND = String.raw`
-const Native = RegExp;
-const hasLookbehind = (source) => {
-  let inClass = false;
-  for (let i = 0; i < source.length; i++) {
-    if (source[i] === '\\') i++;
-    else if (inClass) inClass = source[i] !== ']';
-    else if (source[i] === '[') inClass = true;
-    else if (source.startsWith('(?<=', i) || source.startsWith('(?<!', i)) return true;
-  }
-  return false;
-};
-const refuse = (pattern) => {
-  const source = pattern instanceof Native ? pattern.source : String(pattern ?? '');
-  if (hasLookbehind(source)) throw new SyntaxError('Invalid regular expression: /' + source + '/: invalid group specifier name');
-};
-globalThis.RegExp = new Proxy(Native, {
-  construct: (target, args, newTarget) => (refuse(args[0]), Reflect.construct(target, args, newTarget)),
-  apply: (target, self, args) => (refuse(args[0]), Reflect.apply(target, self, args)),
-});
-const exec = Native.prototype.exec;
-const checkUses = () => {
-  Native.prototype.exec = function (text) {
-    refuse(this);
-    return exec.call(this, text);
-  };
-};
-`;
-
-/** What the page works out from note text with the image functions; `web` is lib/images.ts. */
-const READ_NOTES = String.raw`
-const doc = { nodes: given.texts.map((text, i) => ({ id: 'n' + i, type: 'text', text, x: 0, y: 0, width: 1, height: 1 })) };
-const path = web.imagePath('rag', given.A);
-return {
-  foreign: web.foreignImages(given.texts.join('\n'), 'here'),
-  rewritten: given.texts.map((t) => web.rewriteImages(t, { [path]: web.imagePath('here', given.A) })),
-  without: given.texts.map((t) => [web.withoutImage(t, 'rag', given.A), web.withoutPictures(t, 'rag', given.A)]),
-  usage: [...web.usage(doc, 'rag')],
-  pictures: given.texts.map((t) => web.imagesIn(t)),
-  labels: given.texts.map((t) => web.cardLabel(t)),
-  resolved: given.texts.map((t) => web.resolveImage(t, { slug: 'rag', mine: true })),
-  inserted: given.texts.map((t) => web.insertImageLine(t, web.imageLine('a [b]', path)).text),
-};
-`;
-
-test('every lib module loads, and the image functions give the same results, on an engine without regex lookbehind', () => {
-  const p = `attachments/rag/${A}`;
-  const texts = [`## Board\n![a](${p})\n#ml`, `[l](<${p}> "t") and ./${p}`, p, `${p} ${p}`, `${p} ./${p},`, `(${p}) <${p}>`,
-    `see https://raw.githubusercontent.com/me/vault/main/${p} ${p} end`, `x/${p}  ${p}`, `![o](attachments/other/${B})`, ''];
-  const given = {
-    texts,
-    A,
-    modules: readdirSync(new URL('.', import.meta.url)).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts')).map((f) => new URL(f, import.meta.url).href),
-    images: new URL('./images.ts', import.meta.url).href,
-  };
-  const script = `${WITHOUT_LOOKBEHIND}
-const given = JSON.parse(process.argv[1]);
-for (const module of given.modules) await import(module);
-const web = await import(given.images);
-const refuses = (f) => { try { f(); return false; } catch (e) { return e instanceof SyntaxError; } };
-checkUses();
-const out = {
-  refused: [refuses(() => new RegExp('(?<=a)b')), refuses(() => 'ab'.replace(/(?<!x)b/, ''))],
-  read: ((web, given) => { ${READ_NOTES} })(web, given),
-};
-Native.prototype.exec = exec;
-process.stdout.write(JSON.stringify(out));`;
-  const run = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', '--input-type=module', '-e', script, JSON.stringify(given)], { encoding: 'utf8' });
-  assert.equal(run.status, 0, run.stderr);
-  const out = JSON.parse(run.stdout);
-  assert.deepEqual(out.refused, [true, true], 'the engine refuses a lookbehind, made with RegExp or written as a literal');
-  assert.deepEqual(out.read, JSON.parse(JSON.stringify(new Function('web', 'given', READ_NOTES)(images, given))));
 });
 
 test('an empty card takes the image\'s shape at its width, the same space above and below it, at most 600px tall', () => {

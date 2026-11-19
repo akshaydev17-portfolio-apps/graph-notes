@@ -140,6 +140,25 @@ for (const [family, variable] of [['IBM Plex Mono', '--font-plex-mono'], ['Newsr
   });
 }
 
+// Browser contract: Next still builds for Safari 12 and later, and Safari before 16.4 (iOS 16.3 and
+// earlier) cannot compile a regex lookbehind, (?<=…) or (?<!…). A script holding one, as a literal or
+// as a string handed to RegExp, run or not, fails to load there, and the page with it.
+test('no shipped script holds a regex lookbehind, which Safari before 16.4 cannot compile', () => {
+  const scripts = new URL('_next/static/', out);
+  const found = [];
+  for (const file of readdirSync(scripts, { recursive: true }).filter((f) => f.endsWith('.js'))) {
+    const code = readFileSync(new URL(file, scripts), 'utf8');
+    for (const lookbehind of ['(?<=', '(?<!']) {
+      for (let at = code.indexOf(lookbehind); at >= 0; at = code.indexOf(lookbehind, at + 1)) {
+        const line = code.slice(0, at).split('\n').length;
+        const column = at - code.lastIndexOf('\n', at - 1);
+        found.push(`_next/static/${file}:${line}:${column} (offset ${at}): …${code.slice(Math.max(0, at - 40), at + 40)}…`);
+      }
+    }
+  }
+  assert.deepEqual(found, []);
+});
+
 // The old public address (/graph/public) opens signed out today and shows the public
 // gallery there until /graph does (docs/adr/0002-signed-out-graph-is-the-public-gallery.md),
 // so it must stand on its own: themed by site-shell like the app page, with the plain
