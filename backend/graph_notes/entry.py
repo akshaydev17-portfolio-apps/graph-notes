@@ -54,9 +54,9 @@ def to_response(reply: Reply) -> Response:
         headers = {"content-type": "application/json", "cache-control": "no-cache", **reply.headers}
         return Response(json.dumps(reply.body), headers=headers, status=reply.status)
     # Bytes (the export), or an image's R2 body stream, passed through unread; image replies set
-    # their own caching headers.
+    # their own caching headers. A 304 has no body at all: JS refuses even an empty one.
     headers = {"cache-control": "no-store", **reply.headers}
-    return Response(reply.body, headers=headers, status=reply.status)
+    return Response(None if reply.status in (204, 304) else reply.body, headers=headers, status=reply.status)
 
 
 def _epoch_ms(uploaded) -> int:

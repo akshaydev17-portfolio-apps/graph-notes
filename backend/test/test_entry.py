@@ -170,6 +170,8 @@ class BodyTest(unittest.TestCase):
         self.assertEqual(reply.status, 200)
         self.assertEqual(reply.body[0], "stream of", "passed through unread")
         self.assertEqual((reply.headers["content-type"], reply.headers["cache-control"]), ("image/png", "private, no-cache"))
+        again = send(Request("GET", f"/graph/api/graphs/example/images/{file}", signed_in(**{"if-none-match": reply.headers["etag"]})), db, images=r2)
+        self.assertEqual((again.status, again.body), (304, None), "a 304 carries no body, not even an empty one")
 
     def test_a_read_never_reads_a_body(self):
         request = Request("GET", "/graph/api/public/graphs", {})
