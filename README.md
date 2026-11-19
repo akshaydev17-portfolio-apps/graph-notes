@@ -139,7 +139,8 @@ selected note (**Add to note**, in Edit mode) or **Delete…** it.
   status line says "Saving images for offline · 34 of 120". Library pictures on no card, and older
   versions, are not saved. The copy keeps within a budget, the smaller of 1 GB and half the free
   space the browser reports, the least recently viewed going first (never the graph on screen's);
-  when that stops it, the status line says "Offline copy full: 212 of 240 images saved". Offline, a
+  a picture that still does not fit is skipped and the rest are saved, and the status line says
+  "28 images not saved for offline: not enough space". Offline, a
   picture not saved yet shows "Not saved for offline yet", and the status line counts the graph's.
   Delete image drops this device's copy at once; one deleted on another device goes the next time
   this one is online. Moving a graph to the trash, deleting it forever, Sign out and another person
