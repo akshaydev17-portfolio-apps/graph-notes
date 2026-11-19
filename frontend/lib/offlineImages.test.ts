@@ -1,20 +1,25 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { setSavingForOffline } from './graphData.ts';
 import {
   budgetFor,
+  forgetAllOfflineImages,
   heldBytes,
   makeRoom,
   MAX_BUDGET,
   statusOf,
+  syncOfflineImages,
   toDrop,
   toFetch,
   unsavedIn,
   viewed,
   wantedImages,
+  type OfflineImages,
   type OfflineIndex,
   type SavedGraph,
 } from './offlineImages.ts';
+import { STORAGE_PREFIX } from './signOut.ts';
 
 const ORIGIN = 'https://example.test/graph/?g=rag';
 const A = 'img_7f3a91c0e1b2d4f5.jpg';
@@ -116,13 +121,86 @@ test('opening a graph marks it and its saved pictures as viewed now, leaving the
   assert.equal(next.images[own('rag', B)], undefined, 'a picture not saved yet gets no entry');
 });
 
-test('the status counts what is saved of what is wanted, and says full only once a sync stopped at the budget', () => {
+test('the status counts what is saved of what is wanted, and what the last sync skipped for lack of space once it is done', () => {
   const wanted = wantedImages([graph('rag', true, `![a](attachments/rag/${A}) ![b](attachments/rag/${B})`)], ORIGIN);
-  const idx = { ...index({ [own('rag', A)]: [10, 1], [own('gone', A)]: [10, 1] }), last: { wanted: 2, saved: 1, full: true } };
+  const idx = { ...index({ [own('rag', A)]: [10, 1], [own('gone', A)]: [10, 1] }), last: { wanted: 2, saved: 1, noRoom: 1 } };
   const status = statusOf(idx, wanted, true);
-  assert.deepEqual([status.wanted, status.saved, status.saving, status.full], [2, 1, true, false]);
+  assert.deepEqual([status.wanted, status.saved, status.saving, status.noRoom], [2, 1, true, 0]);
   const done = statusOf(idx, wanted, false);
-  assert.deepEqual([done.saving, done.full], [false, true]);
+  assert.deepEqual([done.saving, done.noRoom], [false, 1]);
   assert.equal(statusOf(index({ [own('rag', A)]: [1, 1], [own('rag', B)]: [1, 1] }), wanted, true).saving, false, 'nothing left to save');
   assert.equal(unsavedIn(graph('rag', true, `![a](attachments/rag/${A}) ![b](attachments/rag/${B})`), status.held, ORIGIN), 1);
+});
+
+// ── the sync, with stand-ins for the network, the cache and local storage ──
+
+const MB = 1_000_000;
+const D = 'img_00112233445566aa.png';
+const local = (slug: string, file: string) => `http://localhost/graph/api/graphs/${slug}/images/${file}`;
+
+/** A sync of graph `rag`, on screen, whose cards show `files` in order. `held` is already saved (and,
+ *  being the graph on screen's, cannot be evicted); `sizes` are what the server answers each with. */
+async function syncRag(opts: {
+  files: string[];
+  held: Record<string, number>;
+  sizes: Record<string, number>;
+  putFails?: Record<string, string>;
+}): Promise<{ cached: Set<string>; status: OfflineImages; stored: OfflineIndex }> {
+  const cached = new Set(Object.keys(opts.held).map((f) => local('rag', f)));
+  const storage = new Map<string, string>();
+  globalThis.localStorage = {
+    getItem: (k: string) => storage.get(k) ?? null,
+    setItem: (k: string, v: string) => void storage.set(k, v),
+    removeItem: (k: string) => void storage.delete(k),
+  } as unknown as Storage;
+  globalThis.caches = {
+    open: async () => ({
+      keys: async () => [...cached].map((url) => new Request(url)),
+      match: async (url: string) => (cached.has(url) ? new Response('x') : undefined),
+      delete: async (url: string) => cached.delete(url),
+      put: async (url: string, res: Response) => {
+        const file = url.split('/').pop()!;
+        if (opts.putFails?.[file]) throw new DOMException('put failed', opts.putFails[file]);
+        await res.arrayBuffer();
+        cached.add(url);
+      },
+    }),
+    delete: async () => true,
+  } as unknown as CacheStorage;
+  globalThis.fetch = (async (url: string) => {
+    const file = String(url).split('/').pop()!;
+    return new Response('x', { status: 200, headers: { 'content-type': 'image/png', 'content-length': String(opts.sizes[file]) } });
+  }) as typeof fetch;
+
+  setSavingForOffline(false);
+  await forgetAllOfflineImages(); // a fresh start: nothing of an earlier test's index stays in memory
+  setSavingForOffline(true);
+  const seed: OfflineIndex = { images: Object.fromEntries(Object.entries(opts.held).map(([f, bytes]) => [local('rag', f), { bytes, viewed: 1 }])), graphs: { rag: 1 } };
+  storage.set(`${STORAGE_PREFIX}offline-images`, JSON.stringify(seed));
+
+  const onScreen = { slug: 'rag', title: 'RAG', version: null, mine: true, canvas: graph('rag', true, ...opts.files.map((f) => `![p](attachments/rag/${f})`)).canvas };
+  let status: OfflineImages | null = null;
+  await syncOfflineImages(['rag'], onScreen, (s) => (status = s));
+  return { cached, status: status!, stored: JSON.parse(storage.get(`${STORAGE_PREFIX}offline-images`)!) as OfflineIndex };
+}
+
+test('a picture with no room is skipped and the sync goes on: 990 MB held of 1 GB, 20 MB pictures skipped, a 5 MB one saved', async () => {
+  const { cached, status, stored } = await syncRag({ files: [A, B, D, C], held: { [A]: 990 * MB }, sizes: { [B]: 20 * MB, [D]: 20 * MB, [C]: 5 * MB } });
+  assert.ok(!cached.has(local('rag', B)) && !cached.has(local('rag', D)), 'the 20 MB pictures are not saved');
+  assert.ok(cached.has(local('rag', C)), 'the 5 MB picture behind them is');
+  assert.ok(cached.has(local('rag', A)), 'nothing of the graph on screen was evicted');
+  assert.deepEqual([status.saving, status.saved, status.wanted, status.noRoom], [false, 2, 4, 2]);
+  assert.equal(stored.last?.noRoom, 2, 'kept for the status line offline');
+});
+
+test('only the browser\'s quota counts as no room; a download cut off mid-way stops the round as offline', async () => {
+  const quota = await syncRag({ files: [B, C, D], held: {}, sizes: { [B]: MB, [C]: MB, [D]: MB }, putFails: { [B]: 'QuotaExceededError' } });
+  assert.deepEqual([...quota.cached].sort(), [local('rag', C), local('rag', D)].sort(), 'the quota skips one picture, the rest are saved');
+  assert.equal(quota.status.noRoom, 1);
+  assert.equal(quota.stored.images[local('rag', B)], undefined, 'its room is given back');
+
+  const cut = await syncRag({ files: [B, C, D], held: {}, sizes: { [B]: MB, [C]: MB, [D]: MB }, putFails: { [B]: 'AbortError', [C]: 'AbortError' } });
+  assert.equal(cut.status.noRoom, 0, 'an interrupted download is not lack of space');
+  assert.equal(cut.cached.has(local('rag', D)), false, 'the round stops; the next online sync retries');
+  assert.equal(cut.stored.images[local('rag', B)], undefined);
 });

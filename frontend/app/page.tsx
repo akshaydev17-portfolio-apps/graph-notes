@@ -1029,8 +1029,10 @@ export default function Page() {
           {!offlineNow && offlineImages?.saving && (
             <span className="badge" role="status">Saving images for offline · {offlineImages.saved} of {offlineImages.wanted}</span>
           )}
-          {offlineImages?.full && !offlineImages.saving && (
-            <span className="badge warn">Offline copy full: {offlineImages.saved} of {offlineImages.wanted} images saved</span>
+          {offlineImages && offlineImages.noRoom > 0 && !offlineImages.saving && (
+            <span className="badge warn">
+              {offlineImages.noRoom === 1 ? '1 image' : `${offlineImages.noRoom} images`} not saved for offline: not enough space
+            </span>
           )}
           {sync === 'signin' && (
             <a className="badge warn" href="/graph/signin">
