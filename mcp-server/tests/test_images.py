@@ -337,9 +337,11 @@ def run_web_app(tmp_path, body: str, given: object) -> object:
         pytest.skip("needs node 22.6+ to run the web app's TypeScript")
     script = tmp_path / "check.mjs"
     script.write_text(f"import * as web from {json.dumps((REPO / 'frontend/lib/images.ts').as_uri())};\n"
-                      "const given = JSON.parse(process.argv[2]);\nlet out;\n" + body + "\nconsole.log(JSON.stringify(out));\n")
-    ran = subprocess.run(["node", "--experimental-strip-types", "--no-warnings", str(script), json.dumps(given)],
-                         capture_output=True, text=True, timeout=60)
+                      "import { readFileSync } from 'node:fs';\n"
+                      "const given = JSON.parse(readFileSync(0, 'utf8'));\nlet out;\n" + body + "\nconsole.log(JSON.stringify(out));\n")
+    # On stdin, not argv: Linux caps one argument at 128 KiB, and the sample pictures pass that.
+    ran = subprocess.run(["node", "--experimental-strip-types", "--no-warnings", str(script)],
+                         input=json.dumps(given), capture_output=True, text=True, timeout=60)
     assert ran.returncode == 0, ran.stderr
     return json.loads(ran.stdout)
 
