@@ -18,8 +18,9 @@
  * through the API, from the graph named by ImageSource: the owner's route on your own graph, the
  * public route on anyone else's. Where it cannot be drawn it says why in a quiet box, never the
  * browser's broken-picture icon: "Image removed" (deleted from the library), "Not saved for offline
- * yet" (offline), or "Not in this graph's images" (a path naming another graph). The card on the
- * canvas draws its pictures the same way (CardPicture).
+ * yet" (offline, and not in the pictures' offline copy, which the service worker answers from), or
+ * "Not in this graph's images" (a path naming another graph). The card on the canvas draws its
+ * pictures the same way (CardPicture).
  */
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -28,6 +29,7 @@ import remarkGfm from 'remark-gfm';
 
 import { API_BASE } from '@/lib/graphData';
 import { resolveImage } from '@/lib/images';
+import { forgetOfflineImage } from '@/lib/offlineImages';
 import { fittedView, panBy, pinch, wheelFactor, zoomAt, type Point, type Size, type View } from '@/lib/imageView';
 
 /**
@@ -155,6 +157,8 @@ function Picture({ src, alt, onOpen, ...props }: ComponentProps<'img'> & { onOpe
     if (!navigator.onLine) return setTrouble({ url, why: 'offline' });
     try {
       const res = await fetch(resolved.url, { method: 'HEAD', credentials: 'same-origin', cache: 'no-store' });
+      // Gone from the library: this device's offline copy of it goes too.
+      if (res.status === 404) void forgetOfflineImage(resolved.url);
       setTrouble({ url, why: res.status === 404 ? 'removed' : 'failed' });
     } catch {
       setTrouble({ url, why: 'offline' });

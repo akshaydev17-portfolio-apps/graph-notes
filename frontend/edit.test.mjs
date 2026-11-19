@@ -104,7 +104,7 @@ async function openApp(t, { phone = false, cameFrom = null, publish = [], signed
   );
   // `requests` is every API call the page made; a test sets `net.instead` to answer some itself.
   const requests = [];
-  const net = { instead: signedOut ? signedOutApi : null };
+  const net = { instead: signedOut ? signedOutApi : null, offline: false };
   for (const slug of publish) {
     const res = await fetch(`${api}/graph/api/graphs/${slug}/visibility`, {
       method: 'POST',
@@ -117,6 +117,8 @@ async function openApp(t, { phone = false, cameFrom = null, publish = [], signed
     const url = new URL(route.request().url());
     const call = `${route.request().method()} ${url.pathname}`;
     requests.push(call);
+    // Routed calls are answered from Node, which the browser's offline switch does not reach (goOffline).
+    if (net.offline) return route.abort('internetdisconnected');
     if (await net.instead?.(route, call)) return;
     // A call the API never answered (one still on its way when the test ends and the API
     // stops) is a network failure to the page, not an error of the test.
@@ -1965,4 +1967,167 @@ test('a card that takes a picture\'s shape has as much space below the picture a
     assert.ok(gaps.below >= gaps.above - 0.5, `${where}: the picture is not cut off (below ${gaps.below}px)`);
     assert.deepEqual(errors, []);
   }
+});
+
+// ── pictures for offline ─────────────────────────────────────────────────────
+
+/** The pictures this browser keeps for offline (`graph-images-v1`), as paths. */
+const savedPictures = (page) =>
+  page.evaluate(async () => ((await caches.has('graph-images-v1')) ? (await (await caches.open('graph-images-v1')).keys()).map((r) => new URL(r.url).pathname).sort() : []));
+const ownRoute = (path) => `/graph/api/graphs/${path.split('/')[1]}/images/${path.split('/')[2]}`;
+
+/** Takes the browser off the network, the API calls the test routes included (or back on). */
+async function goOffline({ context, net }, offline = true) {
+  net.offline = offline;
+  await context.setOffline(offline);
+}
+
+/** Reloads once the service worker controls the page, so the pictures' copy can be served from it. */
+async function underServiceWorker(page) {
+  await page.waitForFunction(() => navigator.serviceWorker?.controller !== null, null, { timeout: 20000 });
+  await page.reload();
+  await page.waitForSelector('.react-flow__node');
+}
+
+/** What a card shows for its picture: 'picture' once drawn, or the box's title. */
+const cardPicture = (page, id) =>
+  page.waitForFunction((id) => {
+    const note = document.querySelector(`.react-flow__node[data-id="${id}"] .note`);
+    const box = note?.querySelector('.image-box-title');
+    if (box) return box.textContent;
+    const img = note?.querySelector('img');
+    return img?.complete && img.naturalWidth > 0 ? 'picture' : null;
+  }, id, { timeout: 20000 }).then((h) => h.jsonValue());
+
+test('offline, a picture saved for offline shows from the copy, and one not saved yet shows the box and is counted', async (t) => {
+  const app = await openApp(t);
+  const { page, errors, net } = app;
+  const saved = await uploadElsewhere(app, 'example', pngOf(300, 200, [20, 120, 60]), { name: 'saved.png' });
+  const unsaved = await uploadElsewhere(app, 'example', pngOf(200, 200, [200, 40, 40]), { name: 'unsaved.png' });
+  await addCardsElsewhere(app, 'example', { saved: `## Saved\n![saved.png](${saved.path})`, unsaved: `## Unsaved\n![unsaved.png](${unsaved.path})` });
+  // The second picture's download fails while online, so it is never saved.
+  net.instead = async (route, call) => call === `GET ${ownRoute(unsaved.path)}` && (await route.fulfill({ status: 500, body: 'no' }), true);
+  await underServiceWorker(page);
+  assert.deepEqual(await eventually(() => savedPictures(page), (s) => s.length === 1), [ownRoute(saved.path)], 'only the first is saved');
+
+  await goOffline(app);
+  const answers = [];
+  page.on('response', (res) => res.url().includes('/images/') && answers.push([new URL(res.url()).pathname, res.status(), res.fromServiceWorker()]));
+  await page.reload();
+  await page.getByText('Offline: showing the saved copy, read-only').waitFor();
+  await page.getByRole('button', { name: 'Fit View' }).click();
+  assert.equal(await cardPicture(page, 'saved'), 'picture', 'the saved one is drawn from the copy');
+  assert.deepEqual(answers.filter(([path]) => path === ownRoute(saved.path)).at(-1), [ownRoute(saved.path), 200, true], 'answered by the service worker');
+  assert.equal(await cardPicture(page, 'unsaved'), 'Not saved for offline yet');
+  await page.getByText('1 image not saved for offline yet').waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('while pictures are saved for offline the status line counts them, and the badge goes once they are saved', async (t) => {
+  const app = await openApp(t);
+  const { page, errors, net } = app;
+  const one = await uploadElsewhere(app, 'example', pngOf(120, 80), { name: 'one.png' });
+  await addCardsElsewhere(app, 'example', { one: `![one.png](${one.path})` });
+  let release;
+  const held = new Promise((r) => (release = r));
+  // The card's own request goes through; the copy's download (a second request) waits.
+  let seen = 0;
+  net.instead = async (route, call) => call === `GET ${ownRoute(one.path)}` && ++seen > 1 && (await held, false);
+  await underServiceWorker(page);
+  const badge = page.locator('.status .badge', { hasText: 'Saving images for offline' });
+  await badge.waitFor();
+  assert.equal(await badge.textContent(), 'Saving images for offline · 0 of 1');
+  release();
+  await badge.waitFor({ state: 'detached' });
+  assert.deepEqual(await savedPictures(page), [ownRoute(one.path)]);
+  assert.deepEqual(errors, []);
+});
+
+test('Delete image drops this device\'s copy at once, and one deleted on another device goes at this device\'s next sync', async (t) => {
+  const app = await openApp(t);
+  const { page, errors, stored, api, base } = app;
+  const here = await uploadElsewhere(app, 'example', pngOf(120, 80, [0, 0, 200]), { name: 'deleted-here.png' });
+  const there = await uploadElsewhere(app, 'example', pngOf(120, 80, [0, 200, 0]), { name: 'deleted-on-laptop.png' });
+  await addCardsElsewhere(app, 'example', { here: `![deleted-here.png](${here.path})`, there: `![deleted-on-laptop.png](${there.path})` });
+  await underServiceWorker(page);
+  assert.equal((await eventually(() => savedPictures(page), (s) => s.length === 2)).length, 2);
+
+  await page.getByRole('button', GRAPH_MENU).click();
+  await page.getByRole('menuitem', { name: 'Images' }).click();
+  await page.locator('.images-panel .image-row', { hasText: 'deleted-here.png' }).getByRole('button', { name: 'Delete…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Delete image' });
+  await dialog.getByText('Copies saved for offline on your other devices go the next time they are online.').waitFor();
+  await dialog.getByRole('button', { name: 'Delete image' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.deepEqual(await eventually(() => savedPictures(page), (s) => s.length === 1), [ownRoute(there.path)], 'this device\'s copy went with it');
+
+  // Deleted on the laptop: the phone's copy stays until it next syncs, then goes.
+  const head = (await stored('example')).version.n;
+  const res = await fetch(`${api}/graph/api/graphs/example/images/${there.file}?base=${head}`, { method: 'DELETE', headers: { origin: base, 'x-graph-notes': '1' } });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await savedPictures(page), [ownRoute(there.path)]);
+  await page.reload();
+  assert.deepEqual(await eventually(() => savedPictures(page), (s) => s.length === 0), [], 'gone at the next sync');
+  assert.deepEqual(errors, []);
+});
+
+test('a graph moved to the trash drops its saved pictures, and other graphs keep theirs', async (t) => {
+  const app = await openApp(t);
+  const { page, errors } = app;
+  const kept = await uploadElsewhere(app, 'kmeans-in-production', pngOf(100, 100, [90, 90, 0]), { name: 'kept.png' });
+  const trashed = await uploadElsewhere(app, 'example', pngOf(100, 100, [0, 90, 90]), { name: 'trashed.png' });
+  await addCardsElsewhere(app, 'kmeans-in-production', { kept: `![kept.png](${kept.path})` });
+  await addCardsElsewhere(app, 'example', { trashed: `![trashed.png](${trashed.path})` });
+  await underServiceWorker(page);
+  assert.equal((await eventually(() => savedPictures(page), (s) => s.length === 2)).length, 2, 'both graphs\' pictures saved');
+
+  await page.getByRole('button', GRAPH_MENU).click();
+  await page.getByRole('menuitem', { name: 'Move to trash…' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: /Move to trash/ }).click();
+  await noticeOf(page).filter({ hasText: 'to the trash' }).waitFor();
+  assert.deepEqual(await eventually(() => savedPictures(page), (s) => s.length === 1), [ownRoute(kept.path)]);
+  assert.deepEqual(errors, []);
+});
+
+test('Sign out empties the pictures\' copy and its index', async (t) => {
+  const app = await openApp(t);
+  const { page, errors, net } = app;
+  const one = await uploadElsewhere(app, 'example', pngOf(100, 60), { name: 'one.png' });
+  await addCardsElsewhere(app, 'example', { one: `![one.png](${one.path})` });
+  await underServiceWorker(page);
+  await eventually(() => savedPictures(page), (s) => s.length === 1);
+  const index = () => page.evaluate(() => localStorage.getItem('graph-notes:offline-images'));
+  assert.ok(await index(), 'the copy has its index');
+
+  await page.context().route('**/cdn-cgi/access/logout*', (route) => {
+    net.instead = signedOutApi;
+    return route.fulfill({ status: 302, headers: { location: new URL(route.request().url()).searchParams.get('returnTo') } });
+  });
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.getByRole('heading', { name: 'Public graphs' }).waitFor();
+  assert.equal(await page.evaluate(() => caches.has('graph-images-v1')), false, 'no pictures copy');
+  assert.equal(await index(), null, 'no index');
+  assert.deepEqual(errors, []);
+});
+
+test('another reader on this browser drops the pictures\' copy; theirs is saved by the routes they read through', async (t) => {
+  const app = await openApp(t, { someoneElse: 'reader@example.test', publish: ['example'] });
+  const { page, errors, net, otherApi } = app;
+  const one = await uploadElsewhere(app, 'example', pngOf(100, 60), { name: 'one.png' });
+  await addCardsElsewhere(app, 'example', { one: `![one.png](${one.path})` });
+  await underServiceWorker(page);
+  assert.deepEqual(await eventually(() => savedPictures(page), (s) => s.length === 1), [ownRoute(one.path)]);
+
+  // The same browser, now someone else's session: 'example' is the owner's public graph to them, and
+  // its pictures come through the public route.
+  net.instead = async (route) => {
+    const url = new URL(route.request().url());
+    await route.fetch({ url: otherApi + url.pathname + url.search }).then((response) => route.fulfill({ response }), () => route.abort().catch(() => {}));
+    return true;
+  };
+  await page.reload();
+  await page.getByText('Public · view only').waitFor();
+  const publicRoute = `/graph/api/public/graphs/example/images/${one.file}`;
+  assert.deepEqual(await eventually(() => savedPictures(page), (s) => s.length === 1 && s[0] === publicRoute), [publicRoute], 'the owner\'s copy went; the reader\'s is their own');
+  assert.deepEqual(errors, []);
 });

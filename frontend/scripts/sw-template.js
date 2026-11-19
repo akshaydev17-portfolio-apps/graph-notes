@@ -3,7 +3,12 @@
  *
  * Caches the whole app (every file of the static export) under one versioned
  * cache, so the PWA opens with no network. The graph data itself is cached by the
- * page (lib/graphData.ts), not here: /graph/api/* always goes to the network.
+ * page (lib/graphData.ts), not here: /graph/api/* always goes to the network,
+ * apart from the two picture routes. Those go to the network first too, and only
+ * when it fails (no answer, or a 503: the server cannot check sign-ins) does this
+ * worker answer from the pictures' offline copy, `graph-images-v1`, which the page
+ * fills (lib/offlineImages.ts). This worker never writes it, so Sign out's
+ * clearing it stays final.
  *
  * Install is all-or-nothing (`addAll`): if any file fails to download, this
  * worker is discarded and the previous version keeps serving. A new version waits
@@ -36,6 +41,10 @@ const NAV_TIMEOUT_MS = 3000;
 // The old public address (/graph/public) decides on the network whether to go on to
 // /graph/ (app/public/page.tsx) and has no offline copy: served from the network
 // only, so it never replaces the cached /graph/.
+const IMAGES_CACHE = 'graph-images-v1';
+// The owner's and the public picture GETs (backend/graph_notes/api.py). A history preview's ?at=
+// is never saved, so it falls back to nothing.
+const IMAGE_ROUTE = /^\/graph\/api\/(?:public\/)?graphs\/[a-z0-9][a-z0-9-]{0,62}\/images\/img_[0-9a-f]{16}\.(?:png|jpg|webp|gif)$/;
 const NETWORK_ONLY = [/^\/graph\/api\//, /^\/graph\/signin\/?$/, /^\/graph\/sw\.js$/, /^\/graph\/public(?:\.txt)?\/?$/];
 const SHELL_FILE = /^(?:\/graph)?\/_site\/[0-9a-f]{12}\//;
 const SHELL_REF = /\b(?:src|href)="((?:\/graph)?\/_site\/[0-9a-f]{12}\/[^"]+)"/g;
@@ -75,6 +84,10 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(cacheFirst(req, SHELL_CACHE));
     return;
   }
+  if (IMAGE_ROUTE.test(url.pathname)) {
+    event.respondWith(networkFirstImage(req));
+    return;
+  }
   if (!url.pathname.startsWith('/graph') || NETWORK_ONLY.some((re) => re.test(url.pathname))) return;
 
   if (req.mode === 'navigate') {
@@ -94,6 +107,27 @@ async function cacheFirst(req, cacheName) {
   const res = await fetch(req);
   if (res.ok) await cache.put(req, res.clone());
   return res;
+}
+
+/** A picture from the network; its saved copy only when the network fails. */
+async function networkFirstImage(req) {
+  let res;
+  try {
+    res = await fetch(req);
+  } catch {
+    return (await savedImage(req)) || Response.error();
+  }
+  if (res.status === 503) return (await savedImage(req)) || res;
+  return res;
+}
+
+/** The saved copy of a picture, matched by its exact address (a query, as a history preview's, never matches). */
+async function savedImage(req) {
+  try {
+    return await caches.match(req.url, { cacheName: IMAGES_CACHE, ignoreVary: true });
+  } catch {
+    return undefined;
+  }
 }
 
 async function networkFirstPage(event) {
