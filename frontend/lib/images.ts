@@ -742,8 +742,9 @@ function withExif(primary: Walked, headroom: [number, Uint8Array][] | null): Uin
  *  (findGainMap); every other picture (a multi-picture file's thumbnails and depth maps) and trailer (a
  *  motion photo's video) goes. Of the primary's segments, drops comments and every application segment
  *  but JFIF, the colour profile, Adobe's and what its gain map is drawn with, adding back an Exif of its
- *  orientation alone so photos stay upright, and a multi-picture index of the two pictures; the tables,
- *  frames and scans (the image data) stay as they are. */
+ *  orientation alone so photos stay upright (and beside an Apple gain map its HDR headroom,
+ *  exifSegment), and a multi-picture index of the two pictures; the tables, frames and scans (the image
+ *  data) stay as they are. */
 function stripJpeg(b: Uint8Array): Uint8Array {
   const map = findGainMap(b);
   if (map) {
@@ -852,9 +853,9 @@ function stripGif(b: Uint8Array): Uint8Array {
 /**
  * The same picture without location and other metadata, losslessly: no pixel is decoded or changed.
  * Each format keeps only what a decoder reads to draw it (and JPEG its orientation, as an Exif of that
- * alone): JPEG its primary image and its HDR gain map, with only what the gain map is drawn with, PNG,
- * WebP and GIF their image data, colour and animation; everything else, and anything after the
- * picture's end, goes.
+ * alone but an Apple gain map's HDR headroom): JPEG its primary image and its HDR gain map, with only
+ * what the gain map is drawn with, PNG, WebP and GIF their image data, colour and animation; everything
+ * else, and anything after the picture's end, goes.
  */
 export function stripMetadata(bytes: Uint8Array, type: string): Uint8Array {
   if (type === 'image/jpeg') return stripJpeg(bytes);
