@@ -11,7 +11,7 @@ import type { CanvasDoc } from './canvas.ts';
 import type { GraphSummary, Version, Visibility } from './graph.ts';
 import { API_BASE, classifyResponse } from './graphData.ts';
 import { ownImageUrl, parseImagePath, type LibraryImage } from './images.ts';
-import { ExportStopped, readZip, vaultZip, type ExportImage, type Stop } from './obsidianExport.ts';
+import { ExportStopped, readZip, stopOfflineOnReadError, vaultZip, type ExportImage, type Stop } from './obsidianExport.ts';
 
 export type Result<T> =
   | { kind: 'ok'; data: T }
@@ -127,7 +127,7 @@ async function fetchExportImage(path: string): Promise<ReadableStream<Uint8Array
   const verdict = classifyResponse(res);
   if (verdict === 'signin') throw new ExportStopped({ kind: 'signin' });
   if (verdict === 'error' || !res.body) throw new ExportStopped({ kind: 'error', status: res.status, message: `a picture: HTTP ${res.status}` });
-  return res.body;
+  return stopOfflineOnReadError(res.body);
 }
 
 /**
@@ -160,23 +160,20 @@ export async function downloadExport(
   };
 
   let res: Response;
+  let zip: Uint8Array | null = null;
   try {
     res = await fetch(url('/export'), { redirect: 'manual', credentials: 'same-origin', cache: 'no-store' });
+    if (classifyResponse(res) === 'ok' && (res.headers.get('content-type') ?? '').includes('zip')) zip = new Uint8Array(await res.arrayBuffer());
   } catch {
     return fail({ kind: 'offline' });
   }
-  const verdict = classifyResponse(res);
-  const zip = verdict === 'ok' && (res.headers.get('content-type') ?? '').includes('zip') ? await res.blob() : null;
-  if (!zip) return fail(verdict === 'error' ? { kind: 'error', status: res.status, message: `HTTP ${res.status}` } : { kind: 'signin' });
+  if (!zip) return fail(classifyResponse(res) === 'error' ? { kind: 'error', status: res.status, message: `HTTP ${res.status}` } : { kind: 'signin' });
   const listed = await call<{ images: ExportImage[] }>('GET', '/export/images');
   if (listed.kind === 'conflict') return fail({ kind: 'error', status: 409, message: listed.message });
   if (listed.kind !== 'ok') return fail(listed);
 
   try {
-    // With no pictures, the server's zip is the whole download, byte for byte.
-    const out = listed.data.images.length === 0
-      ? zip.stream()
-      : vaultZip(await readZip(new Uint8Array(await zip.arrayBuffer())), listed.data.images, fetchExportImage, now, onPicture);
+    const out = vaultZip(await readZip(zip), listed.data.images, fetchExportImage, now, onPicture);
     if (file) {
       await out.pipeTo(file);
       return 'saved';

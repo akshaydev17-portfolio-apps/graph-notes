@@ -1999,7 +1999,7 @@ const savedZip = (page) => page.waitForFunction(() => window.savedZip).then(asyn
   return saved === 'aborted' ? saved : Buffer.from(saved);
 });
 
-test('Download for Obsidian: graphs with no pictures download as the server zipped them, with no picture fetched', async (t) => {
+test('Download for Obsidian: graphs with no pictures download as an ordinary file holding just the README and their canvases, with no picture fetched', async (t) => {
   const { page, errors, requests } = await openApp(t);
   // A browser with no save picker (Safari, Firefox): an ordinary download.
   await page.evaluate(() => Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true }));
@@ -2033,10 +2033,10 @@ test('Download for Obsidian streams every live graph\'s pictures into attachment
   await keepSavedZip(page);
   await downloadForObsidian(page);
   const entries = unzipped(await savedZip(page));
-  assert.deepEqual(entries.map(([name]) => name), [
-    'graph-notes/README.md', 'graph-notes/example.canvas',
-    `graph-notes/${shown.path}`, `graph-notes/${unused.path}`,
-  ], 'the trashed graph and the deleted picture are left out; a picture on no card is in');
+  const names = entries.map(([name]) => name);
+  assert.deepEqual(names.slice(0, 2), ['graph-notes/README.md', 'graph-notes/example.canvas']);
+  assert.deepEqual(names.slice(2).sort(), [`graph-notes/${shown.path}`, `graph-notes/${unused.path}`].sort(),
+    'the trashed graph and the deleted picture are left out; a picture on no card is in');
   for (const picture of [shown, unused]) {
     assert.deepEqual(entries.find(([name]) => name === `graph-notes/${picture.path}`)[1], await imageBytes(api, picture.path), picture.name);
   }

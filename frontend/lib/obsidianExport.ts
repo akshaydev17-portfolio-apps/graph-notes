@@ -10,7 +10,6 @@
  * No React, no DOM: lib/obsidianExport.test.ts runs it under `node --test`.
  */
 import { makeZip } from 'client-zip';
-import { parseImagePath } from './images.ts';
 
 /** The one folder the server's zip holds everything in (`FOLDER` in backend/graph_notes/export.py). */
 export const VAULT_FOLDER = 'graph-notes';
@@ -78,17 +77,33 @@ export async function readZip(zip: Uint8Array): Promise<ZipFile[]> {
   return files;
 }
 
-/** The zip entry for a listed picture, or null when the path is not a library path. */
-export function vaultPath(path: string): string | null {
-  const parsed = parseImagePath(path);
-  return parsed ? `${VAULT_FOLDER}/attachments/${parsed.slug}/${parsed.file}` : null;
+/**
+ * A picture's body whose read failures stop the download as offline: the connection dropped while
+ * the picture was coming in.
+ */
+export function stopOfflineOnReadError(body: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } catch {
+        controller.error(new ExportStopped({ kind: 'offline' }));
+        return;
+      }
+      if (chunk.done) controller.close();
+      else controller.enqueue(chunk.value);
+    },
+    cancel: (reason) => reader.cancel(reason),
+  });
 }
 
 /**
- * The vault's files: the server's, then each picture under `attachments/`, fetched only when the
- * zip reaches it. `fetchImage` gives a picture's body, null when it was deleted since the list was
- * read (it is left out, as every deleted picture is), or throws `ExportStopped`. `onPicture` hears
- * how many pictures are in the zip so far.
+ * The vault's files: the server's, then each picture at `attachments/<slug>/<file>` inside the
+ * vault folder, fetched only when the zip reaches it. `fetchImage` gives a picture's body, null
+ * when it was deleted since the list was read (it is left out, as every deleted picture is), or
+ * throws `ExportStopped`. `onPicture` hears how many pictures are in the zip so far.
  */
 export async function* vaultFiles(
   server: ZipFile[],
@@ -97,22 +112,12 @@ export async function* vaultFiles(
   when: Date,
   onPicture: (done: number, total: number) => void = () => {},
 ) {
-  const taken = new Set<string>();
-  for (const file of server) {
-    taken.add(file.name);
-    yield { name: file.name, lastModified: when, input: file.bytes };
-  }
-  const pictures = images.flatMap((image) => {
-    const name = vaultPath(image.path);
-    if (!name || taken.has(name)) return [];
-    taken.add(name);
-    return [{ path: image.path, name }];
-  });
-  onPicture(0, pictures.length);
-  for (const [i, picture] of pictures.entries()) {
-    const body = await fetchImage(picture.path);
-    if (body) yield { name: picture.name, lastModified: when, input: body };
-    onPicture(i + 1, pictures.length);
+  for (const file of server) yield { name: file.name, lastModified: when, input: file.bytes };
+  onPicture(0, images.length);
+  for (const [i, image] of images.entries()) {
+    const body = await fetchImage(image.path);
+    if (body) yield { name: `${VAULT_FOLDER}/${image.path}`, lastModified: when, input: body };
+    onPicture(i + 1, images.length);
   }
 }
 
