@@ -266,13 +266,7 @@ textarea.input { resize: vertical; min-height: 120px; font-family: var(--font-mo
 }
 .sheet-body { max-width: 720px; margin: 0 auto; overflow-wrap: anywhere; }
 .sheet-body h1, .sheet-body h2 { margin-top: 0; }
-/* The sheet's x stays at its top right while the note scrolls under it, so a note read down to a
-   picture far below can still be closed from there. */
-.sheet-close {
-  position: sticky; top: 0; z-index: 1; float: right; width: 36px; height: 36px; margin: -8px -4px 0 8px;
-  display: grid; place-items: center; padding: 0 0 2px; border: 0; border-radius: 999px;
-  background: var(--card); box-shadow: var(--shadow-rest); font-size: 26px; line-height: 1; color: var(--muted);
-}
+.sheet-close { position: absolute; right: 12px; top: 8px; border: 0; background: none; font-size: 26px; color: var(--muted); }
 /* A picture in the note sheet opens full size (components/ImageViewer.tsx). */
 .sheet-body img[role="button"] { cursor: zoom-in; }
 .sheet-body img[role="button"]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

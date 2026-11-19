@@ -1106,14 +1106,18 @@ async function addPictureNotes({ page, stored, saveElsewhere }) {
     styleAttributes: { textAlign: 'center' },
     text: '![logo](https://images.test/logo.svg)\n\nCentred text.',
   };
-  const nodes = [...doc.canvas.nodes, note, centred];
+  const linked = {
+    id: 'linked-picture', type: 'text', x: -800, y: 660, width: 260, height: 240,
+    text: '[![linked](https://images.test/logo.svg)](https://elsewhere.test/page)\n\nA linked picture.',
+  };
+  const nodes = [...doc.canvas.nodes, note, centred, linked];
   const saved = await saveElsewhere('example', { base: doc.version.n, canvas: { ...doc.canvas, nodes } });
   assert.equal(saved.status, 200, 'the notes with pictures are saved');
   await page.reload();
   await page.locator('.react-flow__node[data-id="pictures"] img').first().waitFor();
   // The view the page remembers may leave the new card out of sight; bring every card into view.
   await page.getByRole('button', { name: 'Fit View' }).click();
-  return { card: note.id, centred: centred.id };
+  return { card: note.id, centred: centred.id, linked: linked.id };
 }
 
 /** Each loaded image inside `within`: its drawn size, its own size and the width its box leaves for
@@ -1208,7 +1212,7 @@ function assertWhole(view, screen, what) {
 test('a picture in the note sheet opens full size, whole and never enlarged, and Esc, the x, a click beside it and Back each close it through one history entry', async (t) => {
   const app = await openApp(t);
   const { page } = app;
-  const { card } = await addPictureNotes(app);
+  const { card, linked } = await addPictureNotes(app);
   const screen = page.viewportSize();
 
   // A click on a card's picture on the canvas opens the note sheet, as any click on the card does, and no full view.
@@ -1274,7 +1278,19 @@ test('a picture in the note sheet opens full size, whole and never enlarged, and
   view = await fullViewSettles(page, false);
   assert.deepEqual([view.search, view.sheet], ['?g=example', true], 'Back closes it and the graph and its note stay');
   assert.equal(view.history, before + 1, 'however it closed, history never grew past the one entry');
+
+  // A picture inside a link stays as it was: no button of its own, and a click follows the link.
+  await page.locator('.sheet-close').click();
+  await page.locator('.sheet').waitFor({ state: 'detached' });
+  await page.locator(`.react-flow__node[data-id="${linked}"]`).getByText('A linked picture.').click();
+  const inLink = sheetPicture(page, 'linked');
+  await inLink.waitFor();
+  const attrs = await inLink.evaluate((img) => ['role', 'tabindex', 'aria-label'].map((a) => img.getAttribute(a)));
+  assert.deepEqual(attrs, [null, null, null], 'a linked picture is not a button');
   assert.deepEqual(app.errors, []);
+  await page.route('https://elsewhere.test/**', (route) => route.fulfill({ contentType: 'text/html', body: '<p>Elsewhere</p>' }));
+  await inLink.click();
+  await page.waitForURL('https://elsewhere.test/page');
 });
 
 /** Two fingers on the touchscreen, from `from` to `to` (pairs of points), in `steps` moves. */

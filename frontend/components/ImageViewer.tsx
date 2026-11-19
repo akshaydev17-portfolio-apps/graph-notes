@@ -5,7 +5,8 @@
  * (NoteMarkdown), opens on a click or a tap, or Enter, in a dark overlay over the whole
  * screen: the picture whole and centred, its shape kept, never enlarged past its own size
  * (lib/imageView.ts). Pinch or the wheel (a trackpad pinch or scroll) zooms, a drag moves it.
- * The x button, a click or tap beside the picture, Esc, or Back closes it.
+ * The x button, a click or tap beside the picture, Esc, or Back closes it. A picture inside a
+ * link is left as it was: it follows its link.
  *
  * It opens whatever the rendered <img> shows (its currentSrc), so a picture from any
  * address opens the same way, the app's own included. Opening adds one history entry
@@ -13,12 +14,12 @@
  * graph; every other way of closing goes back through that entry, so history never grows.
  * useFullView is the one way in: anything that holds a picture element can open it.
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
-import { fitScale, fittedView, panBy, pinch, wheelFactor, zoomAt, type Point, type Size, type View } from '@/lib/imageView';
+import { fittedView, panBy, pinch, wheelFactor, zoomAt, type Point, type Size, type View } from '@/lib/imageView';
 
 /** The picture on show, and the element it was opened from (focus goes back to it). */
 type Picture = { src: string; alt: string; from: HTMLElement; size: Size | null };
@@ -83,22 +84,12 @@ export function NoteMarkdown({ text }: { text: string }) {
   // One stable component, so a re-render never reloads the pictures.
   const components = useMemo<Components>(
     () => ({
-      img: ({ node: _node, ...props }: ComponentProps<'img'> & { node?: unknown }) => (
-        <img
-          {...props}
-          role="button"
-          tabIndex={0}
-          aria-label={props.alt ? `${props.alt} (open full size)` : 'Open picture full size'}
-          onClick={(e) => {
-            if (!e.currentTarget.closest('a')) show(e.currentTarget); // a linked picture follows its link
-          }}
-          onKeyDown={(e: KeyboardEvent<HTMLImageElement>) => {
-            if (e.key !== 'Enter' && e.key !== ' ') return;
-            e.preventDefault();
-            show(e.currentTarget);
-          }}
-        />
+      a: ({ node: _node, ...props }: ComponentProps<'a'> & { node?: unknown }) => (
+        <InLink.Provider value={true}>
+          <a {...props} />
+        </InLink.Provider>
       ),
+      img: ({ node: _node, ...props }: ComponentProps<'img'> & { node?: unknown }) => <NotePicture {...props} show={show} />,
     }),
     [show],
   );
@@ -109,6 +100,28 @@ export function NoteMarkdown({ text }: { text: string }) {
       </Markdown>
       {viewer}
     </>
+  );
+}
+
+/** Whether what is drawn sits inside a link in the note. */
+const InLink = createContext(false);
+
+/** A picture in the note: one inside a link is drawn as it is, any other opens full size. */
+function NotePicture({ show, ...props }: ComponentProps<'img'> & { show: (img: HTMLImageElement) => void }) {
+  if (useContext(InLink)) return <img {...props} />;
+  return (
+    <img
+      {...props}
+      role="button"
+      tabIndex={0}
+      aria-label={props.alt ? `${props.alt} (open full size)` : 'Open picture full size'}
+      onClick={(e) => show(e.currentTarget)}
+      onKeyDown={(e: KeyboardEvent<HTMLImageElement>) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        show(e.currentTarget);
+      }}
+    />
   );
 }
 
@@ -217,14 +230,6 @@ function ImageViewer({ picture, onClose }: { picture: Picture; onClose: () => vo
     if (e.type === 'pointerup' && !onPicture && !moved && !pinched) onClose();
   };
 
-  // A double-click zooms in where it is, or back out to the fit.
-  const onDoubleClick = (e: MouseEvent<HTMLImageElement>) => {
-    if (!size || !screen || !view) return;
-    const fit = fitScale(size, screen);
-    const at = fromCentre(overlay.current!, e);
-    setView(view.scale > fit * 1.01 ? fittedView(size, screen) : zoomAt(view, 2.5, at, size, screen));
-  };
-
   const placed = size && view;
   const larger = placed && screen && (size.w * view.scale > screen.w + 0.5 || size.h * view.scale > screen.h + 0.5);
   return createPortal(
@@ -258,7 +263,6 @@ function ImageViewer({ picture, onClose }: { picture: Picture; onClose: () => vo
             if (!size && img.naturalWidth > 0) setSize({ w: img.naturalWidth, h: img.naturalHeight });
           }}
           onError={() => setFailed(true)}
-          onDoubleClick={onDoubleClick}
         />
       )}
       <button
