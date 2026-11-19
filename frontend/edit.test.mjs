@@ -11,8 +11,8 @@
 // routes do in production. What the library tests cannot see is covered here:
 // React Flow and the page keeping one selection between them.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -1965,4 +1965,122 @@ test('a card that takes a picture\'s shape has as much space below the picture a
     assert.ok(gaps.below >= gaps.above - 0.5, `${where}: the picture is not cut off (below ${gaps.below}px)`);
     assert.deepEqual(errors, []);
   }
+});
+
+/** `[[name, bytes]]` for every entry of a zip, in order, as Python's zipfile reads it (CRCs checked). */
+function unzipped(zip) {
+  const run = spawnSync('python3', ['-B', '-c', 'import base64, io, json, sys, zipfile\nz = zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read()))\n'
+    + 'assert z.testzip() is None\nprint(json.dumps([[i.filename, base64.b64encode(z.read(i)).decode()] for i in z.infolist()]))'], { input: zip, maxBuffer: 1 << 28 });
+  assert.equal(run.status, 0, run.stderr.toString());
+  return JSON.parse(run.stdout.toString()).map(([name, data]) => [name, Buffer.from(data, 'base64')]);
+}
+
+/** Clicks ⋯ → Download for Obsidian. */
+async function downloadForObsidian(page) {
+  await page.getByRole('button', GRAPH_MENU).click();
+  await page.getByRole('menuitem', { name: 'Download for Obsidian' }).click();
+}
+
+/** Stands in for the browser's save picker: the zip written into it is kept in the page. */
+const keepSavedZip = (page) => page.evaluate(() => {
+  window.showSaveFilePicker = async () => ({
+    createWritable: async () => {
+      const chunks = [];
+      return new WritableStream({
+        write: (chunk) => void chunks.push(chunk),
+        close: async () => void (window.savedZip = [...new Uint8Array(await new Blob(chunks).arrayBuffer())]),
+        abort: () => void (window.savedZip = 'aborted'),
+      });
+    },
+  });
+});
+const savedZip = (page) => page.waitForFunction(() => window.savedZip).then(async (h) => {
+  const saved = await h.jsonValue();
+  return saved === 'aborted' ? saved : Buffer.from(saved);
+});
+
+test('Download for Obsidian: graphs with no pictures download as an ordinary file holding just the README and their canvases, with no picture fetched', async (t) => {
+  const { page, errors, requests } = await openApp(t);
+  // A browser with no save picker (Safari, Firefox): an ordinary download.
+  await page.evaluate(() => Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true }));
+  const download = page.waitForEvent('download');
+  await downloadForObsidian(page);
+  const file = await download;
+  assert.match(file.suggestedFilename(), /^graph-notes-\d{4}-\d{2}-\d{2}\.zip$/);
+  const names = unzipped(readFileSync(await file.path())).map(([name]) => name);
+  assert.deepEqual(names, ['graph-notes/README.md', 'graph-notes/example.canvas', 'graph-notes/kmeans-in-production.canvas']);
+  await noticeOf(page).filter({ hasText: 'Downloaded. Unzip it, then in Obsidian: Open folder as vault.' }).waitFor();
+  assert.ok(requests.includes('GET /graph/api/export/images'));
+  assert.deepEqual(requests.filter((r) => r.includes('/images/')), [], 'no picture fetched');
+  assert.deepEqual(errors, []);
+});
+
+test('Download for Obsidian streams every live graph\'s pictures into attachments/<slug>/, byte for byte, where the notes point; deleted pictures and trashed graphs are left out', async (t) => {
+  const app = await openApp(t);
+  const { page, errors, stored, api, base } = app;
+  const shown = await uploadElsewhere(app, 'example', pngOf(320, 200), { name: 'whiteboard.png' });
+  const unused = await uploadElsewhere(app, 'example', pngOf(200, 320, [39, 174, 96]), { name: 'unused.png' });
+  const doomed = await uploadElsewhere(app, 'example', pngOf(64, 64, [0, 0, 0]), { name: 'doomed.png' });
+  const trashed = await uploadElsewhere(app, 'kmeans-in-production', pngOf(64, 64, [9, 9, 9]), { name: 'trashed.png' });
+  await addCardsElsewhere(app, 'example', { board: `Board\n![whiteboard.png](${shown.path})` });
+  const head = (await stored('example')).version.n;
+  const headers = { origin: base, 'x-graph-notes': '1' };
+  assert.equal((await fetch(`${api}/graph/api/graphs/example/images/${doomed.file}?base=${head}`, { method: 'DELETE', headers })).status, 200, 'Delete image');
+  assert.equal((await fetch(`${api}/graph/api/graphs/kmeans-in-production`, { method: 'DELETE', headers })).status, 200, 'trashed a graph');
+  await page.reload();
+  await page.waitForSelector('.react-flow__node');
+
+  await keepSavedZip(page);
+  await downloadForObsidian(page);
+  const entries = unzipped(await savedZip(page));
+  const names = entries.map(([name]) => name);
+  assert.deepEqual(names.slice(0, 2), ['graph-notes/README.md', 'graph-notes/example.canvas']);
+  assert.deepEqual(names.slice(2).sort(), [`graph-notes/${shown.path}`, `graph-notes/${unused.path}`].sort(),
+    'the trashed graph and the deleted picture are left out; a picture on no card is in');
+  for (const picture of [shown, unused]) {
+    assert.deepEqual(entries.find(([name]) => name === `graph-notes/${picture.path}`)[1], await imageBytes(api, picture.path), picture.name);
+  }
+  const canvas = JSON.parse(entries.find(([name]) => name === 'graph-notes/example.canvas')[1].toString());
+  assert.equal(canvas.nodes.find((n) => n.id === 'board').text, `Board\n![whiteboard.png](${shown.path})`, 'the line resolves from the vault\'s root unchanged');
+  await noticeOf(page).filter({ hasText: 'Downloaded. Unzip it, then in Obsidian: Open folder as vault.' }).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('Download for Obsidian stops and discards the half-written file when a picture cannot be fetched', async (t) => {
+  const app = await openApp(t);
+  const { page, errors, net } = app;
+  await uploadElsewhere(app, 'example', pngOf(32, 32), { name: 'a.png' });
+  net.instead = async (route, call) => call.includes('/images/img_') && (await route.abort('internetdisconnected'), true);
+  await keepSavedZip(page);
+  await downloadForObsidian(page);
+  assert.equal(await savedZip(page), 'aborted');
+  await noticeOf(page).filter({ hasText: 'Offline: the download needs a connection.' }).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('Download for Obsidian without a save picker stops with the Offline notice, downloading nothing, when a picture cannot be fetched', async (t) => {
+  const app = await openApp(t);
+  const { page, errors, net } = app;
+  await uploadElsewhere(app, 'example', pngOf(32, 32), { name: 'a.png' });
+  net.instead = async (route, call) => call.includes('/images/img_') && (await route.abort('internetdisconnected'), true);
+  await page.evaluate(() => Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true }));
+  const downloads = [];
+  page.on('download', (d) => downloads.push(d));
+  await downloadForObsidian(page);
+  await noticeOf(page).filter({ hasText: 'Offline: the download needs a connection.' }).waitFor();
+  assert.deepEqual(downloads, [], 'nothing downloaded');
+  assert.deepEqual(errors, []);
+});
+
+test('Download for Obsidian stops as signed out, discarding the file, when a sign-in page comes back in place of a picture', async (t) => {
+  const app = await openApp(t);
+  const { page, errors, net } = app;
+  await uploadElsewhere(app, 'example', pngOf(32, 32), { name: 'a.png' });
+  net.instead = async (route, call) => call.includes('/images/img_')
+    && (await route.fulfill({ status: 200, contentType: 'text/html', body: '<html><body>Sign in</body></html>' }), true);
+  await keepSavedZip(page);
+  await downloadForObsidian(page);
+  assert.equal(await savedZip(page), 'aborted');
+  await noticeOf(page).filter({ hasText: 'Sign in again to download.' }).waitFor();
+  assert.deepEqual(errors, []);
 });

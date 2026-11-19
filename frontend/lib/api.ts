@@ -10,7 +10,8 @@
 import type { CanvasDoc } from './canvas.ts';
 import type { GraphSummary, Version, Visibility } from './graph.ts';
 import { API_BASE, classifyResponse } from './graphData.ts';
-import type { LibraryImage } from './images.ts';
+import { ownImageUrl, parseImagePath, type LibraryImage } from './images.ts';
+import { ExportStopped, readZip, stopOfflineOnReadError, vaultZip, type ExportImage, type Stop } from './obsidianExport.ts';
 
 export type Result<T> =
   | { kind: 'ok'; data: T }
@@ -110,19 +111,40 @@ export function versionNumber(version: Version | null | undefined): number | nul
   return typeof version?.n === 'number' ? version.n : null;
 }
 
-type SaveHandle = { createWritable(): Promise<{ write(data: Blob): Promise<void>; close(): Promise<void>; abort(): Promise<void> }> };
-type SavePicker = (options: object) => Promise<SaveHandle>;
+type SavePicker = (options: object) => Promise<{ createWritable(): Promise<WritableStream<Uint8Array>> }>;
 
 /**
- * Downloads the Obsidian export. Where the browser lets the page ask where to save
- * (`showSaveFilePicker`), it asks first, while the click still counts as the user's
- * gesture, then fetches into that file; elsewhere it is an ordinary download.
- * Resolves to 'saved', 'cancelled', or a failure.
+ * One picture of the export, through the owner's route: its body, or null once it is gone (404).
+ * An answer that is not an image is Access's sign-in page.
  */
-export async function downloadExport(now: Date = new Date()): Promise<'saved' | 'cancelled' | Exclude<Result<never>, { kind: 'ok' }>> {
+async function fetchExportImage(path: string): Promise<ReadableStream<Uint8Array> | null> {
+  const where = parseImagePath(path);
+  if (!where) return null;
+  let res: Response;
+  try {
+    res = await fetch(ownImageUrl(where.slug, where.file, API_BASE), { redirect: 'manual', credentials: 'same-origin', cache: 'no-store' });
+  } catch {
+    throw new ExportStopped({ kind: 'offline' });
+  }
+  if (res.status === 404) return null; // deleted (or its graph trashed) since the list was read
+  const verdict = classifyResponse(res);
+  if (verdict === 'error') throw new ExportStopped({ kind: 'error', status: res.status, message: `a picture: HTTP ${res.status}` });
+  if (verdict === 'signin' || !res.body || !(res.headers.get('content-type') ?? '').startsWith('image/')) throw new ExportStopped({ kind: 'signin' });
+  return stopOfflineOnReadError(res.body);
+}
+
+/**
+ * Downloads the Obsidian export: the server's zip of canvases, with every picture of each live
+ * graph's library added under `attachments/<slug>/` (lib/obsidianExport.ts). Where the browser lets
+ * the page ask where to save (`showSaveFilePicker`), it asks first, while the click still counts as
+ * the user's gesture, then streams the zip into that file; elsewhere it is an ordinary download,
+ * built in memory. Resolves to 'saved', 'cancelled', or a failure (the half-written file is then
+ * discarded).
+ */
+export async function downloadExport(now: Date = new Date()): Promise<'saved' | 'cancelled' | Exclude<Result<never>, { kind: 'ok' | 'conflict' }>> {
   const name = `graph-notes-${now.toISOString().slice(0, 10)}.zip`;
   const picker = (globalThis as { showSaveFilePicker?: SavePicker }).showSaveFilePicker;
-  let file: Awaited<ReturnType<SaveHandle['createWritable']>> | null = null;
+  let file: WritableStream<Uint8Array> | null = null;
   if (picker) {
     try {
       const handle = await picker({ suggestedName: name, types: [{ description: 'Zip archive', accept: { 'application/zip': ['.zip'] } }] });
@@ -132,30 +154,40 @@ export async function downloadExport(now: Date = new Date()): Promise<'saved' | 
       file = null; // the picker refused (e.g. a sandboxed frame): fall back to a download
     }
   }
+  const fail = async (stop: Stop) => {
+    await file?.abort().catch(() => {}); // already aborted when a stream into it failed
+    return stop;
+  };
+
   let res: Response;
+  let zip: Uint8Array | null = null;
   try {
     res = await fetch(url('/export'), { redirect: 'manual', credentials: 'same-origin', cache: 'no-store' });
+    if (classifyResponse(res) === 'ok' && (res.headers.get('content-type') ?? '').includes('zip')) zip = new Uint8Array(await res.arrayBuffer());
   } catch {
-    await file?.abort();
-    return { kind: 'offline' };
+    return fail({ kind: 'offline' });
   }
-  const verdict = classifyResponse(res);
-  const zip = verdict === 'ok' && (res.headers.get('content-type') ?? '').includes('zip') ? await res.blob() : null;
-  if (!zip) {
-    await file?.abort();
-    return verdict === 'error' ? { kind: 'error', status: res.status, message: `HTTP ${res.status}` } : { kind: 'signin' };
-  }
-  if (file) {
-    await file.write(zip);
-    await file.close();
+  if (!zip) return fail(classifyResponse(res) === 'error' ? { kind: 'error', status: res.status, message: `HTTP ${res.status}` } : { kind: 'signin' });
+  const listed = await call<{ images: ExportImage[] }>('GET', '/export/images');
+  if (listed.kind === 'conflict') return fail({ kind: 'error', status: 409, message: listed.message });
+  if (listed.kind !== 'ok') return fail(listed);
+
+  try {
+    const chunks: Uint8Array[] = [];
+    await vaultZip(await readZip(zip), listed.data.images, fetchExportImage, now)
+      .pipeTo(file ?? new WritableStream({ write: (chunk) => void chunks.push(chunk) }));
+    if (file) return 'saved';
+    const blob = new Blob(chunks as Uint8Array<ArrayBuffer>[], { type: 'application/zip' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
     return 'saved';
+  } catch (err) {
+    if (err instanceof ExportStopped) return fail(err.stop);
+    return fail({ kind: 'error', status: 0, message: err instanceof Error ? err.message : String(err) });
   }
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(zip);
-  link.download = name;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
-  return 'saved';
 }

@@ -332,7 +332,7 @@ Git no longer holds the graphs, so D1 keeps their history itself:
   panel) is confirmed and cannot be undone: the file leaves the bucket at once.
   Older versions keep their line for it and show "Image removed".
 - **An offline copy.** ⋯ → Download for Obsidian is a full export of every live
-  graph (the `.canvas` files as stored).
+  graph (the `.canvas` files as stored, and each graph's image library).
 
 ## G. The daily purge of the trash
 

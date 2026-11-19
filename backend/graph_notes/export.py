@@ -76,6 +76,8 @@ def readme(graphs: list[tuple[str, str, dict]], exported_at: str, missing: list[
         "core Canvas view. The files keep Advanced Canvas's attributes (shapes, border and line\n"
         "styles, collapsed groups): install the Advanced Canvas community plugin in this vault, or copy\n"
         "this folder into a vault that has it, to see them drawn.\n\n"
+        "`attachments/<slug>/` holds the pictures in each graph's image library, at the paths the\n"
+        "notes' image lines carry.\n\n"
         "## Editing\n\n"
         "This is a copy for reading. The graphs live in the web app: edit them at\n"
         "akshayprabhakant.com/graph, then download a fresh copy. Changes made here are not sent back.\n"
