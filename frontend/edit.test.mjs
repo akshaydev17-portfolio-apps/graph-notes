@@ -30,15 +30,24 @@ before(() => assert.ok(existsSync(join(frontend, 'out/sw.js')), 'no static expor
 const scratch = mkdtempSync(join(tmpdir(), 'graph-edit-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
-/** A port nothing on this machine is listening on. */
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const server = createServer().once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
-      server.close(() => resolve(port));
+/** A port nothing on this machine is listening on. It comes from below the range
+ *  the OS hands out for a port-0 bind or an outgoing connection (Linux 32768+, macOS 49152+),
+ *  so none of the sockets wrangler's runtime binds to port 0 while it starts can take it
+ *  before its server binds it, and no port is handed out twice. */
+const handedOut = new Set();
+async function freePort() {
+  for (;;) {
+    const port = 20000 + Math.floor(Math.random() * 12000);
+    if (handedOut.has(port)) continue;
+    const free = await new Promise((resolve) => {
+      const server = createServer().once('error', () => resolve(false));
+      server.listen(port, '127.0.0.1', () => server.close(() => resolve(true)));
     });
-  });
+    if (free) {
+      handedOut.add(port);
+      return port;
+    }
+  }
 }
 
 /** Starts a server, waits until its output matches `ready`, and stops it when the test ends. */
