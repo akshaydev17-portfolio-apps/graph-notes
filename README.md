@@ -182,8 +182,7 @@ shapes, line styles and collapsed groups show too.
   are. The whole library comes, pictures on no card included; deleted pictures and graphs in the
   trash do not. The server zips the canvases and lists the pictures; the page adds each picture
   itself, one at a time, streaming the zip into the file it asked for (a browser without that
-  picker, such as Safari, builds the zip in memory first). Open the folder as its own vault:
-  copied into another vault as a subfolder, the paths no longer start at the vault's root.
+  picker, such as Safari, builds the zip in memory first).
 - **File cards** keep their path. graph-notes stores the path, not the file, so a `.md` target gets
   a small stub note at that path (the card opens it instead of "file not found"), and any other
   target (an image, a PDF) is listed as missing in the zip's README. Absolute paths and paths with

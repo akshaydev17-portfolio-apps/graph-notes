@@ -201,6 +201,7 @@ class ExportTest(unittest.TestCase):
             self.assertEqual(json.loads(files[f"graph-notes/{slug}.canvas"]), canvas)
         self.assertIn("Open folder as vault", files["graph-notes/README.md"])
         self.assertIn("akshayprabhakant.com/graph", files["graph-notes/README.md"])
+        self.assertIn("`attachments/<slug>/` holds the pictures", files["graph-notes/README.md"])
 
     def test_obsidian_layout_one_card_per_line(self):
         text = self.unzip()["graph-notes/example.canvas"]
