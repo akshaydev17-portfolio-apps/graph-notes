@@ -1588,7 +1588,7 @@ test('a phone photo added from the inspector goes into the library and onto an e
   assert.deepEqual(picture.natural, [1200, 1600], 'drawn upright (turned by its orientation)');
   assert.equal(picture.src, `/graph/api/graphs/example/images/${entry.file}`, 'from the owner\'s route');
   assert.equal(nodeOf(saved, note).width, before.width, 'the width is kept');
-  assert.equal(nodeOf(saved, note).height, Math.ceil(((before.width - 28) * 1600) / 1200 + 30), 'the height fits the picture');
+  assert.equal(nodeOf(saved, note).height, Math.ceil(((before.width - 28) * 1600) / 1200 + 20), 'the height fits the picture, 10px above and below it');
   assert.equal(await page.locator('.inspector .note-images .image-name').textContent(), 'IMG_2041.jpg');
 
   await page.getByRole('button', { name: 'Undo' }).click();
@@ -1891,7 +1891,7 @@ test('a picture dropped on a note goes onto it (only that note lights up), dropp
   const withNew = await eventually(() => stored('example'), (d) => d.canvas.nodes.length === count + 1);
   const made = withNew.canvas.nodes[withNew.canvas.nodes.length - 1];
   assert.match(made.text, /^!\[banner\.png\]\(attachments\/example\/img_[0-9a-f]{16}\.png\)$/, 'a new note holding just the picture');
-  assert.equal(made.height, Math.ceil(((made.width - 28) * 200) / 400 + 30), 'in the picture\'s shape');
+  assert.equal(made.height, Math.ceil(((made.width - 28) * 200) / 400 + 20), 'in the picture\'s shape');
 
   await chooseCard(page, 'access');
   await page.evaluate(async ({ bytes }) => {
@@ -1926,4 +1926,34 @@ test('on a phone, the inspector\'s Images field, the Images panel and the Delete
   assert.deepEqual(await fits('dialog.modal'), { left: true, right: true, page: true }, 'the dialog');
   await page.getByRole('button', { name: 'Cancel' }).click();
   assert.deepEqual(errors, []);
+});
+
+/** The space above and below the picture in a card that holds just a picture, in layout pixels (the canvas zoom
+ *  does not count), and whether the picture shows whole. */
+const pictureGaps = (page, id) =>
+  page.waitForFunction((id) => {
+    const node = document.querySelector(`.react-flow__node[data-id="${id}"]`);
+    const img = node?.querySelector('.note img:not(.card-upload-preview):not(.card-status-thumb)');
+    if (!img?.complete || !img.naturalWidth) return null;
+    const scale = node.getBoundingClientRect().height / node.offsetHeight;
+    const card = node.getBoundingClientRect();
+    const pic = img.getBoundingClientRect();
+    return { above: (pic.top - card.top) / scale, below: (card.bottom - pic.bottom) / scale, height: pic.height / scale, card: node.offsetHeight };
+  }, id, { timeout: 20000 }).then((h) => h.jsonValue());
+
+test('a card that takes a picture\'s shape has as much space below the picture as above it, and shows it whole, on a desktop and a phone', async (t) => {
+  for (const phone of [false, true]) {
+    const where = phone ? 'phone' : 'desktop';
+    const { page, errors, stored } = await openApp(t, { phone });
+    await page.getByRole('button', { name: 'Edit' }).click();
+    await page.getByRole('button', { name: 'Note', exact: true }).click();
+    const [note] = await eventually(() => selectedCards(page), (ids) => ids.length === 1);
+    await pickImages(page, { name: 'wide.png', mimeType: 'image/png', buffer: pngOf(800, 600) });
+    await eventually(() => stored('example'), (d) => imageLineIn(nodeOf(d, note)?.text, 'example'));
+    const gaps = await pictureGaps(page, note);
+    assert.ok(gaps.above >= 9 && gaps.above <= 11, `${where}: the card's padding and border above the picture (${gaps.above}px)`);
+    assert.ok(Math.abs(gaps.below - gaps.above) <= 1, `${where}: as much space below the picture as above it (above ${gaps.above}px, below ${gaps.below}px)`);
+    assert.ok(gaps.below >= gaps.above - 0.5, `${where}: the picture is not cut off (below ${gaps.below}px)`);
+    assert.deepEqual(errors, []);
+  }
 });

@@ -217,14 +217,16 @@ export function usage(doc: CanvasDoc | null, slug: string): Map<string, string[]
 }
 
 /**
- * The height an empty card of `width` takes to show an image of `size` whole: the card's padding and
- * border (globals.css .note: 8px 12px, 2px), the image at the card's inner width, and the space its
- * line leaves below it; at most MAX_FIT_HEIGHT, at least the editor's smallest card.
+ * The height an empty card of `width` takes to show an image of `size` whole: the image at the card's
+ * inner width, with the card's padding and border (globals.css .note: 8px 12px, 2px) above and below
+ * it alike; at most MAX_FIT_HEIGHT, at least the editor's smallest card. The space the image's line
+ * keeps below it (the paragraph's margin, the text baseline) falls past the card's bottom, which clips
+ * it, so it adds nothing here: as much card shows below the picture as above it.
  */
 export function fittedHeight(width: number, size: { width: number; height: number }): number {
   const inner = Math.max(1, width - 2 * 12 - 2 * 2);
   const drawn = Math.min(size.width, inner) * (size.height / size.width);
-  return Math.min(MAX_FIT_HEIGHT, Math.max(40, Math.ceil(drawn + 2 * 8 + 2 * 2 + 10)));
+  return Math.min(MAX_FIT_HEIGHT, Math.max(40, Math.ceil(drawn + 2 * (8 + 2))));
 }
 
 /** "4032 × 3024 · 3.1 MB · JPEG", from what the library knows. */

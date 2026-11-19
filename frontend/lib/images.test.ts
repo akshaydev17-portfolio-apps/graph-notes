@@ -106,11 +106,13 @@ test('images in a note, pasted from other graphs, rewritten, and used by cards',
   assert.deepEqual([...usage(null, 'rag')], []);
 });
 
-test('an empty card takes the image\'s shape at its width, at most 600px tall', () => {
-  assert.equal(fittedHeight(260, { width: 4032, height: 3024 }), Math.ceil(232 * 0.75 + 30));
-  assert.equal(fittedHeight(260, { width: 3024, height: 4032 }), Math.ceil(232 * (4032 / 3024) + 30));
+test('an empty card takes the image\'s shape at its width, the same space above and below it, at most 600px tall', () => {
+  // 10px of padding and border above the picture, and as much below it.
+  assert.equal(fittedHeight(260, { width: 4032, height: 3024 }), Math.ceil(232 * 0.75 + 20));
+  assert.equal(fittedHeight(260, { width: 3024, height: 4032 }), Math.ceil(232 * (4032 / 3024) + 20));
+  assert.equal(fittedHeight(260, { width: 800, height: 600 }), 10 + 174 + 10);
   assert.equal(fittedHeight(260, { width: 1000, height: 4000 }), 600);
-  assert.equal(fittedHeight(260, { width: 100, height: 50 }), 80, 'a small image is not enlarged');
+  assert.equal(fittedHeight(260, { width: 100, height: 50 }), 70, 'a small image is not enlarged');
   assert.equal(fittedHeight(260, { width: 2000, height: 10 }), 40, 'never below the smallest card');
 });
 
