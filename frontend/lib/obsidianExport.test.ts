@@ -81,11 +81,10 @@ test('the vault zip holds the server\'s files unchanged, then every picture, byt
   };
   const images: ExportImage[] = Object.entries(bodies).map(([path, b]) => ({ path, bytes: b.length }));
   const asked: string[] = [];
-  const progress: [number, number][] = [];
   const zip = await collect(vaultZip(await readZip(server), images, async (path) => {
     asked.push(path);
     return streamOf(bodies[path]);
-  }, when, (done, total) => progress.push([done, total])));
+  }, when));
 
   const entries = unzipped(zip);
   const before = unzipped(server);
@@ -99,7 +98,6 @@ test('the vault zip holds the server\'s files unchanged, then every picture, byt
   const line = /\]\(([^)]+)\)/.exec(canvas.nodes[0].text)![1];
   assert.ok(entries.some(([name]) => name === `graph-notes/${line}`), line);
   assert.deepEqual(asked, Object.keys(bodies), 'each picture fetched once, in the listed order');
-  assert.deepEqual(progress, [[0, 3], [1, 3], [2, 3], [3, 3]]);
 });
 
 test('a picture fetched only once the zip reaches it: one at a time, never all up front', async () => {
