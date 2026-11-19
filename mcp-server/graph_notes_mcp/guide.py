@@ -167,12 +167,12 @@ title only: a change of who can see the graph is undone with `set_visibility`, n
 ## Downloading for Obsidian
 
 `download_for_obsidian` does what the web app's ⋯ → Download for Obsidian does: it saves a
-zip of every one of the person's graphs (not the trash), each as an Obsidian canvas, and
-each graph's whole image library at `attachments/<slug>/`, where the notes' picture lines
-find it from the vault's root. It saves the zip here on this computer (the Downloads
-folder, or the `folder` you name; it never overwrites a file) and says where, with how many
-pictures it holds. Unzip it, then in Obsidian: Open folder as vault. Edits made there are
-not sent back. Only do this when the person asks.
+zip of every one of the person's graphs (not the trash), each as an Obsidian canvas. To
+that zip it adds each graph's whole image library at `attachments/<slug>/`, where the
+notes' picture lines find it from the vault's root. It saves the zip here on this
+computer (the Downloads folder, or the `folder` you name; it never overwrites a file) and
+says where, with how many pictures it holds. Unzip it, then in Obsidian: Open folder as
+vault. Edits made there are not sent back. Only do this when the person asks.
 
 ## Private and public
 

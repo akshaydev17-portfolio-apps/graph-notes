@@ -14,7 +14,7 @@ import pytest
 from fastmcp.exceptions import ToolError
 
 from graph_notes_mcp import client, images
-from pictures import GPS, HEIC, ORIENTATION, SVG, XMP_GPS, jpeg, png, png_chunk, tiff
+from pictures import GPS, HEIC, ORIENTATION, SVG, XMP_GPS, jpeg, png, tiff
 from support import OTHER, App
 
 PICTURE = re.compile(r"!\[([^\]]*)\]\((attachments/([a-z0-9-]+)/(img_[0-9a-f]{16}\.(?:png|jpg|webp|gif)))\)")
