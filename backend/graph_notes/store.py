@@ -7,7 +7,13 @@ retires; the async ones are the only SQL that touches the canvas_* tables.
 
 Rows are only ever added, and a graph's history kept whole, until the graph itself
 is removed for good from the trash (``remove_trashed``): by its owner, or by the
-daily purge once it has been there ``TRASH_DAYS`` days.
+daily purge once it has been there ``TRASH_DAYS`` days. Removing a graph also
+removes its image library's rows and queues its R2 folder for deletion
+(``pending_deletes``, drained by graph_notes/library.py), in the same transaction.
+
+Each version that changes the cards also records which of the graph's images its
+text cards show (``canvas_graphs.head_images``, graph_notes/images.py), which is
+what the public image route serves.
 
 What a save writes stays small whatever the graph's size: only changed rows, as
 JSON arrays bound to ``json_each``, at most ``CHUNK_BYTES`` per statement (D1
@@ -18,6 +24,7 @@ most ``MAX_ITEM_STATEMENTS`` of them (D1 counts each as a query against its cap)
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from typing import NamedTuple
 
 # Largest bound JSON array per statement. D1's cap is 100 KB per statement; the
@@ -27,6 +34,9 @@ CHUNK_BYTES = 90_000
 # request; a write also reads the graph and its rows (up to 5 queries for a restore)
 # and writes its version and head rows.
 MAX_ITEM_STATEMENTS = 40
+# Largest head_images list (as JSON) one version may record, for the same 100 KB statement cap:
+# about 3,000 images shown on one graph's cards.
+MAX_HEAD_IMAGES_BYTES = 90_000
 
 KINDS = ("doc", "node", "edge")
 _ARRAYS = {"node": "nodes", "edge": "edges"}
@@ -257,10 +267,24 @@ async def create(db, slug: str, title: str, items: list[Item], who: str, when: s
     ])
 
 
+def head_images_json(files: list[str]) -> str:
+    """``files`` as ``canvas_graphs.head_images`` holds them; raises ``TooLarge`` past what a statement can carry."""
+    text = dumps(sorted(set(files)))
+    if len(text.encode()) > MAX_HEAD_IMAGES_BYTES:
+        raise TooLarge(f"the cards show too many images to record at once ({len(files)}); "
+                       f"at most about {MAX_HEAD_IMAGES_BYTES // 30} can be shown on one graph's cards")
+    return text
+
+
 async def advance(db, slug: str, base: int, *, title: str, action: str, who: str, when: str,
                   retire: list[Item] = (), add: list[Item] = (), note: str | None = None,
-                  deleted_at: str | None = None, visibility: str) -> int:
+                  deleted_at: str | None = None, visibility: str, head_images: list[str] | None = None,
+                  also: list = ()) -> int:
     """Write version ``base + 1`` and make it the head, atomically; returns its number.
+
+    ``head_images`` is the files the new version's cards show (``images.shown_images``); ``None``
+    keeps what the head recorded (a version that changes no card: rename, trash, visibility).
+    ``also`` is more statements for the same transaction, run after the head has moved.
 
     Two writers from the same ``base`` both try to insert version ``base + 1``:
     the first to commit moves the head, and the other's whole batch fails with a
@@ -269,13 +293,15 @@ async def advance(db, slug: str, base: int, *, title: str, action: str, who: str
     leaves no row behind for an address that is free again.
     """
     n = base + 1
+    shown = None if head_images is None else head_images_json(head_images)
     await db.batch([
         _next_version(db, slug, base, title, action, note, who, when),
         *_write_items(db, slug, n, list(retire), list(add)),
         db.prepare(
-            "UPDATE canvas_graphs SET head = ?, title = ?, updated_at = ?, deleted_at = ?, visibility = ? "
-            "WHERE slug = ? AND head = ?"
-        ).bind(n, title, when, deleted_at, visibility, slug, base),
+            "UPDATE canvas_graphs SET head = ?, title = ?, updated_at = ?, deleted_at = ?, visibility = ?, "
+            "head_images = coalesce(?, head_images) WHERE slug = ? AND head = ?"
+        ).bind(n, title, when, deleted_at, visibility, shown, slug, base),
+        *also,
     ])
     return n
 
@@ -292,13 +318,17 @@ _TRASHED = (
 )
 
 
-async def remove_trashed(db, *, slug: str | None, owner: str | None, trashed_by: int | None) -> list[dict]:
+async def remove_trashed(db, *, slug: str | None, owner: str | None, trashed_by: int | None, when: str) -> list[dict]:
     """Removes graphs that are in the trash for good, with every version and row of theirs.
 
     This is the only code that deletes from the canvas_* tables, and it cannot be undone.
     ``slug`` and ``owner`` narrow it to one graph or one person's graphs, ``trashed_by``
     to graphs that entered the trash at or before that time (epoch seconds); ``None``
     leaves a condition out. Returns the removed graphs as ``{slug, deleted_at, head}``.
+
+    Each removed graph's image library goes with it: its rows, and its R2 folder queued in
+    ``pending_deletes`` (objects uploaded at or before ``when``, an ISO time with milliseconds,
+    so a new graph that reuses the slug keeps its own). The caller drains the queue.
 
     Which graphs go is decided inside the deleting statements, in one transaction: a
     graph restored a moment earlier is no longer in the trash, so nothing of it is
@@ -309,16 +339,27 @@ async def remove_trashed(db, *, slug: str | None, owner: str | None, trashed_by:
     results = await db.batch([
         db.prepare(f"DELETE FROM canvas_items WHERE graph_slug IN ({doomed})").bind(*which),
         db.prepare(f"DELETE FROM canvas_versions WHERE graph_slug IN ({doomed})").bind(*which),
-        # Last: the two above find their graphs through this table.
+        db.prepare(
+            "INSERT OR REPLACE INTO pending_deletes (target, kind, before, queued_at) "
+            f"SELECT p.id || '/' || g.slug || '/', 'folder', ?4, ?4 FROM canvas_graphs g JOIN people p ON p.email = g.owner "
+            f"WHERE g.slug IN ({doomed})"
+        ).bind(*which, when),
+        db.prepare(f"DELETE FROM images WHERE graph_slug IN ({doomed})").bind(*which),
+        # Last: the statements above find their graphs through this table.
         db.prepare(f"DELETE FROM canvas_graphs WHERE {_TRASHED} RETURNING slug, deleted_at, head").bind(*which),
     ])
     return list(results[-1].results)
 
 
+def iso_ms(now: float) -> str:
+    """``now`` (epoch seconds) as an ISO time with milliseconds, as ``pending_deletes.before`` holds it."""
+    return datetime.fromtimestamp(now, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
 async def purge_trash(db, now: float) -> list[dict]:
     """Removes every graph, whoever owns it, that has been in the trash for ``TRASH_DAYS`` or more
     as of ``now`` (epoch seconds), counted from when it last entered the trash. Returns what went."""
-    return await remove_trashed(db, slug=None, owner=None, trashed_by=int(now) - TRASH_DAYS * 86_400)
+    return await remove_trashed(db, slug=None, owner=None, trashed_by=int(now) - TRASH_DAYS * 86_400, when=iso_ms(now))
 
 
 def is_constraint_error(error: BaseException) -> bool:

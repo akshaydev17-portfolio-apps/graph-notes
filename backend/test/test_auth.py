@@ -160,9 +160,9 @@ class ServeTest(unittest.TestCase):
         read = ApiRequest("GET", "/graph/api/graphs", {}, {"cf-access-jwt-assertion": token()})
         public = ApiRequest("GET", "/graph/api/public/graphs")
         for access in (AccessConfig(TEAM, frozenset(), frozenset({ORIGIN})), AccessConfig("", frozenset({AUD}), frozenset({ORIGIN}))):
-            self.assertEqual(run(serve(write, self.db, access, key_cache(), NOW)).status, 503)
-            self.assertEqual(run(serve(read, self.db, access, key_cache(), NOW)).status, 503)
-            self.assertEqual(run(serve(public, self.db, access, key_cache(), NOW)).status, 200)
+            self.assertEqual(run(serve(write, self.db, None, access, key_cache(), NOW)).status, 503)
+            self.assertEqual(run(serve(read, self.db, None, access, key_cache(), NOW)).status, 503)
+            self.assertEqual(run(serve(public, self.db, None, access, key_cache(), NOW)).status, 200)
 
     def test_the_email_is_compared_lowercased(self):
         create(self.db, "x", headers=signed_by(token(email="Owner@Example.COM")))

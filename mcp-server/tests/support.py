@@ -93,7 +93,7 @@ class FakeEdge:
             headers |= {"origin": self.origin, "x-graph-notes": "1", "content-type": "application/json"}
         with self._lock:
             reply = asyncio.run(serve(ApiRequest(method, f"/graph/api{path}", {}, headers, json.dumps(body or {})),
-                                      self.db, self.access, self.keys, time.time()))
+                                      self.db, None, self.access, self.keys, time.time()))
         assert reply.status < 400, reply.body
         return reply.body
 
@@ -116,7 +116,7 @@ class FakeEdge:
         headers["cf-access-jwt-assertion"] = mint(shared_key(), claims_for(OWNER, TEAM, AUD, time.time()))
         with self._lock:
             reply = asyncio.run(serve(ApiRequest(method, path, params, headers, (body or b"").decode()),
-                                      self.db, self.access, self.keys, time.time()))
+                                      self.db, None, self.access, self.keys, time.time()))
         payload = reply.body if isinstance(reply.body, bytes) else json.dumps(reply.body).encode()
         return Response(reply.status, payload)
 

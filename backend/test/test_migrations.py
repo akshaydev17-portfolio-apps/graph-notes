@@ -67,10 +67,19 @@ def apply_0003(db: SqliteD1) -> None:
 
 class DropV1MirrorTest(unittest.TestCase):
     def test_the_migrations_are_numbered_in_order(self):
-        self.assertEqual([p.name[:5] for p in MIGRATIONS], ["0001_", "0002_", "0003_"])
+        self.assertEqual([p.name[:5] for p in MIGRATIONS], ["0001_", "0002_", "0003_", "0004_"])
 
-    def test_a_new_database_ends_with_only_the_master_copy(self):
-        self.assertEqual(tables(fresh_db()) - {"sqlite_sequence"}, {"canvas_graphs", "canvas_versions", "canvas_items"})
+    def test_a_new_database_ends_with_only_the_master_copy_and_the_image_libraries(self):
+        self.assertEqual(tables(fresh_db()) - {"sqlite_sequence"},
+                         {"canvas_graphs", "canvas_versions", "canvas_items", "people", "images", "pending_deletes"})
+
+    def test_0004_adds_the_image_libraries_to_a_database_with_graphs_and_shows_no_images_yet(self):
+        db = production()
+        apply_0003(db)
+        db.executescript(MIGRATIONS[3].read_text())
+        heads = run(db.prepare("SELECT slug, head_images FROM canvas_graphs ORDER BY slug").all()).results
+        self.assertEqual({r["slug"]: r["head_images"] for r in heads}, {slug: "[]" for slug in fixture_canvases()})
+        self.assertLessEqual({"people", "images", "pending_deletes"}, tables(db))
 
     def test_production_drops_the_v1_tables_and_keeps_every_graph_and_its_history(self):
         db = production()
