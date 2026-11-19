@@ -53,6 +53,18 @@ class ShownTest(unittest.TestCase):
         self.assertEqual(images.shown_images({"nodes": []}, "rag"), [])
 
 
+    def test_a_path_inside_a_web_address_is_not_this_graph_s_file(self):
+        web = f"https://raw.githubusercontent.com/me/vault/main/attachments/rag/{A}"
+        canvas = {"nodes": [text_card("a", f"![board]({web})"), text_card("b", f"see {web} and <{web}>"),
+                            text_card("c", f"x/attachments/rag/{B}")]}
+        self.assertEqual(images.shown_images(canvas, "rag"), [])
+        for text in (f"![board]({web})", f"see {web} here", f"[l](<{web}>)"):
+            self.assertEqual(images.text_without_image(text, "rag", A), text)
+        both = {"nodes": [text_card("a", f"![a](attachments/rag/{A}) {web}"), text_card("b", f"x\n./attachments/rag/{B}")]}
+        self.assertEqual(images.shown_images(both, "rag"), sorted([A, B]))
+        self.assertEqual(images.text_without_image(f"![a](attachments/rag/{A}) {web}", "rag", A), web)
+
+
 class WithoutImageTest(unittest.TestCase):
     def test_a_line_that_is_only_the_image_goes_and_other_text_stays(self):
         canvas = {"nodes": [

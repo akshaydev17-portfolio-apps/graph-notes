@@ -26,7 +26,11 @@ HEAD_BYTES = 65_536
 
 FILE = re.compile(r"img_[0-9a-f]{16}\.(?:png|jpg|webp|gif)")
 _SLUG = r"[a-z0-9][a-z0-9-]{0,62}"
-PATH = re.compile(rf"attachments/({_SLUG})/({FILE.pattern})")
+# Where a library path can start: a line's start, after a space, `(` or `<` (a link's target), or
+# after `./` there; never inside a web address such as https://host/vault/attachments/<slug>/<file>,
+# which is a web image (the web app's PATH_START, frontend/lib/images.ts).
+PATH_START = r"(?:(?<![^ \t\r\n(<])|(?<=\./)(?<![^ \t\r\n(<]\./))"
+PATH = re.compile(rf"{PATH_START}attachments/({_SLUG})/({FILE.pattern})")
 
 
 def image_path(slug: str, file: str) -> str:
@@ -60,8 +64,9 @@ def clean_name(value: str) -> str:
 def shown_images(canvas: dict, slug: str) -> list[str]:
     """The files of ``slug``'s library that its text cards show, sorted: what the public route serves.
 
-    Any mention of ``attachments/<slug>/<file>`` in a text card counts. A path naming another
-    graph does not (that graph's library is not this one's).
+    Any mention of ``attachments/<slug>/<file>`` in a text card counts, as a link's target or on its
+    own (``PATH_START``); one inside a web address does not, nor a path naming another graph (that
+    graph's library is not this one's).
     """
     files: set[str] = set()
     for node in canvas.get("nodes") or []:
@@ -75,14 +80,14 @@ def _mentions(slug: str, file: str) -> tuple[re.Pattern[str], re.Pattern[str], r
     with the spaces either side of it (``lead``, ``trail``).
 
     An image is ``![alt](path)`` and a link ``[text](path)``, the path optionally in ``<>`` and with
-    a title; ``bare`` is the path anywhere else.
+    a title; ``bare`` is the path anywhere else a library path starts (``PATH_START``).
     """
     path = re.escape(image_path(slug, file))
     target = rf"""\(\s*<?{path}>?(?:\s+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?\s*\)"""
     lead, trail = r"(?P<lead>[ \t]*)", r"(?P<trail>[ \t]*)"
     return (re.compile(rf"{lead}!\[[^\]\n]*\]{target}{trail}"),
             re.compile(rf"{lead}\[(?P<text>[^\]\n]*)\]{target}{trail}"),
-            re.compile(rf"{lead}{path}{trail}"))
+            re.compile(rf"{lead}{PATH_START}{path}{trail}"))
 
 
 def _close_gap(m: re.Match[str]) -> str:

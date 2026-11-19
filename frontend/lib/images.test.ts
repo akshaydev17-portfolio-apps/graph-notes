@@ -106,6 +106,29 @@ test('images in a note, pasted from other graphs, rewritten, and used by cards',
   assert.deepEqual([...usage(null, 'rag')], []);
 });
 
+test('a path inside a web address is a web image, never a library one', () => {
+  const web = (slug: string, file: string) => `https://raw.githubusercontent.com/me/vault/main/attachments/${slug}/${file}`;
+  const texts = [`![board](${web('other', B)})`, `see ${web('rag', A)} here`, `[l](<${web('other', A)}>)`, `<${web('rag', A)}>`, `x/attachments/rag/${A}`];
+  assert.deepEqual(foreignImages(texts.join('\n'), 'here'), {});
+  for (const text of texts) {
+    assert.equal(rewriteImages(text, { [`attachments/other/${B}`]: `attachments/here/${B}`, [`attachments/rag/${A}`]: `attachments/here/${A}` }), text);
+    assert.equal(withoutImage(text, 'rag', A), text);
+    assert.equal(withoutImage(text, 'other', B), text);
+  }
+  assert.deepEqual(imagesIn(texts[0]), []);
+  const doc = { nodes: texts.map((text, i) => ({ id: `n${i}`, type: 'text' as const, text, x: 0, y: 0, width: 1, height: 1 })) };
+  assert.deepEqual([...usage(doc, 'rag')], []);
+  assert.deepEqual([...usage(doc, 'other')], []);
+  const mixed = `![a](attachments/rag/${A}) ${web('rag', A)}\n./attachments/rag/${B}`;
+  assert.deepEqual(foreignImages(mixed, 'here'), { rag: [A, B] });
+  assert.equal(withoutImage(mixed, 'rag', A), `${web('rag', A)}\n./attachments/rag/${B}`);
+  const p = `attachments/rag/${A}`;
+  assert.equal(withoutImage(`${p} ${p}`, 'rag', A), '');
+  assert.equal(withoutImage(`${p} ./${p}`, 'rag', A), './');
+  assert.equal(withoutImage(`see ${web('rag', A)} ${p} end`, 'rag', A), `see ${web('rag', A)} end`);
+  assert.equal(rewriteImages(`(${p}) ${p}`, { [p]: `attachments/here/${A}` }), `(attachments/here/${A}) attachments/here/${A}`);
+});
+
 test('an empty card takes the image\'s shape at its width, the same space above and below it, at most 600px tall', () => {
   // 10px of padding and border above the picture, and as much below it.
   assert.equal(fittedHeight(260, { width: 4032, height: 3024 }), Math.ceil(232 * 0.75 + 20));

@@ -32,7 +32,17 @@ export const MAX_FIT_HEIGHT = 600;
 
 const FILE = 'img_[0-9a-f]{16}\\.(?:png|jpg|webp|gif)';
 const SLUG = '[a-z0-9][a-z0-9-]{0,62}';
-const PATH = new RegExp(`attachments/(${SLUG})/(${FILE})`, 'g');
+/**
+ * What a library path starts after: a line's start, a space, `(` or `<` (a link's target), each
+ * optionally followed by `./`; never inside a web address such as
+ * `https://host/vault/attachments/<slug>/<file>`, which is a web image. The server and the MCP server
+ * start a path at the same places (PATH_START in backend/graph_notes/images.py and
+ * mcp-server/graph_notes_mcp/images.py). PATH captures it ahead of the path, and keeps it.
+ */
+const PATH_START = '(?:^|[ \\t\\r\\n(<])(?:\\./)?';
+const PATH = new RegExp(`(${PATH_START})attachments/(${SLUG})/(${FILE})`, 'g');
+/** Whether a library path can start right after `before`. */
+const ENDS_AT_PATH_START = new RegExp(`${PATH_START}$`);
 const EXACT_PATH = new RegExp(`^(?:\\./)?attachments/(${SLUG})/(${FILE})$`);
 
 export function imagePath(slug: string, file: string): string {
@@ -151,6 +161,24 @@ function editLines(text: string, edit: (line: string) => string): string {
   return out.join('\n');
 }
 
+/** `line` without each path `bare` finds where a library path starts (PATH_START), its gap closed;
+ *  one found anywhere else stays, and the spaces after it are left to the next one. */
+function withoutBare(line: string, bare: RegExp): string {
+  let out = '';
+  let kept = 0;
+  bare.lastIndex = 0;
+  for (let m = bare.exec(line); m; m = bare.exec(line)) {
+    const [found, lead, trail] = m;
+    if (!ENDS_AT_PATH_START.test(line.slice(0, m.index + lead.length))) {
+      bare.lastIndex = m.index + 1;
+      continue;
+    }
+    out += line.slice(kept, m.index) + closeGap(lead, trail, m.index, found.length, line);
+    kept = bare.lastIndex;
+  }
+  return out + line.slice(kept);
+}
+
 /** `text` with no mention of that image left: an image goes, a link keeps its text in place of the
  *  link, the bare path goes; a line left empty goes whole, and the rest of each line stays as it was
  *  (the same rule the server applies on Delete image, backend/graph_notes/images.py, and every form
@@ -158,11 +186,12 @@ function editLines(text: string, edit: (line: string) => string): string {
 export function withoutImage(text: string, slug: string, file: string): string {
   const { image, link, bare } = mentions(slug, file);
   return editLines(text, (line) =>
-    line
-      .replace(image, removeGap)
-      .replace(link, (m: string, lead: string, words: string, trail: string, at: number, whole: string) =>
-        words ? lead + words + trail : closeGap(lead, trail, at, m.length, whole))
-      .replace(bare, removeGap));
+    withoutBare(
+      line
+        .replace(image, removeGap)
+        .replace(link, (m: string, lead: string, words: string, trail: string, at: number, whole: string) =>
+          words ? lead + words + trail : closeGap(lead, trail, at, m.length, whole)),
+      bare));
 }
 
 /** `text` without that image's pictures (`![alt](path)`), as the inspector's Remove from note does;
@@ -189,17 +218,20 @@ export function imagesIn(text: string): { slug: string; file: string; alt: strin
 /** The library paths in pasted `text` that name a graph other than `slug`: `{fromSlug: [files]}`. */
 export function foreignImages(text: string, slug: string): Record<string, string[]> {
   const out: Record<string, string[]> = {};
-  for (const m of text.matchAll(PATH)) {
-    if (m[1] === slug) continue;
-    const files = (out[m[1]] ??= []);
-    if (!files.includes(m[2])) files.push(m[2]);
+  for (const [, , from, file] of text.matchAll(PATH)) {
+    if (from === slug) continue;
+    const files = (out[from] ??= []);
+    if (!files.includes(file)) files.push(file);
   }
   return out;
 }
 
 /** `text` with each path in `paths` (old path -> new path) rewritten. */
 export function rewriteImages(text: string, paths: Record<string, string>): string {
-  return text.replace(PATH, (whole) => paths[whole] ?? whole);
+  return text.replace(PATH, (_m: string, start: string, slug: string, file: string) => {
+    const path = imagePath(slug, file);
+    return start + (paths[path] ?? path);
+  });
 }
 
 /** Which text cards show each of this graph's images: `{file: [card ids]}`, worked out from the canvas. */
@@ -207,10 +239,10 @@ export function usage(doc: CanvasDoc | null, slug: string): Map<string, string[]
   const out = new Map<string, string[]>();
   for (const node of doc?.nodes ?? []) {
     if (node.type !== 'text' || typeof node.text !== 'string') continue;
-    for (const m of node.text.matchAll(PATH)) {
-      if (m[1] !== slug) continue;
-      const cards = out.get(m[2]) ?? [];
-      if (!cards.includes(node.id)) out.set(m[2], [...cards, node.id]);
+    for (const [, , from, file] of node.text.matchAll(PATH)) {
+      if (from !== slug) continue;
+      const cards = out.get(file) ?? [];
+      if (!cards.includes(node.id)) out.set(file, [...cards, node.id]);
     }
   }
   return out;
