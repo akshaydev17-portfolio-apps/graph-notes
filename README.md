@@ -134,8 +134,8 @@ selected note (**Add to note**, in Edit mode) or **Delete…** it.
   carry scripts). Whether to add limits before a second user is
   [issue #34](https://github.com/akshayDev17/graph-notes/issues/34).
 
-Not yet: pictures in the installed app's offline copy, pictures in the Obsidian download, and image
-tools for the MCP server. Each comes in its own later change.
+Not yet: pictures in the installed app's offline copy, and pictures in the web app's Obsidian
+download (the MCP server's download already carries them). Each comes in its own later change.
 
 ## Version history and recovery
 
@@ -198,7 +198,15 @@ around notes and around other boxes (rename them, change what they hold, have th
 collapsed, remove them), move and resize notes, cards and boxes by hand, history and restore
 (which is also undo and redo of content and title changes: the web app's own undo lives only in
 its browser tab), public/private, trash and restore from trash, and the Obsidian download (saved
-to a new file on your computer). Each look is written as the web app's own editor writes it.
+to a new file on your computer, each graph's pictures at `attachments/<slug>/`). Each look is
+written as the web app's own editor writes it.
+**Pictures**: `list_images` lists a graph's image library and the notes that show each picture;
+`attach_image` takes a picture file on your computer into the library and onto a note (location
+and other metadata removed first, losslessly, byte for byte as the web app does; an empty note
+takes the picture's shape). A note's picture line naming another graph's picture, in `add_notes`
+or `update_notes`, copies it into this graph's library first, as a paste does in the web app, and
+`copy_graph` copies the pictures too (your own graph's whole library; someone else's public
+graph's shown pictures). No tool deletes a picture or downloads from a web address.
 Neither you nor the model needs to know the canvas format: the server places new notes (notes that arrive with their
 links are laid out along them), sizes each group box to the notes it names and moves notes only
 where a box needs it to hold exactly its own notes without overlapping another (and says which),

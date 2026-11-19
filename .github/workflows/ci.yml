@@ -65,6 +65,15 @@ jobs:
         working-directory: backend
         run: uv run pytest -q
 
+      # Node 22 before the MCP server's tests as well as the frontend's: the MCP
+      # server's picture rules are checked against the web app's own TypeScript
+      # (mcp-server/tests/test_images.py), so both clients store the same bytes.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
       # ── MCP server ───────────────────────────────────────────────────────
       # Its own uv project (mcp-server/), apart from the Worker: FastMCP and what it
       # depends on never reach backend/ or a deploy. Offline tests only: the app is
@@ -87,12 +96,6 @@ jobs:
         run: python3 -B .github/scripts/test_access_check.py
 
       # ── frontend ─────────────────────────────────────────────────────────
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
       - name: Frontend — install
         working-directory: frontend
         run: npm ci
