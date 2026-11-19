@@ -271,8 +271,10 @@ def test_a_path_is_a_library_path_as_a_link_target_or_on_its_own():
 
 
 def test_a_web_address_is_treated_as_the_web_app_treats_it(tmp_path):
+    p = f"attachments/rag/{A}"
     texts = [*IN_URLS, f"![a](attachments/rag/{A}) {WEB.format(slug='rag', file=A)}", f"./attachments/other/{B}",
-             f"bare attachments/other/{B} and https://x.test/attachments/other/{B}"]
+             f"bare attachments/other/{B} and https://x.test/attachments/other/{B}",
+             f"{p} {p}", f"{p} ./{p},", f"x/{p}  {p},", f"{p}{p} {p}", f"({p}) <{p}>", f"see {WEB.format(slug='rag', file=A)} {p} end"]
     paths = {f"attachments/other/{B}": f"attachments/here/{B}", f"attachments/rag/{A}": f"attachments/here/{A}"}
     theirs = run_web_app(tmp_path, (
         "const doc = { nodes: given.texts.map((text, i) => ({ id: `n${i}`, type: 'text', text, x: 0, y: 0, width: 1, height: 1 })) };\n"
