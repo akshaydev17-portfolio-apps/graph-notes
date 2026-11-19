@@ -172,7 +172,7 @@ test('a JPEG with no orientation (or the default) gets no Exif back', () => {
   assert.deepEqual([...stripMetadata(plain, 'image/jpeg')], [0xff, 0xd8, ...SCAN]);
 });
 
-test('a PNG loses eXIf and text chunks; a WebP its EXIF and XMP and their flags; a GIF is unchanged', () => {
+test('a PNG loses eXIf and text chunks; a WebP its EXIF and XMP and their flags', () => {
   const chunk = (kind: string, data: number[]) => [0, 0, 0, data.length, ...ascii(kind), ...data, 1, 2, 3, 4];
   const png = new Uint8Array([0x89, ...ascii('PNG\r\n\x1a\n'), ...chunk('IHDR', [1, 2]), ...chunk('eXIf', [9]), ...chunk('iTXt', ascii('XML')), ...chunk('IDAT', [7]), ...chunk('IEND', [])]);
   const cleanPng = stripMetadata(png, 'image/png');
@@ -185,8 +185,88 @@ test('a PNG loses eXIf and text chunks; a WebP its EXIF and XMP and their flags;
   const expectedBody = [...ascii('WEBP'), ...wchunk('VP8X', [0x00, 0, 0, 0, 9, 0, 0, 9, 0, 0]), ...wchunk('VP8L', [0x2f, 1, 2])];
   assert.deepEqual([...out], [...ascii('RIFF'), expectedBody.length, 0, 0, 0, ...expectedBody]);
 
-  const gif = bytes('GIF89a', [1, 2, 3]);
-  assert.equal(stripMetadata(gif, 'image/gif'), gif);
+});
+
+// Where cameras and editors put location besides Exif and XMP.
+const box = (kind: string, data: number[]) => [0, 0, (data.length + 8) >> 8, (data.length + 8) & 0xff, ...ascii(kind), ...data];
+const C2PA = box('jumb', [...box('jumd', [...ascii('c2pa'), ...new Array(12).fill(0), 3, ...ascii('c2pa\0')]), ...box('json', ascii('{"exif:GPSLatitude":"51,30.0N"}'))]);
+const JFIF = seg(0xe0, ascii('JFIF\0\x01\x01'));
+const SOF = seg(0xc0, [8, 0, 9, 0, 9, 3]);
+/** A progressive picture's scans: stuffed 0xff bytes, restarts (one after a fill byte), a table between scans. */
+const SCANS = [...seg(0xda, [1, 1, 0]), 0x12, 0xff, 0x00, 0x34, 0xff, 0xd0, 0x56, 0xff, 0xff, 0xd1, 0x78, ...seg(0xc4, [0x10, 1, 5]), ...seg(0xda, [1, 1, 1]), 0x9a, 0xff, 0x00, 0xff, 0xd9];
+const latin1 = (b: Uint8Array) => new TextDecoder('latin1').decode(b);
+
+test('a multi-picture JPEG keeps only its first picture, every scan of it as it was', () => {
+  const first = [0xff, 0xd8, ...JFIF, ...seg(0xe1, [...ascii('Exif\0\0'), ...tiff([[0x0112, 6], [0x8825, 1]])]), ...seg(0xe2, ascii('MPF\0MM\0*')), ...SOF, ...SCANS];
+  const second = [0xff, 0xd8, ...seg(0xe1, [...ascii('Exif\0\0'), ...tiff([[0x8825, 1]])]), ...seg(0xe1, ascii('http://ns.adobe.com/xap/1.0/\0exif:GPSLatitude')), ...SOF, ...SCAN];
+  const out = stripMetadata(new Uint8Array([...first, ...second]), 'image/jpeg');
+  assert.deepEqual([...out], [...stripMetadata(new Uint8Array(first), 'image/jpeg')]);
+  assert.ok(!latin1(out).includes('MPF') && !latin1(out).includes('GPS') && !latin1(out).includes('\x88\x25'));
+  assert.deepEqual([...out.subarray(out.length - SCANS.length)], SCANS, 'the image data is untouched');
+  assert.equal(exifOrientation(out.subarray(latin1(out).indexOf('Exif\0\0') + 6)), 6);
+});
+
+test('a motion photo\'s video is left out, and with it the location the video carries', () => {
+  const still = [0xff, 0xd8, ...JFIF, ...SOF, ...SCAN];
+  const video = [...box('ftyp', ascii('mp42')), ...box('moov', box('\xa9xyz', ascii('+51.5073-000.1277/')))];
+  const motion = [0xff, 0xd8, ...JFIF, ...seg(0xe1, ascii('http://ns.adobe.com/xap/1.0/\0GCamera:MotionPhoto="1"')), ...SOF, ...SCAN, ...video];
+  assert.deepEqual([...stripMetadata(new Uint8Array(motion), 'image/jpeg')], still);
+});
+
+test('a JPEG loses its C2PA content credentials (APP11) and every application segment but JFIF, the profile and Adobe\'s', () => {
+  const icc = seg(0xe2, ascii('ICC_PROFILE\0p'));
+  const adobe = seg(0xee, ascii('Adobe\0d'));
+  const others = [...seg(0xeb, [...ascii('JP'), 0, 1, 0, 0, 0, 1, ...C2PA]), ...seg(0xec, ascii('Ducky\0')), ...seg(0xe2, ascii('FPXR\0')), ...seg(0xe0, ascii('JFXX\0thumb'))];
+  const dirty = new Uint8Array([0xff, 0xd8, ...JFIF, ...others, ...icc, ...adobe, ...seg(0xfe, ascii('c')), ...SOF, ...SCAN]);
+  assert.deepEqual([...stripMetadata(dirty, 'image/jpeg')], [0xff, 0xd8, ...JFIF, ...icc, ...adobe, ...SOF, ...SCAN]);
+});
+
+test('bytes between a JPEG\'s segments that are no marker, which decoders skip, go, and the metadata after them too', () => {
+  const exif = seg(0xe1, [...ascii('Exif\0\0'), ...tiff([[0x0112, 6], [0x8825, 1]])]);
+  const xmp = seg(0xe1, ascii('http://ns.adobe.com/xap/1.0/\0<x exif:GPSLatitude="1"/>'));
+  const app11 = seg(0xeb, [...ascii('JP'), 0, 1, 0, 0, 0, 1, ...C2PA]);
+  const clean = [0xff, 0xd8, ...JFIF, ...exif, ...xmp, ...app11, ...SOF, ...SCAN];
+  const dirty = [0xff, 0xd8, ...JFIF, 0, 0, ...exif, ...xmp, ...app11, 0x12, 0xff, 0x00, 0x34, ...SOF, ...SCAN];
+  const out = stripMetadata(new Uint8Array(dirty), 'image/jpeg');
+  assert.deepEqual([...out], [...stripMetadata(new Uint8Array(clean), 'image/jpeg')]);
+  assert.ok(!latin1(out).includes('GPS') && !latin1(out).includes('c2pa') && !latin1(out).includes('\x88\x25'));
+  assert.equal(exifOrientation(out.subarray(latin1(out).indexOf('Exif\0\0') + 6)), 6);
+});
+
+const pngChunk = (kind: string, data: number[]) => [0, 0, 0, data.length, ...ascii(kind), ...data, 1, 2, 3, 4];
+const PNG_SIG = [0x89, ...ascii('PNG\r\n\x1a\n')];
+
+test('a PNG loses its C2PA chunk (caBX) and every ancillary chunk it is not drawn with, and what follows its end', () => {
+  const kept = [...pngChunk('IHDR', [1, 2]), ...pngChunk('gAMA', [0, 0, 0xb1, 0x8f]), ...pngChunk('pHYs', [1])];
+  const dirty = [...PNG_SIG, ...kept, ...pngChunk('caBX', C2PA), ...pngChunk('iDOT', [0]), ...pngChunk('zxIf', [1]), ...pngChunk('tIME', [0]), ...pngChunk('IDAT', [7]), ...pngChunk('IEND', []), ...ascii('tail')];
+  assert.deepEqual([...stripMetadata(new Uint8Array(dirty), 'image/png')], [...PNG_SIG, ...kept, ...pngChunk('IDAT', [7]), ...pngChunk('IEND', [])]);
+});
+
+test('a WebP loses its C2PA chunk and anything after the end its RIFF header gives', () => {
+  const wchunk = (kind: string, data: number[]) => [...ascii(kind), data.length, 0, 0, 0, ...data, ...(data.length & 1 ? [0] : [])];
+  const riff = (body: number[]) => [...ascii('RIFF'), body.length & 0xff, body.length >> 8, 0, 0, ...body];
+  const clean = [...ascii('WEBP'), ...wchunk('VP8X', [0, 0, 0, 0, 9, 0, 0, 9, 0, 0]), ...wchunk('VP8L', [0x2f, 1, 2])];
+  const dirty = [...riff([...clean, ...wchunk('C2PA', C2PA)]), ...ascii('GPS 51.5073'), ...C2PA];
+  assert.deepEqual([...stripMetadata(new Uint8Array(dirty), 'image/webp')], riff(clean));
+});
+
+test('a GIF loses its comments, XMP and anything after its trailer, and keeps its frames, timing and looping', () => {
+  const head = [...ascii('GIF89a'), 4, 0, 3, 0, 0x80, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff];
+  const loop = [0x21, 0xff, 11, ...ascii('NETSCAPE2.0'), 3, 1, 0, 0, 0];
+  const frame = [0x21, 0xf9, 4, 0, 10, 0, 0, 0, 0x2c, 0, 0, 0, 0, 4, 0, 3, 0, 0x80, 0xff, 0, 0, 0, 0, 0xff, 2, 2, 0x84, 0x8f, 0];
+  const comment = [0x21, 0xfe, 8, ...ascii('51.5073N'), 0];
+  const xmp = [0x21, 0xff, 11, ...ascii('XMP DataXMP'), ...ascii('<x exif:GPSLatitude="51"/>'), 1, ...Array.from({ length: 256 }, (_, i) => 255 - i), 0];
+  const dirty = new Uint8Array([...head, ...loop, ...comment, ...frame, ...xmp, ...frame, 0x3b, ...ascii('GPS 51.5073')]);
+  assert.deepEqual([...stripMetadata(dirty, 'image/gif')], [...head, ...loop, ...frame, ...frame, 0x3b]);
+});
+
+test('a file with nothing to remove comes back the same', () => {
+  const samples: [number[], string][] = [
+    [[0xff, 0xd8, ...JFIF, ...SOF, ...SCANS], 'image/jpeg'],
+    [[...PNG_SIG, ...pngChunk('IHDR', [1]), ...pngChunk('IDAT', [7]), ...pngChunk('IEND', [])], 'image/png'],
+    [[...ascii('GIF89a'), 1, 0, 1, 0, 0, 0, 0, 0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 1, 0, 0, 0x3b], 'image/gif'],
+  ];
+  for (const [data, type] of samples) assert.deepEqual([...stripMetadata(new Uint8Array(data), type)], data, type);
 });
 
 test('a card is named by its first words, or by its only picture', () => {

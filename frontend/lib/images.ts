@@ -305,45 +305,88 @@ function concat(parts: Uint8Array[]): Uint8Array {
   return out;
 }
 
-/** JPEG: drops APP1 (Exif, XMP), APP13 (IPTC) and comments, keeping an orientation-only Exif so photos
- *  stay upright, and every other segment (the colour profile among them) and the image data as they are. */
+function startsWith(b: Uint8Array, at: number, s: string): boolean {
+  return at + s.length <= b.length && [...s].every((c, k) => b[at + k] === c.charCodeAt(0));
+}
+
+/** The application segments a JPEG decoder reads, by marker and signature: JFIF, the colour profile,
+ *  and Adobe's colour transform. Every other one (APP1 Exif and XMP, APP2 multi-picture index, APP11
+ *  content credentials, APP13 IPTC, makers' own) is metadata. */
+const JPEG_KEPT_APPS: Record<number, string> = { 0xe0: 'JFIF\0', 0xe2: 'ICC_PROFILE\0', 0xee: 'Adobe' };
+
+/** JPEG: the primary image only, from SOI to its EOI, so later pictures (a multi-picture file's) and
+ *  trailers (a motion photo's video) go. Of its segments, drops comments and every application segment
+ *  but JFIF, the colour profile and Adobe's, adding back an orientation-only Exif so photos stay upright;
+ *  the tables, frame and scans (the image data) stay as they are. */
 function stripJpeg(b: Uint8Array): Uint8Array {
   const kept: Uint8Array[] = [b.subarray(0, 2)];
   let orientation: number | null = null;
-  let at = 2;
+  let scanned = false;
   let placed = false;
-  while (at + 4 <= b.length && b[at] === 0xff) {
+  let at = 2;
+  while (at + 2 <= b.length) {
+    if (b[at] !== 0xff || b[at + 1] === 0x00) {
+      at = b.indexOf(0xff, at + 1); // not a marker: skipped up to the next 0xff, as decoders skip it
+      if (at < 0) break;
+      continue;
+    }
     const marker = b[at + 1];
     if (marker === 0xff) {
-      at += 1;
+      at += 1; // fill
       continue;
     }
-    if (marker === 0xda || marker === 0xd9) break; // start of scan (or the end): the rest is image data
-    const length = (b[at + 2] << 8) | b[at + 3];
-    const segment = b.subarray(at, at + 2 + length);
-    const payload = b.subarray(at + 4, at + 2 + length);
-    const isExif = marker === 0xe1 && payload[0] === 0x45 && payload[1] === 0x78 && payload[2] === 0x69 && payload[3] === 0x66;
-    if (isExif) orientation ??= exifOrientation(payload.subarray(6));
-    if (marker === 0xe1 || marker === 0xed || marker === 0xfe) {
-      at += 2 + length;
+    if (marker === 0xd9) {
+      kept.push(b.subarray(at, at + 2)); // the primary image's end: what follows is not shown
+      break;
+    }
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) {
+      kept.push(b.subarray(at, at + 2)); // markers without a length
+      at += 2;
       continue;
     }
-    kept.push(segment);
-    if (!placed && marker === 0xe0) placed = true; // the Exif goes after JFIF's APP0
-    at += 2 + length;
+    if (at + 4 > b.length) {
+      kept.push(b.subarray(at));
+      break;
+    }
+    const end = at + 2 + ((b[at + 2] << 8) | b[at + 3]);
+    const payload = b.subarray(at + 4, end);
+    const isApp = (marker >= 0xe0 && marker <= 0xef) || marker === 0xfe;
+    if (marker === 0xe1 && !scanned && startsWith(payload, 0, 'Exif')) orientation ??= exifOrientation(b.subarray(at + 10, end));
+    if (!isApp || (JPEG_KEPT_APPS[marker] !== undefined && startsWith(payload, 0, JPEG_KEPT_APPS[marker]))) {
+      if (kept.length === 1 && marker === 0xe0) placed = true; // the Exif goes after JFIF's APP0
+      kept.push(b.subarray(at, end));
+    }
+    at = end;
+    if (marker === 0xda) {
+      // The scan's entropy-coded data, up to the next marker that is not a restart (0xff 0x00 is a
+      // data byte; fill bytes, more 0xff, may come before a marker).
+      scanned = true;
+      const start = at;
+      for (;;) {
+        at = b.indexOf(0xff, at);
+        let after = at + 1;
+        while (at >= 0 && after < b.length && b[after] === 0xff) after += 1;
+        if (at < 0 || after >= b.length) {
+          at = b.length;
+          break;
+        }
+        const next = b[after];
+        if (next !== 0x00 && !(next >= 0xd0 && next <= 0xd7)) break;
+        at = after + 1;
+      }
+      kept.push(b.subarray(start, at));
+    }
   }
-  const rest = b.subarray(at);
-  if (orientation && orientation !== 1) {
-    const exif = orientationSegment(orientation);
-    if (placed) kept.splice(2, 0, exif);
-    else kept.splice(1, 0, exif);
-  }
-  return concat([...kept, rest]);
+  if (orientation && orientation !== 1) kept.splice(placed ? 2 : 1, 0, orientationSegment(orientation));
+  return concat(kept);
 }
 
-const PNG_DROPPED = new Set(['eXIf', 'tEXt', 'zTXt', 'iTXt', 'tIME']);
+/** The ancillary PNG chunks a decoder reads: transparency, colour, pixel size, animation. The rest
+ *  (eXIf, text chunks where XMP lives, tIME, caBX content credentials, makers' own) are metadata. */
+const PNG_KEPT = new Set(['tRNS', 'gAMA', 'cHRM', 'sRGB', 'iCCP', 'cICP', 'mDCV', 'cLLI', 'sBIT', 'bKGD', 'pHYs', 'acTL', 'fcTL', 'fdAT']);
 
-/** PNG: drops the eXIf chunk and the text chunks (where XMP and other notes live). */
+/** PNG: keeps the critical chunks (header, palette, image data, end) and the ancillary chunks above,
+ *  up to IEND. */
 function stripPng(b: Uint8Array): Uint8Array {
   const kept: Uint8Array[] = [b.subarray(0, 8)];
   let at = 8;
@@ -351,26 +394,32 @@ function stripPng(b: Uint8Array): Uint8Array {
     const size = u32(b, at, false);
     const kind = String.fromCharCode(...b.subarray(at + 4, at + 8));
     const end = at + 12 + size;
-    if (!PNG_DROPPED.has(kind)) kept.push(b.subarray(at, end));
+    const critical = (b[at + 4] & 0x20) === 0;
+    if (critical || PNG_KEPT.has(kind)) kept.push(b.subarray(at, end));
     at = end;
     if (kind === 'IEND') break;
   }
   return concat(kept);
 }
 
-/** WebP: drops the EXIF and XMP chunks, clearing their flags in VP8X and fixing the RIFF size. */
+/** The WebP chunks a decoder reads; EXIF, XMP, C2PA and any others are metadata. */
+const WEBP_KEPT = new Set(['VP8X', 'VP8 ', 'VP8L', 'ALPH', 'ANIM', 'ANMF', 'ICCP']);
+
+/** WebP: keeps the chunks above, within the RIFF's own size (so nothing after it), clearing the EXIF and
+ *  XMP flags in VP8X and fixing the RIFF size. */
 function stripWebp(b: Uint8Array): Uint8Array {
   const kept: Uint8Array[] = [];
+  const limit = Math.min(b.length, 8 + u32(b, 4, true));
   let at = 12;
-  while (at + 8 <= b.length) {
+  while (at + 8 <= limit) {
     const kind = String.fromCharCode(...b.subarray(at, at + 4));
     const size = u32(b, at + 4, true);
-    const end = Math.min(b.length, at + 8 + size + (size & 1));
+    const end = Math.min(limit, at + 8 + size + (size & 1));
     if (kind === 'VP8X') {
       const chunk = b.slice(at, end);
       chunk[8] &= ~(0x08 | 0x04); // EXIF and XMP present
       kept.push(chunk);
-    } else if (kind !== 'EXIF' && kind !== 'XMP ') kept.push(b.subarray(at, end));
+    } else if (WEBP_KEPT.has(kind)) kept.push(b.subarray(at, end));
     at = end;
   }
   const body = concat(kept);
@@ -378,14 +427,58 @@ function stripWebp(b: Uint8Array): Uint8Array {
   return concat([new Uint8Array([0x52, 0x49, 0x46, 0x46, size & 0xff, (size >> 8) & 0xff, (size >> 16) & 0xff, (size >>> 24) & 0xff]), b.subarray(8, 12), body]);
 }
 
+/** The GIF application extensions a decoder reads: looping (two spellings) and the colour profile. */
+const GIF_KEPT_APPS = ['NETSCAPE2.0', 'ANIMEXTS1.0', 'ICCRGBG1012'];
+
+/** Where a run of GIF data sub-blocks starting at `at` ends (after its zero-length terminator). */
+function afterSubBlocks(b: Uint8Array, at: number): number {
+  while (at < b.length) {
+    const size = b[at];
+    at += 1 + size;
+    if (size === 0) break;
+  }
+  return Math.min(at, b.length);
+}
+
+/** GIF: keeps the header, colour tables, frames, their graphic controls and plain text, and the
+ *  extensions above, up to the trailer; drops comments, other application extensions (XMP among them)
+ *  and anything after the trailer. */
+function stripGif(b: Uint8Array): Uint8Array {
+  let at = 13;
+  if (b[10] & 0x80) at += 3 << ((b[10] & 0x07) + 1); // global colour table
+  const kept: Uint8Array[] = [b.subarray(0, at)];
+  while (at < b.length) {
+    const start = at;
+    if (b[at] === 0x3b) {
+      kept.push(b.subarray(at, at + 1));
+      break;
+    }
+    if (b[at] === 0x2c) {
+      const flags = b[at + 9];
+      at += 10;
+      if (flags & 0x80) at += 3 << ((flags & 0x07) + 1); // local colour table
+      at = afterSubBlocks(b, at + 1); // after the LZW code size, the image data
+      kept.push(b.subarray(start, at));
+    } else if (b[at] === 0x21) {
+      const label = b[at + 1];
+      at = afterSubBlocks(b, at + 2);
+      const app = label === 0xff && b[start + 2] === 11 && GIF_KEPT_APPS.some((name) => startsWith(b, start + 3, name));
+      if (label === 0xf9 || label === 0x01 || app) kept.push(b.subarray(start, at));
+    } else break; // not a block a decoder reads: the rest goes
+  }
+  return concat(kept);
+}
+
 /**
  * The same picture without location and other metadata, losslessly: no pixel is decoded or changed.
- * JPEG keeps only its orientation and colour profile; PNG loses eXIf and text chunks; WebP its EXIF and
- * XMP chunks; GIF is returned as it is.
+ * Each format keeps only what a decoder reads to draw it (and JPEG its orientation, as an Exif of that
+ * alone): JPEG its primary image, PNG, WebP and GIF their image data, colour and animation; everything
+ * else, and anything after the picture's end, goes.
  */
 export function stripMetadata(bytes: Uint8Array, type: string): Uint8Array {
   if (type === 'image/jpeg') return stripJpeg(bytes);
   if (type === 'image/png') return stripPng(bytes);
   if (type === 'image/webp') return stripWebp(bytes);
+  if (type === 'image/gif') return stripGif(bytes);
   return bytes;
 }
