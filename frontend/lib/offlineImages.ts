@@ -19,12 +19,13 @@
  *
  * The copy keeps within a budget (budgetFor: the smaller of 1 GB and half the free space the browser
  * reports), least recently viewed first out (makeRoom); the graph on screen is never evicted for
- * another. A picture that cannot fit is skipped and the rest go on; one the library already says is
- * too big is not even requested. Once the browser's own quota refuses a picture, the round stops
- * there. The status line counts what was not saved for lack of space. A small index (URL -> bytes,
- * last viewed) lives in local storage under the page's `graph-notes:` prefix, which Sign out clears
- * with the cache (clearPrivateData). The page asks the browser to keep the copy under storage
- * pressure (`navigator.storage.persist()`), best effort.
+ * another. A picture that cannot fit is skipped and the rest go on; one already known to be too big
+ * (from the library, or the response's length) is not downloaded. Once the browser's own quota
+ * refuses a picture, the round stops there. When any wanted picture was not saved for lack of space,
+ * the status line says the copy is full and how many of the wanted pictures it holds. A small index
+ * (URL -> bytes, last viewed) lives in local storage under the page's `graph-notes:` prefix, which
+ * Sign out clears with the cache (clearPrivateData). The page asks the browser to keep the copy under
+ * storage pressure (`navigator.storage.persist()`), best effort.
  */
 import type { CanvasDoc } from './canvas.ts';
 import { API_BASE, readCachedGraph, savingForOffline, type GraphResponse } from './graphData.ts';
@@ -42,18 +43,18 @@ const PARALLEL = 2;
 export type Saved = { bytes: number; viewed: number };
 /**
  * What is saved, by absolute URL; when each graph was last on screen; and how the last sync ended
- * (`noRoom`: the pictures it skipped for lack of space), which the status line shows offline too.
+ * (`full` when a wanted picture was not saved for lack of space), which the status line shows offline too.
  */
 export type OfflineIndex = {
   images: Record<string, Saved>;
   graphs: Record<string, number>;
-  last?: { noRoom: number };
+  last?: { wanted: number; saved: number; full: boolean };
 };
 /** A graph as saved for offline: whose it is decides the route its pictures come from. */
 export type SavedGraph = { slug: string; mine: boolean; canvas: CanvasDoc };
 export type Wanted = { url: string; slug: string };
 /** What the status line says about the copy. `saved` counts the wanted pictures already saved. */
-export type OfflineImages = { wanted: number; saved: number; saving: boolean; noRoom: number; held: ReadonlySet<string> };
+export type OfflineImages = { wanted: number; saved: number; saving: boolean; full: boolean; held: ReadonlySet<string> };
 
 const emptyIndex = (): OfflineIndex => ({ images: {}, graphs: {} });
 
@@ -149,7 +150,7 @@ export function viewed(index: OfflineIndex, slug: string, urls: string[], now: n
 export function statusOf(index: OfflineIndex, wanted: Wanted[], saving: boolean): OfflineImages {
   const held = new Set(Object.keys(index.images));
   const saved = wanted.filter((w) => held.has(w.url)).length;
-  return { wanted: wanted.length, saved, saving: saving && saved < wanted.length, noRoom: saving ? 0 : (index.last?.noRoom ?? 0), held };
+  return { wanted: wanted.length, saved, saving: saving && saved < wanted.length, full: !saving && !!index.last?.full, held };
 }
 
 /** How many of a graph's pictures are not saved for offline. */
@@ -209,7 +210,8 @@ const origin = () => (typeof location === 'undefined' ? 'http://localhost' : loc
 
 /** The status line's view of the copy as the index has it, before any sync (offline, at launch). */
 export function offlineImagesNow(): OfflineImages {
-  return statusOf(readIndex(), [], false);
+  const index = readIndex();
+  return { ...statusOf(index, [], false), wanted: index.last?.wanted ?? 0, saved: index.last?.saved ?? 0 };
 }
 
 /** Notes that `graph` is on screen now, for the order downloads go in and which pictures go first. */
@@ -358,11 +360,12 @@ async function syncOnce(
   if (!live()) return;
 
   const queue = toFetch(wanted, readIndex(), onScreen?.slug ?? null);
-  const finish = (noRoom?: number) => {
-    if (noRoom !== undefined) writeIndex({ ...readIndex(), last: { noRoom } });
+  const finish = (full: boolean) => {
+    const index = readIndex();
+    writeIndex({ ...index, last: { wanted: wanted.length, saved: statusOf(index, wanted, false).saved, full } });
     report(statusOf(readIndex(), wanted, false));
   };
-  if (queue.length === 0) return finish(0);
+  if (queue.length === 0) return finish(false);
   report(statusOf(readIndex(), wanted, true));
   void askToPersist();
 
@@ -371,32 +374,14 @@ async function syncOnce(
   const viewedOf = (slug: string) => (slug === onScreen?.slug ? Date.now() : (readIndex().graphs[slug] ?? 0));
   const knownBytes = new Map(library ? library.images.map((i): [string, number] => [new URL(ownImageUrl(library.slug, i.file, API_BASE), origin()).href, i.bytes]) : []);
   let stop: Outcome | null = null;
-  let noRoom = 0;
+  let full = false;
 
-  /** Downloads under way: the room each expects to take, and the saved pictures it expects to evict. */
-  const pending = new Map<string, { saved: Saved; evict: string[] }>();
-  /** The index as the room is taken: with each download under way in, and the pictures it would evict out. */
-  const withPending = (): OfflineIndex => {
-    const index = readIndex();
-    const images = { ...index.images };
-    for (const [url, p] of pending) {
-      for (const gone of p.evict) delete images[gone];
-      images[url] = p.saved;
-    }
-    return { ...index, images };
-  };
-  /** Before downloading: whether `bytes` would fit, the room held for it so the other download sees it
-   *  taken. Only a hint; nothing leaves the copy until the picture lands. */
-  const reserve = (w: Wanted, bytes: number): boolean => {
-    const evict = makeRoom(withPending(), bytes, budget, viewedOf(w.slug), keep);
-    if (!evict) return false;
-    pending.set(w.url, { saved: { bytes, viewed: viewedOf(w.slug) }, evict });
-    return true;
-  };
+  /** Before downloading the body: whether `bytes` would fit in the copy as it is now. Nothing leaves
+   *  the copy until the picture lands. */
+  const fits = (w: Wanted, bytes: number): boolean => makeRoom(readIndex(), bytes, budget, viewedOf(w.slug), keep) !== null;
   /** The download landed: room is made in the copy as it is now, then the picture joins it. False when it
    *  no longer fits. */
   const commit = (w: Wanted, bytes: number): boolean => {
-    pending.delete(w.url);
     const index = readIndex();
     const evict = makeRoom(index, bytes, budget, viewedOf(w.slug), keep);
     if (!evict) return false;
@@ -410,7 +395,7 @@ async function syncOnce(
 
   const saveOne = async (w: Wanted): Promise<Outcome> => {
     const known = knownBytes.get(w.url);
-    if (known !== undefined && !makeRoom(withPending(), known, budget, viewedOf(w.slug), keep)) return 'no-room';
+    if (known !== undefined && !fits(w, known)) return 'no-room';
     let res: Response;
     try {
       res = await fetch(w.url, { credentials: 'same-origin', redirect: 'manual' });
@@ -423,19 +408,17 @@ async function syncOnce(
       return res.status === 503 ? 'offline' : 'skipped'; // a 404: the graph's copy is older than the library
     }
     const length = Number(res.headers.get('content-length')) || 0;
-    if (length && !reserve(w, length)) {
+    if (length && !fits(w, length)) {
       void res.body?.cancel().catch(() => undefined);
       return 'no-room';
     }
     if (!savingForOffline()) {
-      pending.delete(w.url);
       void res.body?.cancel().catch(() => undefined);
       return 'stopped';
     }
     try {
       await cache.put(w.url, res);
     } catch (err) {
-      pending.delete(w.url);
       return (err as Error | null)?.name === 'QuotaExceededError' ? 'quota' : 'offline';
     }
     if (!savingForOffline()) return 'stopped';
@@ -452,7 +435,7 @@ async function syncOnce(
       const next = queue.shift();
       if (!next) return;
       const outcome = await saveOne(next);
-      if (outcome === 'no-room' || outcome === 'quota') noRoom++;
+      if (outcome === 'no-room' || outcome === 'quota') full = true;
       if (outcome === 'quota' || outcome === 'offline' || outcome === 'stopped') stop ??= outcome;
       else if (live()) report(statusOf(readIndex(), wanted, true));
     }
@@ -460,5 +443,5 @@ async function syncOnce(
   await Promise.all(Array.from({ length: PARALLEL }, worker));
   if (!savingForOffline()) return;
   if (run !== generation) return; // a newer sync reports
-  finish(stop === 'offline' ? undefined : noRoom + (stop === 'quota' ? queue.length : 0));
+  finish(full || (stop === 'offline' && !!readIndex().last?.full));
 }
