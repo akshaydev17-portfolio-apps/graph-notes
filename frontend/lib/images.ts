@@ -32,7 +32,14 @@ export const MAX_FIT_HEIGHT = 600;
 
 const FILE = 'img_[0-9a-f]{16}\\.(?:png|jpg|webp|gif)';
 const SLUG = '[a-z0-9][a-z0-9-]{0,62}';
-const PATH = new RegExp(`attachments/(${SLUG})/(${FILE})`, 'g');
+/**
+ * Where a library path can start: a line's start, after a space, `(` or `<` (a link's target), or after
+ * `./` there; never inside a web address such as `https://host/vault/attachments/<slug>/<file>`, which
+ * is a web image. The server and the MCP server start a path at the same places (PATH_START in
+ * backend/graph_notes/images.py and mcp-server/graph_notes_mcp/images.py).
+ */
+const PATH_START = '(?:(?<![^ \\t\\r\\n(<])|(?<=\\./)(?<![^ \\t\\r\\n(<]\\./))';
+const PATH = new RegExp(`${PATH_START}attachments/(${SLUG})/(${FILE})`, 'g');
 const EXACT_PATH = new RegExp(`^(?:\\./)?attachments/(${SLUG})/(${FILE})$`);
 
 export function imagePath(slug: string, file: string): string {
@@ -127,7 +134,7 @@ function mentions(slug: string, file: string): { image: RegExp; link: RegExp; ba
   return {
     image: new RegExp(`([ \\t]*)!\\[[^\\]\\n]*\\]${target}([ \\t]*)`, 'g'),
     link: new RegExp(`([ \\t]*)\\[([^\\]\\n]*)\\]${target}([ \\t]*)`, 'g'),
-    bare: new RegExp(`([ \\t]*)${path}([ \\t]*)`, 'g'),
+    bare: new RegExp(`([ \\t]*)${PATH_START}${path}([ \\t]*)`, 'g'),
   };
 }
 
