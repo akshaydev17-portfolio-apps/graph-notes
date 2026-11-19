@@ -16,8 +16,8 @@ under `/graph` but ADR 0001's public pages).
 > API job refuses to run while `backend/wrangler.jsonc` holds the
 > `REPLACE_AFTER_d1_create` placeholder, and the frontend job waits for the API
 > job, so until §B is done pushes stop at "Check the D1 database_id is set".
-> The API Worker also binds the R2 bucket `graph-notes` (§B.2): until the owner
-> creates it, the API deploy fails at the Worker step.
+> The API Worker also binds the R2 bucket `graph-notes` (§B.2), which exists: the
+> owner authorized it and it was created on 2026-11-19.
 
 Topology:
 
@@ -148,15 +148,16 @@ Each graph's pictures are stored in one private R2 bucket, `graph-notes`, bound 
 the API Worker as `IMAGES` (`backend/wrangler.jsonc`), at
 `<people.id>/<graph slug>/<file>`: an opaque id per person, never the email. D1
 holds one row per picture, and every route checks it before reading the bucket.
-R2 is already enabled on the account; the bucket is created once, by the owner:
+The bucket exists: the owner authorized it and it was created on 2026-11-19,
+private (no public access, no `r2.dev` URL, no custom domain). For the record, it
+was made with:
 
 ```sh
 cd backend && ../frontend/node_modules/.bin/wrangler r2 bucket create graph-notes
 ```
 
 Leave it private: no public access, no `r2.dev` URL, no custom domain. The Worker
-is the only way in. `wrangler deploy` refuses a Worker bound to a bucket that does
-not exist, so create it before the first deploy of a Worker carrying the binding.
+is the only way in.
 The expected cost is $0 a month within R2's free tier (10 GB-month of storage, 1
 million Class A and 10 million Class B operations a month; egress and deletes are
 free).
@@ -263,7 +264,7 @@ before the Worker step. A database the v1 app never filled passes.
   Make it public there: it is labelled **Public**, ⋯ → History shows "Made
   public", and signed out the public graphs list it: at `/graph/` after §A.7, at
   `/graph/public` before it.
-- **Pictures** (once the bucket exists, §B.2): in Edit mode, drop a phone photo on
+- **Pictures** (§B.2): in Edit mode, drop a phone photo on
   a note; it shows on the card, and ⋯ → Images lists it. Make the graph public: signed
   out, the picture shows on the card; an image in the library but on no card answers
   404 at `/graph/api/public/graphs/<slug>/images/<file>`. While uploading a large

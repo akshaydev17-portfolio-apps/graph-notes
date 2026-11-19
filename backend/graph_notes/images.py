@@ -70,28 +70,33 @@ def shown_images(canvas: dict, slug: str) -> list[str]:
     return sorted(files)
 
 
-def _image_token(slug: str, file: str) -> re.Pattern[str]:
-    """One Markdown image of that file: ``![alt](path)``, optionally ``<path>`` and a title."""
+def _mentions(slug: str, file: str) -> tuple[re.Pattern[str], re.Pattern[str], re.Pattern[str]]:
+    """``(image, link, bare)``: each form a card can mention that file in, as ``shown_images`` counts it.
+
+    An image is ``![alt](path)`` and a link ``[text](path)``, the path optionally in ``<>`` and with
+    a title; ``bare`` is the path anywhere else.
+    """
     path = re.escape(image_path(slug, file))
-    return re.compile(rf'!\[[^\]\n]*\]\(\s*<?{path}>?(?:\s+"[^"\n]*")?\s*\)')
+    target = rf"""\(\s*<?{path}>?(?:\s+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?\s*\)"""
+    return re.compile(rf"!\[[^\]\n]*\]{target}"), re.compile(rf"\[([^\]\n]*)\]{target}"), re.compile(path)
 
 
 def text_without_image(text: str, slug: str, file: str) -> str:
-    """``text`` with that image gone: a line that is only the image goes whole; elsewhere just the image."""
-    token = _image_token(slug, file)
+    """``text`` with no mention of that image left: an image goes, a link keeps its text in place of
+    the link, the bare path goes; a line left empty goes whole."""
+    image, link, bare = _mentions(slug, file)
     lines = []
     for line in text.split("\n"):
-        if not token.search(line):
+        rest = bare.sub("", link.sub(lambda m: m.group(1), image.sub("", line)))
+        if rest == line:
             lines.append(line)
-            continue
-        rest = token.sub("", line)
-        if rest.strip():
+        elif rest.strip():
             lines.append(re.sub(r"[ \t]{2,}", " ", rest).rstrip())
     return "\n".join(lines)
 
 
 def without_image(canvas: dict, slug: str, file: str) -> tuple[dict, list[str]]:
-    """``(canvas, changed note ids)``: the image's lines taken out of every text card that shows it."""
+    """``(canvas, changed note ids)``: the image taken out of every text card that mentions it."""
     changed: list[str] = []
     nodes = []
     for node in canvas.get("nodes") or []:

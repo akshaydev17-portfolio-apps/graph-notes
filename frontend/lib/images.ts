@@ -121,24 +121,26 @@ export function insertImageLine(text: string, line: string, caret: number | null
   return { text: joinTags(next, tags), caret: after };
 }
 
-function imageToken(slug: string, file: string): RegExp {
+function mentions(slug: string, file: string): { image: RegExp; link: RegExp; bare: RegExp } {
   const path = imagePath(slug, file).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`!\\[[^\\]\\n]*\\]\\(\\s*<?${path}>?(?:\\s+"[^"\\n]*")?\\s*\\)`, 'g');
+  const target = `\\(\\s*<?${path}>?(?:\\s+(?:"[^"\\n]*"|'[^'\\n]*'|\\([^)\\n]*\\)))?\\s*\\)`;
+  return {
+    image: new RegExp(`!\\[[^\\]\\n]*\\]${target}`, 'g'),
+    link: new RegExp(`\\[([^\\]\\n]*)\\]${target}`, 'g'),
+    bare: new RegExp(path, 'g'),
+  };
 }
 
-/** `text` with that image gone: a line that is only the image goes whole; elsewhere just the image
- *  (the same rule the server applies on Delete image, backend/graph_notes/images.py). */
+/** `text` with no mention of that image left: an image goes, a link keeps its text in place of the
+ *  link, the bare path goes; a line left empty goes whole (the same rule the server applies on
+ *  Delete image, backend/graph_notes/images.py, and every form `usage` counts). */
 export function withoutImage(text: string, slug: string, file: string): string {
-  const token = imageToken(slug, file);
+  const { image, link, bare } = mentions(slug, file);
   const out: string[] = [];
   for (const line of text.split('\n')) {
-    token.lastIndex = 0;
-    if (!token.test(line)) {
-      out.push(line);
-      continue;
-    }
-    const rest = line.replace(imageToken(slug, file), '');
-    if (rest.trim()) out.push(rest.replace(/[ \t]{2,}/g, ' ').trimEnd());
+    const rest = line.replace(image, '').replace(link, '$1').replace(bare, '');
+    if (rest === line) out.push(line);
+    else if (rest.trim()) out.push(rest.replace(/[ \t]{2,}/g, ' ').trimEnd());
   }
   return out.join('\n');
 }

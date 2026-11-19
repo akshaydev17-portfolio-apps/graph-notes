@@ -60,6 +60,22 @@ test('removing an image takes its line, or just the image from a line with more'
   assert.equal(withoutImage(text, 'other', A), text);
 });
 
+test('removing an image takes every form of its path, so usage no longer counts it', () => {
+  const text = [
+    `[see the board](attachments/rag/${A}) after the review`,
+    `Also [this](<attachments/rag/${A}> 'single').`,
+    `![w](attachments/rag/${A} 'board')`,
+    `![w](attachments/rag/${A} (board))`,
+    `Path: attachments/rag/${A}`,
+    `[](attachments/rag/${A})`,
+    `[k](attachments/rag/${B})`,
+  ].join('\n');
+  const after = withoutImage(text, 'rag', A);
+  assert.equal(after, `see the board after the review\nAlso this.\nPath:\n[k](attachments/rag/${B})`);
+  const doc = { nodes: [{ id: 'n', type: 'text' as const, text: after, x: 0, y: 0, width: 260, height: 120 }] };
+  assert.deepEqual([...usage(doc, 'rag').keys()], [B]);
+});
+
 test('images in a note, pasted from other graphs, rewritten, and used by cards', () => {
   const text = `![a](attachments/rag/${A}) ![b](attachments/other/${B}) ![a again](attachments/rag/${A}) [link](attachments/other/${A})`;
   assert.deepEqual(imagesIn(text), [{ slug: 'rag', file: A, alt: 'a' }, { slug: 'other', file: B, alt: 'b' }]);

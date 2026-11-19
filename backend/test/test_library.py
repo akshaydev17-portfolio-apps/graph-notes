@@ -133,6 +133,8 @@ class UploadTest(Library):
         self.assertEqual(again.status, 200)
         self.assertEqual(again.body["file"], first["file"])
         self.assertEqual(len(self.images.keys()), 1)
+        self.assertEqual([op for op, _ in self.images.log].count("put"), 2,
+                         "the second upload's body is read before it is answered")
         self.assertEqual(len(rows(self.db, "SELECT * FROM images")), 1)
 
     def test_each_kind_of_file_it_cannot_store_is_refused_and_nothing_stays(self):

@@ -516,8 +516,6 @@ async def upload_image(db, images, req: ApiRequest, slug: str, who: str, now: fl
         return row
     if images is None:
         return no_storage()
-    if existing := await library.read_by_sha(db, slug, sha256):
-        return Reply(200, library.image_json(existing, slug))
     person = await library.ensure_person(db, who, f"u_{secrets.token_hex(6)}", iso(now))
     file = new_file(claimed, secrets.token_hex(8))
     key = object_key(person, slug, file)
@@ -542,7 +540,7 @@ async def upload_image(db, images, req: ApiRequest, slug: str, who: str, now: fl
              "height": height, "sha256": sha256, "etag": stored.etag, "created_at": iso(now)}
     if file in await library.insert_images(db, slug, who, [entry], iso(now)):
         return Reply(201, library.image_json(entry, slug))
-    # Not added: the same bytes arrived meanwhile (the library keeps one), or the graph left.
+    # Not added: the library already has the same bytes (it keeps one), or the graph left.
     await discard(images, db, key, now)
     if existing := await library.read_by_sha(db, slug, sha256):
         return Reply(200, library.image_json(existing, slug))
@@ -646,8 +644,6 @@ async def copy_images(db, images, req: ApiRequest, slug: str, who: str, now: flo
             copied[file] = image_path(slug, file)
         elif entry["sha256"] in by_sha:
             copied[file] = image_path(slug, by_sha[entry["sha256"]]["file"])
-        elif source == slug:
-            copied[file] = image_path(slug, file)
         else:
             wanted.append(entry)
     if wanted:

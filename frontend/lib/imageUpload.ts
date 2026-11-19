@@ -122,13 +122,13 @@ export function uploadImage(prepared: Prepared, slug: string, onProgress: (done:
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
     xhr.onload = () => {
       if (xhr.status === 401 || xhr.status === 403) return resolve({ kind: 'signin' });
+      if (xhr.status === 413) return resolve({ kind: 'error', message: TOO_BIG });
       let body: { error?: string } & Partial<LibraryImage> = {};
       try {
         body = JSON.parse(xhr.responseText);
       } catch {
         return resolve(xhr.getResponseHeader('content-type')?.includes('text/html') ? { kind: 'signin' } : { kind: 'error', message: `HTTP ${xhr.status}` });
       }
-      if (xhr.status === 413) return resolve({ kind: 'error', message: TOO_BIG });
       if (xhr.status === 503 && !body.file) return resolve({ kind: 'error', message: body.error ?? 'The server could not store it; try again later' });
       if (xhr.status === 200 || xhr.status === 201) return resolve({ kind: 'ok', image: body as LibraryImage });
       resolve({ kind: 'error', message: body.error ? body.error.charAt(0).toUpperCase() + body.error.slice(1) : `HTTP ${xhr.status}` });

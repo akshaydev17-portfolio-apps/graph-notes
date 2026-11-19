@@ -72,6 +72,28 @@ class WithoutImageTest(unittest.TestCase):
         self.assertEqual(texts["other-graph"], canvas["nodes"][4]["text"])
         self.assertEqual(canvas["nodes"][0]["text"].count(A), 1, "the input canvas is not changed")
 
+    def test_every_form_a_card_mentions_it_in_goes_so_no_card_still_counts_it(self):
+        canvas = {"nodes": [
+            text_card("link", f"## Notes\n[see the board](attachments/rag/{A}) after the review"),
+            text_card("titled-link", f"Also [this](<attachments/rag/{A}> 'single')."),
+            text_card("single-title", f"![w](attachments/rag/{A} 'board')\nkept"),
+            text_card("paren-title", f"![w](attachments/rag/{A} (board))"),
+            text_card("bare", f"Path: attachments/rag/{A}\nattachments/rag/{A}"),
+            text_card("empty-link", f"[](attachments/rag/{A})\nkept"),
+            text_card("link-to-other", f"[k](attachments/rag/{B})"),
+        ], "edges": []}
+        after, changed = images.without_image(canvas, "rag", A)
+        texts = {n["id"]: n["text"] for n in after["nodes"]}
+        self.assertEqual(changed, ["link", "titled-link", "single-title", "paren-title", "bare", "empty-link"])
+        self.assertEqual(texts["link"], "## Notes\nsee the board after the review")
+        self.assertEqual(texts["titled-link"], "Also this.")
+        self.assertEqual(texts["single-title"], "kept")
+        self.assertEqual(texts["paren-title"], "")
+        self.assertEqual(texts["bare"], "Path:")
+        self.assertEqual(texts["empty-link"], "kept")
+        self.assertEqual(texts["link-to-other"], f"[k](attachments/rag/{B})")
+        self.assertEqual(images.shown_images(after, "rag"), [B])
+
     def test_no_card_showing_it_changes_nothing(self):
         canvas = {"nodes": [text_card("a", "plain")]}
         self.assertEqual(images.without_image(canvas, "rag", A), (canvas, []))
