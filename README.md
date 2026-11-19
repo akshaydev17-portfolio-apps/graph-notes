@@ -32,8 +32,8 @@ A personal knowledge graph at **akshayprabhakant.com/graph**.
   Access session through Cloudflare's logout, and returns (its `returnTo`) to the public graphs,
   whose **Sign in** leads back to your graphs.
 - **Obsidian**: ⋯ → **Download for Obsidian** saves a zip of every graph as `.canvas` files (Advanced
-  Canvas attributes kept), with each graph's pictures. Unzip it and open the folder as a vault to read it offline on the laptop;
-  edits made there are not sent back.
+  Canvas attributes kept), with each graph's pictures. Unzip it and open the folder as a vault to
+  read it offline on the laptop; edits made there are not sent back.
 - **Push to `main`** deploys code only: CI tests, then redeploys `/graph` (the API at `/graph/api/*`
   and the viewer). Graph content no longer goes through the repo.
 
