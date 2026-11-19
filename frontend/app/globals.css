@@ -267,6 +267,31 @@ textarea.input { resize: vertical; min-height: 120px; font-family: var(--font-mo
 .sheet-body { max-width: 720px; margin: 0 auto; overflow-wrap: anywhere; }
 .sheet-body h1, .sheet-body h2 { margin-top: 0; }
 .sheet-close { position: absolute; right: 12px; top: 8px; border: 0; background: none; font-size: 26px; color: var(--muted); }
+/* A picture in the note sheet opens full size (components/ImageViewer.tsx). */
+.sheet-body img[role="button"] { cursor: zoom-in; }
+.sheet-body img[role="button"]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* The full view: solid black in every theme, as a photo viewer is, so nothing of the page
+   shows behind the picture; its own neutral colours (accepted exception: the shared theme has
+   no scrim or on-scrim tokens). Above the sheet, the menus and the bar. It takes every touch
+   itself (touch-action), so a pinch zooms the picture, never the page. */
+.full-view {
+  position: fixed; inset: 0; z-index: 100; overflow: hidden;
+  background: #000; touch-action: none; overscroll-behavior: contain;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.full-view-picture { position: absolute; left: 50%; top: 50%; max-width: none; -webkit-user-drag: none; cursor: zoom-in; }
+.full-view-picture.can-drag { cursor: grab; }
+.full-view-picture.can-drag:active { cursor: grabbing; }
+.full-view-close {
+  position: absolute; z-index: 1; top: calc(8px + env(safe-area-inset-top)); right: calc(8px + env(safe-area-inset-right));
+  width: 44px; height: 44px; display: grid; place-items: center; padding: 0 0 3px;
+  border: 0; border-radius: 999px; background: rgb(0 0 0 / 0.55); color: #fff; font-size: 30px; line-height: 1;
+}
+.full-view-close:hover { background: rgb(0 0 0 / 0.75); }
+.full-view-close:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.full-view-error { position: absolute; top: 50%; left: 16px; right: 16px; margin: 0; transform: translateY(-50%); text-align: center; color: #fff; }
+
 .tags { display: flex; flex-wrap: wrap; gap: 6px; }
 .tag { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); }
 

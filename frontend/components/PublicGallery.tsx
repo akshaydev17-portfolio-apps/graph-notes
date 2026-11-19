@@ -16,11 +16,10 @@
  */
 import { ReactFlowProvider } from '@xyflow/react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import Markdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 
 import { VisibilityIcon } from '@/components/EditToolbar';
 import { GraphView, type Selection } from '@/components/GraphView';
+import { NoteMarkdown } from '@/components/ImageViewer';
 import { clustersByNode, hiddenNodeIds, type GraphSummary } from '@/lib/graph';
 import { publicGraphUrl, publicGraphsUrl, toGraph, type GraphResponse } from '@/lib/graphData';
 
@@ -219,7 +218,7 @@ export function PublicGallery() {
             ×
           </button>
           <div className="sheet-body">
-            {note.type === 'text' ? <Markdown remarkPlugins={[remarkGfm]}>{note.text ?? ''}</Markdown> : <p>{note.file ?? note.url}</p>}
+            {note.type === 'text' ? <NoteMarkdown text={note.text ?? ''} /> : <p>{note.file ?? note.url}</p>}
             {(memberships.get(note.id) ?? []).length > 0 && (
               <p className="tags">
                 {(memberships.get(note.id) ?? []).map((t) => (

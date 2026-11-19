@@ -21,12 +21,11 @@
  */
 import { ReactFlowProvider } from '@xyflow/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Markdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 
 import { NewGraphDialog, RenameDialog, TrashDialog, VisibilityDialog } from '@/components/Dialogs';
 import { EditToolbar, VisibilityIcon } from '@/components/EditToolbar';
 import { GraphView, type Rect, type Selection } from '@/components/GraphView';
+import { NoteMarkdown } from '@/components/ImageViewer';
 import { Inspector } from '@/components/Inspector';
 import { HistoryPanel, TrashPanel, when } from '@/components/Panels';
 import { PublicGallery, signInUrl } from '@/components/PublicGallery';
@@ -849,7 +848,7 @@ export default function Page() {
               ×
             </button>
             <div className="sheet-body">
-              {note.type === 'text' ? <Markdown remarkPlugins={[remarkGfm]}>{note.text ?? ''}</Markdown> : <p>{note.file ?? note.url}</p>}
+              {note.type === 'text' ? <NoteMarkdown text={note.text ?? ''} /> : <p>{note.file ?? note.url}</p>}
               {(memberships.get(note.id) ?? []).length > 0 && (
                 <p className="tags">
                   {(memberships.get(note.id) ?? []).map((t) => (
