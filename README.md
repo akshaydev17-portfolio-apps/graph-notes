@@ -28,9 +28,9 @@ A personal knowledge graph at **akshayprabhakant.com/graph**.
   Online, the app shows a saved copy only once the server confirms the same person is signed in;
   offline (or while the server cannot check sign-ins) it shows whatever this device last saved,
   whoever saved it, so the device's holder can read it.
-- **Sign out** (top bar, signed in): forgets this browser's saved copy of your graphs and their pictures, ends the
-  Access session through Cloudflare's logout, and returns (its `returnTo`) to the public graphs,
-  whose **Sign in** leads back to your graphs.
+- **Sign out** (top bar, signed in): forgets this browser's saved copy of your graphs and their
+  pictures, ends the Access session through Cloudflare's logout, and returns (its `returnTo`) to the
+  public graphs, whose **Sign in** leads back to your graphs.
 - **Obsidian**: ⋯ → **Download for Obsidian** saves a zip of every graph as `.canvas` files (Advanced
   Canvas attributes kept), with each graph's pictures. Unzip it and open the folder as a vault to
   read it offline on the laptop; edits made there are not sent back.
@@ -140,9 +140,9 @@ selected note (**Add to note**, in Edit mode) or **Delete…** it.
   versions, are not saved. The copy keeps within a budget, the smaller of 1 GB and half the free
   space the browser reports, the least recently viewed going first (never the graph on screen's);
   a picture that still does not fit is skipped and the rest are saved (once the browser itself is
-  out of space, saving stops there), and the status line says
-  "28 images not saved for offline: not enough space". Offline, a
-  picture not saved yet shows "Not saved for offline yet", and the status line counts the graph's.
+  out of space, saving stops there), and the status line says "28 images not saved for offline:
+  not enough space". Offline, a picture not saved yet shows "Not saved for offline yet", and the
+  status line counts the graph's.
   Delete image drops this device's copy at once; one deleted on another device goes the next time
   this one is online. Moving a graph to the trash, deleting it forever, Sign out and another person
   signing in on the browser drop copies too.

@@ -6,11 +6,11 @@
  * `graph-data-v1` cache from graphData.ts: their list, which names them, and
  * their graphs; and `graph-images-v1` from offlineImages.ts, their graphs'
  * pictures) and what the page remembers in local storage (`graph-notes:*`,
- * the last graph opened, the pictures' index). All of it goes, first and whatever happens next, so
- * the next person on the browser cannot open those graphs offline. The service
- * worker's caches hold the app's own files, which anyone may load; any
- * /graph/api/ response one of them holds (none do today) goes too, apart from
- * the public routes'.
+ * the last graph opened, the pictures' index). All of it goes, first and
+ * whatever happens next, so the next person on the browser cannot open those
+ * graphs offline. The service worker's caches hold the app's own files, which
+ * anyone may load; any /graph/api/ response one of them holds (none do today)
+ * goes too, apart from the public routes'.
  *
  * Then the page leaves for Access's logout URL. Cloudflare's session management
  * docs ("Log out as a user", https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/session-management/,
