@@ -38,13 +38,13 @@ const FILES = __FILES__;
 const APP_CACHE = `graph-app-${VERSION}`;
 const SHELL_CACHE = 'graph-site-shell';
 const NAV_TIMEOUT_MS = 3000;
-// The old public address (/graph/public) decides on the network whether to go on to
-// /graph/ (app/public/page.tsx) and has no offline copy: served from the network
-// only, so it never replaces the cached /graph/.
 const IMAGES_CACHE = 'graph-images-v1';
 // The owner's and the public picture GETs (backend/graph_notes/api.py). A history preview's ?at=
 // is never saved, so it falls back to nothing.
 const IMAGE_ROUTE = /^\/graph\/api\/(?:public\/)?graphs\/[a-z0-9][a-z0-9-]{0,62}\/images\/img_[0-9a-f]{16}\.(?:png|jpg|webp|gif)$/;
+// The old public address (/graph/public) decides on the network whether to go on to
+// /graph/ (app/public/page.tsx) and has no offline copy: served from the network
+// only, so it never replaces the cached /graph/.
 const NETWORK_ONLY = [/^\/graph\/api\//, /^\/graph\/signin\/?$/, /^\/graph\/sw\.js$/, /^\/graph\/public(?:\.txt)?\/?$/];
 const SHELL_FILE = /^(?:\/graph)?\/_site\/[0-9a-f]{12}\//;
 const SHELL_REF = /\b(?:src|href)="((?:\/graph)?\/_site\/[0-9a-f]{12}\/[^"]+)"/g;
