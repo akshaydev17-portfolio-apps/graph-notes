@@ -373,7 +373,7 @@ async function syncOnce(
   let stop: Outcome | null = null;
   let noRoom = 0;
 
-  /** Downloads under way: the room each has taken, and the saved pictures that go once it lands. */
+  /** Downloads under way: the room each expects to take, and the saved pictures it expects to evict. */
   const pending = new Map<string, { saved: Saved; evict: string[] }>();
   /** The index as the room is taken: with each download under way in, and the pictures it would evict out. */
   const withPending = (): OfflineIndex => {
@@ -385,24 +385,27 @@ async function syncOnce(
     }
     return { ...index, images };
   };
-  /** Room for `bytes` taken at once (so the other download sees it); nothing leaves the copy until it lands. */
+  /** Before downloading: whether `bytes` would fit, the room held for it so the other download sees it
+   *  taken. Only a hint; nothing leaves the copy until the picture lands. */
   const reserve = (w: Wanted, bytes: number): boolean => {
     const evict = makeRoom(withPending(), bytes, budget, viewedOf(w.slug), keep);
     if (!evict) return false;
     pending.set(w.url, { saved: { bytes, viewed: viewedOf(w.slug) }, evict });
     return true;
   };
-  /** The download landed: the picture joins the copy, and the pictures it made room with go. */
-  const commit = (w: Wanted) => {
-    const p = pending.get(w.url);
-    if (!p) return;
+  /** The download landed: room is made in the copy as it is now, then the picture joins it. False when it
+   *  no longer fits. */
+  const commit = (w: Wanted, bytes: number): boolean => {
     pending.delete(w.url);
     const index = readIndex();
+    const evict = makeRoom(index, bytes, budget, viewedOf(w.slug), keep);
+    if (!evict) return false;
     const images = { ...index.images };
-    for (const url of p.evict) delete images[url];
-    images[w.url] = p.saved;
+    for (const url of evict) delete images[url];
+    images[w.url] = { bytes, viewed: viewedOf(w.slug) };
     writeIndex({ ...index, images });
-    void Promise.all(p.evict.map((url) => cache.delete(url).catch(() => false)));
+    void Promise.all(evict.map((url) => cache.delete(url).catch(() => false)));
+    return true;
   };
 
   const saveOne = async (w: Wanted): Promise<Outcome> => {
@@ -436,14 +439,11 @@ async function syncOnce(
       return (err as Error | null)?.name === 'QuotaExceededError' ? 'quota' : 'offline';
     }
     if (!savingForOffline()) return 'stopped';
-    if (!length) {
-      const bytes = (await (await cache.match(w.url))?.blob().catch(() => null))?.size ?? 0;
-      if (!reserve(w, bytes)) {
-        await cache.delete(w.url).catch(() => false);
-        return 'no-room';
-      }
+    const bytes = length || ((await (await cache.match(w.url))?.blob().catch(() => null))?.size ?? 0);
+    if (!commit(w, bytes)) {
+      await cache.delete(w.url).catch(() => false);
+      return 'no-room';
     }
-    commit(w);
     return 'saved';
   };
 
