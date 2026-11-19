@@ -279,3 +279,17 @@ test('two downloads under way see each other\'s room: of two that fit only one a
   assert.equal([local('rag', B), local('rag', D)].filter((url) => cached.has(url)).length, 1);
   assert.equal(status.noRoom, 1);
 });
+
+test('a picture that lands makes room in the copy as it is then: another download failing does not leave it over the budget', async () => {
+  const { cached, stored } = await syncRag({
+    files: [A, B, D],
+    held: { [A]: 390 * MB },
+    old: { [C]: 600 * MB },
+    sizes: { [B]: 20 * MB, [D]: 20 * MB },
+    putFails: { [B]: 'AbortError' },
+  });
+  assert.ok(cached.has(local('rag', D)) && stored.images[local('rag', D)], 'the download that landed is saved');
+  assert.equal(stored.images[local('rag', B)], undefined, 'the one that failed is not');
+  assert.ok(!cached.has(local('old', C)) && !stored.images[local('old', C)], 'the room the failed one would have made is made for the one that landed');
+  assert.ok(heldBytes(stored) <= MAX_BUDGET, `within the budget (${heldBytes(stored)} bytes)`);
+});
