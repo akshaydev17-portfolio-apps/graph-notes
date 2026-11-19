@@ -273,12 +273,15 @@ test('a picture makes room only once it has landed: until then nothing is evicte
   assert.ok(landed.atPut[0].images[local('old', C)], 'the picture it makes room with is still saved while it downloads');
   assert.ok(landed.cached.has(local('rag', B)) && landed.stored.images[local('rag', B)], 'once landed, it is saved');
   assert.ok(!landed.cached.has(local('old', C)) && !landed.stored.images[local('old', C)], 'and the least recently viewed picture went');
+  assert.deepEqual([landed.status.full, landed.status.saved, landed.status.wanted], [true, 2, 3], 'Offline copy full: 2 of 3 images saved');
+  assert.equal(landed.stored.last?.full, true, 'and said again offline');
 
   for (const failure of ['AbortError', 'QuotaExceededError']) {
     const failed = await syncRag({ ...setup, putFails: { [B]: failure } });
     assert.ok(failed.cached.has(local('old', C)), `${failure}: the picture that would have gone is still in the cache`);
     assert.ok(failed.stored.images[local('old', C)], `${failure}: and still listed as saved`);
     assert.equal(failed.stored.images[local('rag', B)], undefined, `${failure}: and the failed one is not listed as saved`);
+    assert.equal(failed.status.full, failure === 'QuotaExceededError', `${failure}: full only when the browser refused it for space`);
   }
 });
 
@@ -290,7 +293,7 @@ test('of two downloads under way that fit only one at a time, the first to land 
 });
 
 test('a picture that lands makes room in the copy as it is then: another download failing does not leave it over the budget', async () => {
-  const { cached, stored } = await syncRag({
+  const { cached, stored, status } = await syncRag({
     files: [A, B, D],
     held: { [A]: 390 * MB },
     old: { [C]: 600 * MB },
@@ -301,4 +304,5 @@ test('a picture that lands makes room in the copy as it is then: another downloa
   assert.equal(stored.images[local('rag', B)], undefined, 'the one that failed is not');
   assert.ok(!cached.has(local('old', C)) && !stored.images[local('old', C)], 'the room the failed one would have made is made for the one that landed');
   assert.ok(heldBytes(stored) <= MAX_BUDGET, `within the budget (${heldBytes(stored)} bytes)`);
+  assert.equal(status.full, true, 'a round cut off offline still says full once it evicted a wanted picture');
 });

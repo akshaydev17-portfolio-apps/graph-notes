@@ -380,11 +380,12 @@ async function syncOnce(
    *  the copy until the picture lands. */
   const fits = (w: Wanted, bytes: number): boolean => makeRoom(readIndex(), bytes, budget, viewedOf(w.slug), keep) !== null;
   /** The download landed: room is made in the copy as it is now, then the picture joins it. False when it
-   *  no longer fits. */
+   *  no longer fits. A wanted picture evicted for it leaves the copy full. */
   const commit = (w: Wanted, bytes: number): boolean => {
     const index = readIndex();
     const evict = makeRoom(index, bytes, budget, viewedOf(w.slug), keep);
     if (!evict) return false;
+    if (evict.length) full = true;
     const images = { ...index.images };
     for (const url of evict) delete images[url];
     images[w.url] = { bytes, viewed: viewedOf(w.slug) };
