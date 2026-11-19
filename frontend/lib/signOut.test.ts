@@ -152,13 +152,13 @@ test('the pictures saved for offline and their index go with Sign out, and a pic
     return new Response('jpeg bytes', { status: 200, headers: { 'content-type': 'image/jpeg' } });
   }) as typeof fetch;
   await visitSignedIn();
-  await syncOfflineImages(['secret'], shown('img_7f3a91c0e1b2d4f5.jpg'), () => undefined);
+  await syncOfflineImages(['secret'], shown('img_7f3a91c0e1b2d4f5.jpg'), null, () => undefined);
   assert.equal(caches.get('graph-images-v1')?.size, 1, 'the visit saved the picture for offline');
   assert.ok(storage.has(`${STORAGE_PREFIX}offline-images`), 'with its index');
 
   let release!: () => void;
   hold = new Promise((resolve) => (release = resolve));
-  const late = syncOfflineImages(['secret'], shown('img_0123456789abcdef.png'), () => undefined);
+  const late = syncOfflineImages(['secret'], shown('img_0123456789abcdef.png'), null, () => undefined);
   await new Promise((resolve) => setTimeout(resolve, 10));
   await signOut(() => undefined);
   release();

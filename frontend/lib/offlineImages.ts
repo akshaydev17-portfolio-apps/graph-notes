@@ -19,15 +19,16 @@
  *
  * The copy keeps within a budget (budgetFor: the smaller of 1 GB and half the free space the browser
  * reports), least recently viewed first out (makeRoom); the graph on screen is never evicted for
- * another. A picture that cannot fit, or that the browser's quota refuses, is skipped and the rest go
- * on; the status line counts those. A small index (URL -> bytes, last viewed) lives in local storage
- * under the page's `graph-notes:` prefix, which Sign out clears with the cache (clearPrivateData). The
- * page asks the browser to keep the copy under storage pressure (`navigator.storage.persist()`), best
- * effort.
+ * another. A picture that cannot fit is skipped and the rest go on; one the library already says is
+ * too big is not even requested. Once the browser's own quota refuses a picture, the round stops
+ * there. The status line counts what was not saved for lack of space. A small index (URL -> bytes,
+ * last viewed) lives in local storage under the page's `graph-notes:` prefix, which Sign out clears
+ * with the cache (clearPrivateData). The page asks the browser to keep the copy under storage
+ * pressure (`navigator.storage.persist()`), best effort.
  */
 import type { CanvasDoc } from './canvas.ts';
 import { API_BASE, readCachedGraph, savingForOffline, type GraphResponse } from './graphData.ts';
-import { imagePath, imagesIn, resolveImage } from './images.ts';
+import { imagePath, imagesIn, ownImageUrl, resolveImage, type LibraryImage } from './images.ts';
 import { STORAGE_PREFIX } from './signOut.ts';
 
 export const IMAGES_CACHE = 'graph-images-v1';
@@ -46,7 +47,7 @@ export type Saved = { bytes: number; viewed: number };
 export type OfflineIndex = {
   images: Record<string, Saved>;
   graphs: Record<string, number>;
-  last?: { wanted: number; saved: number; noRoom: number };
+  last?: { noRoom: number };
 };
 /** A graph as saved for offline: whose it is decides the route its pictures come from. */
 export type SavedGraph = { slug: string; mine: boolean; canvas: CanvasDoc };
@@ -207,10 +208,8 @@ async function openImages(): Promise<Cache | null> {
 const origin = () => (typeof location === 'undefined' ? 'http://localhost' : location.href);
 
 /** The status line's view of the copy as the index has it, before any sync (offline, at launch). */
-export function offlineImagesNow(graphs: SavedGraph[] = []): OfflineImages {
-  const index = readIndex();
-  const status = statusOf(index, wantedImages(graphs, origin(), API_BASE), false);
-  return graphs.length ? status : { ...status, wanted: index.last?.wanted ?? 0, saved: index.last?.saved ?? 0 };
+export function offlineImagesNow(): OfflineImages {
+  return statusOf(readIndex(), [], false);
 }
 
 /** Notes that `graph` is on screen now, for the order downloads go in and which pictures go first. */
@@ -315,24 +314,37 @@ async function savedGraphs(slugs: string[], onScreen: GraphResponse | null): Pro
   return out;
 }
 
-type Outcome = 'saved' | 'skipped' | 'no-room' | 'offline' | 'stopped';
+type Outcome = 'saved' | 'skipped' | 'no-room' | 'quota' | 'offline' | 'stopped';
+/** The graph on screen's library, as the page last loaded it: each picture's size, known before any download. */
+export type KnownLibrary = { slug: string; images: Pick<LibraryImage, 'file' | 'bytes'>[] } | null;
 
 let running: Promise<void> = Promise.resolve();
 
 /**
  * Brings the copy in line with `slugs` (the fresh list's graphs, in order) and the graph on screen:
- * drops what no graph wants, then downloads what is missing, reporting as it goes. Syncs run one at
- * a time: a later call makes the one under way stop taking new downloads, waits for it to finish, and
- * runs alone, so no two ever disagree about the index. Sign-out stops them. Run it online only, after
- * a fresh list.
+ * drops what no graph wants, then downloads what is missing, reporting as it goes. A picture `library`
+ * sizes too big to fit is never requested. Syncs run one at a time: a later call makes the one under
+ * way stop taking new downloads, waits for it to finish, and runs alone, so no two ever disagree about
+ * the index. Sign-out stops them. Run it online only, after a fresh list.
  */
-export function syncOfflineImages(slugs: string[], onScreen: GraphResponse | null, report: (status: OfflineImages) => void): Promise<void> {
+export function syncOfflineImages(
+  slugs: string[],
+  onScreen: GraphResponse | null,
+  library: KnownLibrary,
+  report: (status: OfflineImages) => void,
+): Promise<void> {
   const run = ++generation;
-  running = running.then(() => syncOnce(run, slugs, onScreen, report)).catch(() => undefined);
+  running = running.then(() => syncOnce(run, slugs, onScreen, library, report)).catch(() => undefined);
   return running;
 }
 
-async function syncOnce(run: number, slugs: string[], onScreen: GraphResponse | null, report: (status: OfflineImages) => void): Promise<void> {
+async function syncOnce(
+  run: number,
+  slugs: string[],
+  onScreen: GraphResponse | null,
+  library: KnownLibrary,
+  report: (status: OfflineImages) => void,
+): Promise<void> {
   const live = () => run === generation && savingForOffline();
   if (!live()) return; // a newer sync is waiting to run
   const cache = await openImages();
@@ -346,9 +358,8 @@ async function syncOnce(run: number, slugs: string[], onScreen: GraphResponse | 
   if (!live()) return;
 
   const queue = toFetch(wanted, readIndex(), onScreen?.slug ?? null);
-  const finish = (noRoom: number) => {
-    const index = readIndex();
-    writeIndex({ ...index, last: { wanted: wanted.length, saved: statusOf(index, wanted, false).saved, noRoom } });
+  const finish = (noRoom?: number) => {
+    if (noRoom !== undefined) writeIndex({ ...readIndex(), last: { noRoom } });
     report(statusOf(readIndex(), wanted, false));
   };
   if (queue.length === 0) return finish(0);
@@ -358,6 +369,7 @@ async function syncOnce(run: number, slugs: string[], onScreen: GraphResponse | 
   const budget = budgetFor(await estimate(), heldBytes(readIndex()));
   const keep = new Set(wanted.filter((w) => w.slug === onScreen?.slug).map((w) => w.url));
   const viewedOf = (slug: string) => (slug === onScreen?.slug ? Date.now() : (readIndex().graphs[slug] ?? 0));
+  const knownBytes = new Map(library ? library.images.map((i): [string, number] => [new URL(ownImageUrl(library.slug, i.file, API_BASE), origin()).href, i.bytes]) : []);
   let stop: Outcome | null = null;
   let noRoom = 0;
 
@@ -381,6 +393,8 @@ async function syncOnce(run: number, slugs: string[], onScreen: GraphResponse | 
   };
 
   const saveOne = async (w: Wanted): Promise<Outcome> => {
+    const known = knownBytes.get(w.url);
+    if (known !== undefined && !makeRoom(readIndex(), known, budget, viewedOf(w.slug), keep)) return 'no-room';
     let res: Response;
     try {
       res = await fetch(w.url, { credentials: 'same-origin', redirect: 'manual' });
@@ -405,7 +419,7 @@ async function syncOnce(run: number, slugs: string[], onScreen: GraphResponse | 
       await cache.put(w.url, res);
     } catch (err) {
       if (length) unreserve(w);
-      return (err as Error | null)?.name === 'QuotaExceededError' ? 'no-room' : 'offline';
+      return (err as Error | null)?.name === 'QuotaExceededError' ? 'quota' : 'offline';
     }
     if (!savingForOffline()) return 'stopped';
     if (!length) {
@@ -423,15 +437,13 @@ async function syncOnce(run: number, slugs: string[], onScreen: GraphResponse | 
       const next = queue.shift();
       if (!next) return;
       const outcome = await saveOne(next);
-      if (outcome === 'offline' || outcome === 'stopped') stop ??= outcome;
-      else {
-        if (outcome === 'no-room') noRoom++;
-        if (live()) report(statusOf(readIndex(), wanted, true));
-      }
+      if (outcome === 'no-room' || outcome === 'quota') noRoom++;
+      if (outcome === 'quota' || outcome === 'offline' || outcome === 'stopped') stop ??= outcome;
+      else if (live()) report(statusOf(readIndex(), wanted, true));
     }
   };
   await Promise.all(Array.from({ length: PARALLEL }, worker));
   if (!savingForOffline()) return;
   if (run !== generation) return; // a newer sync reports
-  finish(noRoom);
+  finish(stop === 'offline' ? undefined : noRoom + (stop === 'quota' ? queue.length : 0));
 }

@@ -280,11 +280,12 @@ before the Worker step. A database the v1 app never filled passes.
   the graph on the desktop, reopen: the graph refreshes; push a frontend change: "Update
   ready, tap to reload".
   Pictures: put a picture on a card and open the graph online in the installed app until
-  "Saving images for offline" has gone; in Airplane Mode it still shows on the card (the
-  service worker serves the saved copy). Then off Airplane Mode, put another picture on a
-  card from the desktop, open the graph online on the phone so the card appears, and turn
-  on Airplane Mode before "Saving images for offline" has gone (a large picture gives
-  time): that card shows "Not saved for offline yet". With the phone tethered to the
+  "Saving images for offline" has gone. Turn on Airplane Mode, force-quit, reopen: the
+  picture still shows on the card (the service worker serves the saved copy). Then off
+  Airplane Mode, put another picture on a card from the desktop, open the graph online on
+  the phone so the card appears, and turn on Airplane Mode before "Saving images for
+  offline" has gone (a large picture gives time); force-quit, reopen: that card shows
+  "Not saved for offline yet". With the phone tethered to the
   desktop (Safari → Develop, or `chrome://inspect`), note what
   `await navigator.storage.estimate()` reports (quota and usage) and whether
   `await navigator.storage.persisted()` is true once the app has asked to persist.
