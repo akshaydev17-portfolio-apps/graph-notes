@@ -140,9 +140,9 @@ selected note (**Add to note**, in Edit mode) or **Delete…** it.
   versions, are not saved. The copy keeps within a budget, the smaller of 1 GB and half the free
   space the browser reports, the least recently viewed going first (never the graph on screen's);
   a picture that still does not fit is skipped and the rest are saved (once the browser itself is
-  out of space, saving stops there), and the status line warns "Offline copy full: 212 of 240
-  images saved". Offline, a picture not saved yet shows "Not saved for offline yet", and the
-  status line counts the graph's.
+  out of space, saving stops there). Whenever the budget leaves a picture out, skipped or evicted,
+  the status line warns "Offline copy full: 212 of 240 images saved". Offline, a picture not saved
+  yet shows "Not saved for offline yet", and the status line counts the graph's.
   Delete image drops this device's copy at once; one deleted on another device goes the next time
   this one is online. Moving a graph to the trash, deleting it forever, Sign out and another person
   signing in on the browser drop copies too.
