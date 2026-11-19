@@ -94,6 +94,13 @@ class WithoutImageTest(unittest.TestCase):
         self.assertEqual(texts["link-to-other"], f"[k](attachments/rag/{B})")
         self.assertEqual(images.shown_images(after, "rag"), [B])
 
+    def test_a_line_it_changes_keeps_its_indentation_and_spacing(self):
+        text = (f"- Board\n  - [photo](attachments/rag/{A}) from  Monday\n"
+                f"    code   attachments/rag/{A} here\n    ![w](attachments/rag/{A}) indented\n"
+                f"Line with a break  \nend ![w](attachments/rag/{A})")
+        self.assertEqual(images.text_without_image(text, "rag", A),
+                         "- Board\n  - photo from  Monday\n    code here\n    indented\nLine with a break  \nend")
+
     def test_no_card_showing_it_changes_nothing(self):
         canvas = {"nodes": [text_card("a", "plain")]}
         self.assertEqual(images.without_image(canvas, "rag", A), (canvas, []))

@@ -71,27 +71,43 @@ def shown_images(canvas: dict, slug: str) -> list[str]:
 
 
 def _mentions(slug: str, file: str) -> tuple[re.Pattern[str], re.Pattern[str], re.Pattern[str]]:
-    """``(image, link, bare)``: each form a card can mention that file in, as ``shown_images`` counts it.
+    """``(image, link, bare)``: each form a card can mention that file in, as ``shown_images`` counts it,
+    with the spaces either side of it (``lead``, ``trail``).
 
     An image is ``![alt](path)`` and a link ``[text](path)``, the path optionally in ``<>`` and with
     a title; ``bare`` is the path anywhere else.
     """
     path = re.escape(image_path(slug, file))
     target = rf"""\(\s*<?{path}>?(?:\s+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?\s*\)"""
-    return re.compile(rf"!\[[^\]\n]*\]{target}"), re.compile(rf"\[([^\]\n]*)\]{target}"), re.compile(path)
+    lead, trail = r"(?P<lead>[ \t]*)", r"(?P<trail>[ \t]*)"
+    return (re.compile(rf"{lead}!\[[^\]\n]*\]{target}{trail}"),
+            re.compile(rf"{lead}\[(?P<text>[^\]\n]*)\]{target}{trail}"),
+            re.compile(rf"{lead}{path}{trail}"))
+
+
+def _close_gap(m: re.Match[str]) -> str:
+    """What stays where a mention was taken out of a line: the line's indentation at its start,
+    nothing at its end, one space between words."""
+    if m.start() == 0:
+        return m.group("lead")
+    if m.end() == len(m.string):
+        return ""
+    return " " if m.group("lead") or m.group("trail") else ""
+
+
+def _link_text(m: re.Match[str]) -> str:
+    return m.group("lead") + m.group("text") + m.group("trail") if m.group("text") else _close_gap(m)
 
 
 def text_without_image(text: str, slug: str, file: str) -> str:
     """``text`` with no mention of that image left: an image goes, a link keeps its text in place of
-    the link, the bare path goes; a line left empty goes whole."""
+    the link, the bare path goes; a line left empty goes whole, and the rest of each line stays as it was."""
     image, link, bare = _mentions(slug, file)
     lines = []
     for line in text.split("\n"):
-        rest = bare.sub("", link.sub(lambda m: m.group(1), image.sub("", line)))
-        if rest == line:
-            lines.append(line)
-        elif rest.strip():
-            lines.append(re.sub(r"[ \t]{2,}", " ", rest).rstrip())
+        rest = bare.sub(_close_gap, link.sub(_link_text, image.sub(_close_gap, line)))
+        if rest == line or rest.strip():
+            lines.append(rest)
     return "\n".join(lines)
 
 

@@ -125,24 +125,51 @@ function mentions(slug: string, file: string): { image: RegExp; link: RegExp; ba
   const path = imagePath(slug, file).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const target = `\\(\\s*<?${path}>?(?:\\s+(?:"[^"\\n]*"|'[^'\\n]*'|\\([^)\\n]*\\)))?\\s*\\)`;
   return {
-    image: new RegExp(`!\\[[^\\]\\n]*\\]${target}`, 'g'),
-    link: new RegExp(`\\[([^\\]\\n]*)\\]${target}`, 'g'),
-    bare: new RegExp(path, 'g'),
+    image: new RegExp(`([ \\t]*)!\\[[^\\]\\n]*\\]${target}([ \\t]*)`, 'g'),
+    link: new RegExp(`([ \\t]*)\\[([^\\]\\n]*)\\]${target}([ \\t]*)`, 'g'),
+    bare: new RegExp(`([ \\t]*)${path}([ \\t]*)`, 'g'),
   };
 }
 
-/** `text` with no mention of that image left: an image goes, a link keeps its text in place of the
- *  link, the bare path goes; a line left empty goes whole (the same rule the server applies on
- *  Delete image, backend/graph_notes/images.py, and every form `usage` counts). */
-export function withoutImage(text: string, slug: string, file: string): string {
-  const { image, link, bare } = mentions(slug, file);
+/** What stays where a mention was taken out of `line`: its indentation at the line's start, nothing
+ *  at its end, one space between words. */
+function closeGap(lead: string, trail: string, at: number, length: number, line: string): string {
+  if (at === 0) return lead;
+  if (at + length === line.length) return '';
+  return lead || trail ? ' ' : '';
+}
+
+const removeGap = (m: string, lead: string, trail: string, at: number, line: string) => closeGap(lead, trail, at, m.length, line);
+
+/** `text` with `edit` applied to each line; a line it leaves empty goes whole. */
+function editLines(text: string, edit: (line: string) => string): string {
   const out: string[] = [];
   for (const line of text.split('\n')) {
-    const rest = line.replace(image, '').replace(link, '$1').replace(bare, '');
-    if (rest === line) out.push(line);
-    else if (rest.trim()) out.push(rest.replace(/[ \t]{2,}/g, ' ').trimEnd());
+    const rest = edit(line);
+    if (rest === line || rest.trim()) out.push(rest);
   }
   return out.join('\n');
+}
+
+/** `text` with no mention of that image left: an image goes, a link keeps its text in place of the
+ *  link, the bare path goes; a line left empty goes whole, and the rest of each line stays as it was
+ *  (the same rule the server applies on Delete image, backend/graph_notes/images.py, and every form
+ *  `usage` counts). */
+export function withoutImage(text: string, slug: string, file: string): string {
+  const { image, link, bare } = mentions(slug, file);
+  return editLines(text, (line) =>
+    line
+      .replace(image, removeGap)
+      .replace(link, (m: string, lead: string, words: string, trail: string, at: number, whole: string) =>
+        words ? lead + words + trail : closeGap(lead, trail, at, m.length, whole))
+      .replace(bare, removeGap));
+}
+
+/** `text` without that image's pictures (`![alt](path)`), as the inspector's Remove from note does;
+ *  links to it and bare mentions of its path stay. */
+export function withoutPictures(text: string, slug: string, file: string): string {
+  const { image } = mentions(slug, file);
+  return editLines(text, (line) => line.replace(image, removeGap));
 }
 
 /** Every library path in `text`, in order of first mention: `[{slug, file, alt}]`. */

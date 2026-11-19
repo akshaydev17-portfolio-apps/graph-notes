@@ -18,7 +18,7 @@ import { PickImages, UploadLine, type UploadRow } from '@/components/Panels';
 import { cleanTags, joinTags, splitTags, stylePatch, type CanvasDoc, type CanvasEdge, type CanvasNode, type Patch } from '@/lib/canvas';
 import { canvasColor } from '@/lib/graph';
 import { API_BASE } from '@/lib/graphData';
-import { describeImage, foreignImages, imagesIn, ownImageUrl, withoutImage, type LibraryImage } from '@/lib/images';
+import { describeImage, foreignImages, imagesIn, ownImageUrl, withoutPictures, type LibraryImage } from '@/lib/images';
 
 import type { Selection } from './GraphView';
 
@@ -146,7 +146,7 @@ function NodeFields({ node, images, onChange }: { node: CanvasNode; images?: Not
             <NoteImagesField
               body={current.body}
               images={images}
-              onRemove={(slug, file) => write({ body: withoutImage(latest.current.body, slug, file), tags: latest.current.tags })}
+              onRemove={(slug, file) => write({ body: withoutPictures(latest.current.body, slug, file), tags: latest.current.tags })}
               caret={caret}
             />
           )}

@@ -18,6 +18,7 @@ import {
   stripMetadata,
   usage,
   withoutImage,
+  withoutPictures,
 } from './images.ts';
 
 const A = 'img_7f3a91c0e1b2d4f5.jpg';
@@ -74,6 +75,18 @@ test('removing an image takes every form of its path, so usage no longer counts 
   assert.equal(after, `see the board after the review\nAlso this.\nPath:\n[k](attachments/rag/${B})`);
   const doc = { nodes: [{ id: 'n', type: 'text' as const, text: after, x: 0, y: 0, width: 260, height: 120 }] };
   assert.deepEqual([...usage(doc, 'rag').keys()], [B]);
+});
+
+test('removing an image keeps the indentation and spacing of each line it changes', () => {
+  const text = `- Board\n  - [photo](attachments/rag/${A}) from  Monday\n    code   attachments/rag/${A} here\n    ![w](attachments/rag/${A}) indented\nLine with a break  \nend ![w](attachments/rag/${A})`;
+  assert.equal(withoutImage(text, 'rag', A), '- Board\n  - photo from  Monday\n    code here\n    indented\nLine with a break  \nend');
+});
+
+test('Remove from note takes only the pictures, leaving links and bare mentions of the path', () => {
+  const text = `## W\n![w](attachments/rag/${A})\n  - [photo](attachments/rag/${A}) and ![w](attachments/rag/${A} "t") here\nPath: attachments/rag/${A}`;
+  assert.equal(withoutPictures(text, 'rag', A), `## W\n  - [photo](attachments/rag/${A}) and here\nPath: attachments/rag/${A}`);
+  const doc = { nodes: [{ id: 'n', type: 'text' as const, text: withoutPictures(text, 'rag', A), x: 0, y: 0, width: 260, height: 120 }] };
+  assert.deepEqual([...usage(doc, 'rag')], [[A, ['n']]], 'a card with a link left still counts');
 });
 
 test('images in a note, pasted from other graphs, rewritten, and used by cards', () => {
