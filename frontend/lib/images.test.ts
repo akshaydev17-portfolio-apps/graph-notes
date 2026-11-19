@@ -292,6 +292,119 @@ test('a file with nothing to remove comes back the same', () => {
   for (const [data, type] of samples) assert.deepEqual([...stripMetadata(new Uint8Array(data), type)], data, type);
 });
 
+// ── HDR gain maps ───────────────────────────────────────────────────────────
+
+const be32 = (n: number) => [(n >>> 24) & 255, (n >> 16) & 255, (n >> 8) & 255, n & 255];
+const ISO = 'urn:iso:std:iso:ts:21496:-1\0';
+const ISO_VERSION = seg(0xe2, ascii(`${ISO}\0\0\0\0`));
+const ISO_PARAMETERS = seg(0xe2, [...ascii(ISO), 0, 0, 0, 0, 0x40, 0, 0, 0, 1, 0, 0xb3, 0xea]);
+const xmp = (xml: string) => seg(0xe1, ascii(`http://ns.adobe.com/xap/1.0/\0${xml}`));
+const XMP_START = '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about=""';
+const XMP_END = '</rdf:Description></rdf:RDF></x:xmpmeta>';
+const GPS_EXIF = seg(0xe1, [...ascii('Exif\0\0'), ...tiff([[0x8825, 1]])]);
+const APP11 = seg(0xeb, [...ascii('JP'), 0, 1, 0, 0, 0, 1, ...C2PA]);
+/** A multi-picture index (APP2 MPF, big-endian) of `entries`: [attribute, size, offset]. */
+const mpf = (entries: [number, number, number][]) => seg(0xe2, [
+  ...ascii('MPF\0'), 0x4d, 0x4d, 0, 0x2a, 0, 0, 0, 8, 0, 3, 0xb0, 0, 0, 7, 0, 0, 0, 4, ...ascii('0100'),
+  0xb0, 1, 0, 4, 0, 0, 0, 1, ...be32(entries.length), 0xb0, 2, 0, 7, ...be32(16 * entries.length), 0, 0, 0, 50, 0, 0, 0, 0,
+  ...entries.flatMap(([attribute, size, offset]) => [...be32(attribute), ...be32(size), ...be32(offset), 0, 0, 0, 0]),
+]);
+/** A multi-picture JPEG: a primary of `head` (its segments after SOI), its index of `pictures`, frame and
+ *  scan; then the pictures, then `trailer`. */
+function multiPicture(head: number[], pictures: number[][], trailer: number[] = []): number[] {
+  const indexAt = 2 + head.length;
+  const size = indexAt + mpf(pictures.map(() => [0, 0, 0] as [number, number, number]).concat([[0, 0, 0]])).length + SOF.length + SCAN.length;
+  const entries: [number, number, number][] = [[0x030000, size, 0]];
+  let at = size;
+  for (const picture of pictures) {
+    entries.push([0, picture.length, at - (indexAt + 8)]);
+    at += picture.length;
+  }
+  return [0xff, 0xd8, ...head, ...mpf(entries), ...SOF, ...SCAN, ...pictures.flat(), ...trailer];
+}
+/** The primary of a stripped two-picture file: `head` (after SOI), then its index (laid out last), frame and scan. */
+function keptPrimary(head: number[], mapSize: number): number[] {
+  const size = 2 + head.length + mpf([[0, 0, 0], [0, 0, 0]]).length + SOF.length + SCAN.length;
+  return [0xff, 0xd8, ...head, ...mpf([[0x030000, size, 0], [0, mapSize, size - (2 + head.length + 8)]]), ...SOF, ...SCAN];
+}
+/** A big-endian TIFF IFD at `at` (where its offsets count from), the values that do not fit an entry after it. */
+function ifd(entries: [number, number, number, number[]][], at: number): number[] {
+  let data: number[] = [];
+  const out = [entries.length >> 8, entries.length & 255];
+  for (const [tag, type, count, value] of entries) {
+    out.push(tag >> 8, tag & 255, 0, type, ...be32(count));
+    if (value.length <= 4) out.push(...value, ...new Array(4 - value.length).fill(0));
+    else {
+      out.push(...be32(at + 2 + 12 * entries.length + 4 + data.length));
+      data = data.concat(value);
+    }
+  }
+  return [...out, 0, 0, 0, 0, ...data];
+}
+const H33 = [0x00, 0x10, 0x28, 0xaa, 0x00, 0x0f, 0xff, 0xb5];
+const H48 = [0x00, 0x04, 0x27, 0xf7, 0x00, 0x03, 0x32, 0x13];
+
+test('an Ultra HDR photo keeps its gain map, with only what draws it, and nothing that says where it was taken', () => {
+  const ns = 'xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" xmlns:exif="http://ns.adobe.com/exif/1.0/"';
+  const directory = '<Container:Directory><rdf:Seq><rdf:li rdf:parseType="Resource"><Container:Item Item:Semantic="Primary" Item:Mime="image/jpeg"/></rdf:li>'
+    + '<rdf:li rdf:parseType="Resource"><Container:Item Item:Semantic="GainMap" Item:Mime="image/jpeg" Item:Length="999"/></rdf:li></rdf:Seq></Container:Directory>';
+  const primaryXmp = `<x:xmpmeta><rdf:RDF><rdf:Description ${ns} xmlns:Container="http://ns.google.com/photos/1.0/container/"\n  hdrgm:Version="1.0" exif:GPSLatitude="51,30.4N">${directory}</rdf:Description></rdf:RDF></x:xmpmeta>`;
+  const mapXmp = `<x:xmpmeta><rdf:RDF><rdf:Description ${ns}\n hdrgm:Version="1.0" hdrgm:GainMapMax="2.656715" hdrgm:HDRCapacityMax='2.656715 ' exif:GPSLatitude="51,30.4N"/></rdf:RDF></x:xmpmeta>`;
+  const gainMap = [0xff, 0xd8, ...JFIF, ...GPS_EXIF, ...xmp(mapXmp), ...ISO_PARAMETERS, ...APP11, ...seg(0xfe, ascii('51.5073N')), ...SOF, ...SCAN];
+  const thumbnail = [0xff, 0xd8, ...GPS_EXIF, ...SOF, ...SCAN];
+  const photo = multiPicture([...seg(0xe1, [...ascii('Exif\0\0'), ...tiff([[0x0112, 6], [0x8825, 1]])]), ...JFIF, ...xmp(primaryXmp), ...ISO_VERSION, ...APP11],
+    [gainMap, thumbnail], ascii('....ftypmp42 at +51.5073-000.1277/'));
+
+  const keptMap = [0xff, 0xd8, ...JFIF, ...xmp(`${XMP_START} xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" hdrgm:Version="1.0" hdrgm:GainMapMax="2.656715" hdrgm:HDRCapacityMax="2.656715">${XMP_END}`), ...ISO_PARAMETERS, ...SOF, ...SCAN];
+  const keptXmp = `${XMP_START} xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" xmlns:Container="http://ns.google.com/photos/1.0/container/" xmlns:Item="http://ns.google.com/photos/1.0/container/item/" hdrgm:Version="1.0">`
+    + directory.replace('999', String(keptMap.length)) + XMP_END;
+  const orientation = seg(0xe1, [...ascii('Exif\0\0'), ...tiff([[0x0112, 6]])]);
+  const out = stripMetadata(new Uint8Array(photo), 'image/jpeg');
+  assert.deepEqual([...out], [...keptPrimary([...JFIF, ...orientation, ...xmp(keptXmp), ...ISO_VERSION], keptMap.length), ...keptMap]);
+  assert.deepEqual([...stripMetadata(out, 'image/jpeg')], [...out], 'removing it again changes nothing');
+});
+
+test('an iPhone photo keeps its gain map and the HDR headroom its maker note gives, and nothing else of the maker note', () => {
+  const note = [...ascii('Apple iOS\0'), 0, 1, 0x4d, 0x4d, ...ifd([[0x0001, 9, 1, [0, 0, 0, 14]], [0x0011, 2, 9, ascii('57DB622E\0')], [33, 10, 1, H33], [48, 10, 1, H48]], 14)];
+  const exifIfd = ifd([[0x927c, 7, note.length, note]], 50);
+  const gps = ifd([[0x0001, 2, 2, ascii('N\0')], [0x0002, 5, 3, [0, 0, 0, 51, 0, 0, 0, 1, 0, 0, 0, 30, 0, 0, 0, 1, 0, 0, 10, 68, 0, 0, 0, 100]]], 50 + exifIfd.length);
+  const exif = [0x4d, 0x4d, 0, 0x2a, 0, 0, 0, 8, ...ifd([[0x0112, 3, 1, [0, 6]], [0x8769, 4, 1, be32(50)], [0x8825, 4, 1, be32(50 + exifIfd.length)]], 8), ...exifIfd, ...gps];
+  const apple = (fields: string) => `<x:xmpmeta><rdf:RDF><rdf:Description xmlns:apdi="http://ns.apple.com/pixeldatainfo/1.0/" xmlns:HDRGainMap="http://ns.apple.com/HDRGainMap/1.0/">${fields}</rdf:Description></rdf:RDF></x:xmpmeta>`;
+  const gainMap = [0xff, 0xd8, ...xmp(apple('<HDRGainMap:HDRGainMapVersion>65536</HDRGainMap:HDRGainMapVersion>\n <apdi:AuxiliaryImageType> urn:com:apple:photo:2020:aux:hdrgainmap </apdi:AuxiliaryImageType><exif:GPSLatitude>51,30.4N</exif:GPSLatitude>')),
+    ...seg(0xea, ascii('AROT\0\0r')), ...SOF, ...SCAN];
+  const depth = [0xff, 0xd8, ...xmp(apple('<apdi:AuxiliaryImageType>disparity</apdi:AuxiliaryImageType>')), ...SOF, ...SCAN];
+  const icc = seg(0xe2, ascii('ICC_PROFILE\0p'));
+  const photo = multiPicture([...JFIF, ...seg(0xe1, [...ascii('Exif\0\0'), ...exif]), ...icc], [gainMap, depth]);
+
+  const keptMap = [0xff, 0xd8, ...xmp(`${XMP_START} xmlns:apdi="http://ns.apple.com/pixeldatainfo/1.0/" xmlns:HDRGainMap="http://ns.apple.com/HDRGainMap/1.0/">`
+    + '<apdi:AuxiliaryImageType>urn:com:apple:photo:2020:aux:hdrgainmap</apdi:AuxiliaryImageType><HDRGainMap:HDRGainMapVersion>65536</HDRGainMap:HDRGainMapVersion>' + XMP_END), ...SOF, ...SCAN];
+  const keptNote = [...ascii('Apple iOS\0'), 0, 1, 0x4d, 0x4d, ...ifd([[33, 10, 1, H33], [48, 10, 1, H48]], 14)];
+  const keptExif = [0x4d, 0x4d, 0, 0x2a, 0, 0, 0, 8, ...ifd([[0x0112, 3, 1, [0, 6]], [0x8769, 4, 1, be32(38)]], 8), ...ifd([[0x927c, 7, keptNote.length, keptNote]], 38)];
+  const out = stripMetadata(new Uint8Array(photo), 'image/jpeg');
+  assert.deepEqual([...out], [...keptPrimary([...JFIF, ...seg(0xe1, [...ascii('Exif\0\0'), ...keptExif]), ...icc], keptMap.length), ...keptMap]);
+  assert.deepEqual([...stripMetadata(out, 'image/jpeg')], [...out], 'removing it again changes nothing');
+});
+
+test('a picture the primary does not say is its gain map, or that is not whole, goes as any later picture does', () => {
+  const mapXmp = '<x:xmpmeta><rdf:Description xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" hdrgm:Version="1.0" hdrgm:GainMapMax="2.6"/></x:xmpmeta>';
+  const gainMap = [0xff, 0xd8, ...xmp(mapXmp), ...ISO_PARAMETERS, ...SOF, ...SCAN];
+  const withVersion = xmp('<x:xmpmeta><rdf:Description xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" hdrgm:Version="1.0"/></x:xmpmeta>');
+  const appleMap = [0xff, 0xd8, ...xmp('<x:xmpmeta><rdf:Description xmlns:apdi="http://ns.apple.com/pixeldatainfo/1.0/" xmlns:HDRGainMap="http://ns.apple.com/HDRGainMap/1.0/"><apdi:AuxiliaryImageType>urn:com:apple:photo:2020:aux:hdrgainmap</apdi:AuxiliaryImageType><HDRGainMap:HDRGainMapVersion>1</HDRGainMap:HDRGainMapVersion></rdf:Description></x:xmpmeta>'), ...SOF, ...SCAN];
+  const whole = multiPicture([...JFIF, ...withVersion], [gainMap]);
+  const cases: Record<string, number[]> = {
+    'neither hdrgm:Version nor the ISO 21496-1 version in the primary': multiPicture([...JFIF], [gainMap]),
+    'a field that is not a number': multiPicture([...JFIF, ...withVersion], [[0xff, 0xd8, ...xmp(mapXmp.replace('2.6', '2.6 51.5N')), ...SOF, ...SCAN]]),
+    "Apple's gain map without the maker note's headroom": multiPicture([...JFIF, ...GPS_EXIF], [appleMap]),
+    'the gain map cut short': whole.slice(0, whole.length - 6),
+  };
+  for (const [name, photo] of Object.entries(cases)) {
+    const end = photo.findIndex((_, i) => SCAN.every((v, k) => photo[i + k] === v)) + SCAN.length; // the primary's scan, then its EOI
+    const primary = photo.slice(0, end);
+    assert.deepEqual([...stripMetadata(new Uint8Array(photo), 'image/jpeg')], [...stripMetadata(new Uint8Array(primary), 'image/jpeg')], name);
+  }
+  assert.ok(stripMetadata(new Uint8Array(whole), 'image/jpeg').length > stripMetadata(new Uint8Array(whole.slice(0, whole.length - gainMap.length)), 'image/jpeg').length, 'whole, it stays');
+});
+
 test('a card is named by its first words, or by its only picture', () => {
   assert.equal(cardLabel(`## Whiteboard\n![w](attachments/rag/${A})`), 'Whiteboard');
   assert.equal(cardLabel(`![whiteboard.jpg](attachments/rag/${A})\nSketched later.`), 'Sketched later.');
