@@ -113,7 +113,10 @@ export function versionNumber(version: Version | null | undefined): number | nul
 
 type SavePicker = (options: object) => Promise<{ createWritable(): Promise<WritableStream<Uint8Array>> }>;
 
-/** One picture of the export, through the owner's route: its body, or null once it is gone (404). */
+/**
+ * One picture of the export, through the owner's route: its body, or null once it is gone (404).
+ * An answer that is not an image is Access's sign-in page.
+ */
 async function fetchExportImage(path: string): Promise<ReadableStream<Uint8Array> | null> {
   const where = parseImagePath(path);
   if (!where) return null;
@@ -125,8 +128,8 @@ async function fetchExportImage(path: string): Promise<ReadableStream<Uint8Array
   }
   if (res.status === 404) return null; // deleted (or its graph trashed) since the list was read
   const verdict = classifyResponse(res);
-  if (verdict === 'signin') throw new ExportStopped({ kind: 'signin' });
-  if (verdict === 'error' || !res.body) throw new ExportStopped({ kind: 'error', status: res.status, message: `a picture: HTTP ${res.status}` });
+  if (verdict === 'error') throw new ExportStopped({ kind: 'error', status: res.status, message: `a picture: HTTP ${res.status}` });
+  if (verdict === 'signin' || !res.body || !(res.headers.get('content-type') ?? '').startsWith('image/')) throw new ExportStopped({ kind: 'signin' });
   return stopOfflineOnReadError(res.body);
 }
 
@@ -135,13 +138,10 @@ async function fetchExportImage(path: string): Promise<ReadableStream<Uint8Array
  * graph's library added under `attachments/<slug>/` (lib/obsidianExport.ts). Where the browser lets
  * the page ask where to save (`showSaveFilePicker`), it asks first, while the click still counts as
  * the user's gesture, then streams the zip into that file; elsewhere it is an ordinary download,
- * built in memory. `onPicture` hears how many pictures are in so far. Resolves to 'saved',
- * 'cancelled', or a failure (the half-written file is then discarded).
+ * built in memory. Resolves to 'saved', 'cancelled', or a failure (the half-written file is then
+ * discarded).
  */
-export async function downloadExport(
-  now: Date = new Date(),
-  onPicture?: (done: number, total: number) => void,
-): Promise<'saved' | 'cancelled' | Exclude<Result<never>, { kind: 'ok' | 'conflict' }>> {
+export async function downloadExport(now: Date = new Date()): Promise<'saved' | 'cancelled' | Exclude<Result<never>, { kind: 'ok' | 'conflict' }>> {
   const name = `graph-notes-${now.toISOString().slice(0, 10)}.zip`;
   const picker = (globalThis as { showSaveFilePicker?: SavePicker }).showSaveFilePicker;
   let file: WritableStream<Uint8Array> | null = null;
@@ -173,12 +173,11 @@ export async function downloadExport(
   if (listed.kind !== 'ok') return fail(listed);
 
   try {
-    const out = vaultZip(await readZip(zip), listed.data.images, fetchExportImage, now, onPicture);
-    if (file) {
-      await out.pipeTo(file);
-      return 'saved';
-    }
-    const blob = await new Response(out, { headers: { 'content-type': 'application/zip' } }).blob();
+    const chunks: Uint8Array[] = [];
+    await vaultZip(await readZip(zip), listed.data.images, fetchExportImage, now)
+      .pipeTo(file ?? new WritableStream({ write: (chunk) => void chunks.push(chunk) }));
+    if (file) return 'saved';
+    const blob = new Blob(chunks as Uint8Array<ArrayBuffer>[], { type: 'application/zip' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
     link.download = name;

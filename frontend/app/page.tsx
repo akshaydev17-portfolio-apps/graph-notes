@@ -778,9 +778,7 @@ export default function Page() {
   const download = async () => {
     setMenuOpen(false);
     setNotice({ text: 'Preparing the download…' });
-    const result = await downloadExport(new Date(), (done, total) => {
-      if (total > 0) setNotice({ text: `Preparing the download… pictures ${done} of ${total}` });
-    });
+    const result = await downloadExport();
     if (result === 'saved') setNotice({ text: 'Downloaded. Unzip it, then in Obsidian: Open folder as vault.' });
     else if (result === 'cancelled') setNotice(null);
     else setNotice({ text: result.kind === 'offline' ? 'Offline: the download needs a connection.' : result.kind === 'signin' ? 'Sign in again to download.' : `Could not download: ${result.message}` });

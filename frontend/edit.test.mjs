@@ -2057,3 +2057,30 @@ test('Download for Obsidian stops and discards the half-written file when a pict
   await noticeOf(page).filter({ hasText: 'Offline: the download needs a connection.' }).waitFor();
   assert.deepEqual(errors, []);
 });
+
+test('Download for Obsidian without a save picker stops with the Offline notice, downloading nothing, when a picture cannot be fetched', async (t) => {
+  const app = await openApp(t);
+  const { page, errors, net } = app;
+  await uploadElsewhere(app, 'example', pngOf(32, 32), { name: 'a.png' });
+  net.instead = async (route, call) => call.includes('/images/img_') && (await route.abort('internetdisconnected'), true);
+  await page.evaluate(() => Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true }));
+  const downloads = [];
+  page.on('download', (d) => downloads.push(d));
+  await downloadForObsidian(page);
+  await noticeOf(page).filter({ hasText: 'Offline: the download needs a connection.' }).waitFor();
+  assert.deepEqual(downloads, [], 'nothing downloaded');
+  assert.deepEqual(errors, []);
+});
+
+test('Download for Obsidian stops as signed out, discarding the file, when a sign-in page comes back in place of a picture', async (t) => {
+  const app = await openApp(t);
+  const { page, errors, net } = app;
+  await uploadElsewhere(app, 'example', pngOf(32, 32), { name: 'a.png' });
+  net.instead = async (route, call) => call.includes('/images/img_')
+    && (await route.fulfill({ status: 200, contentType: 'text/html', body: '<html><body>Sign in</body></html>' }), true);
+  await keepSavedZip(page);
+  await downloadForObsidian(page);
+  assert.equal(await savedZip(page), 'aborted');
+  await noticeOf(page).filter({ hasText: 'Sign in again to download.' }).waitFor();
+  assert.deepEqual(errors, []);
+});

@@ -103,21 +103,18 @@ export function stopOfflineOnReadError(body: ReadableStream<Uint8Array>): Readab
  * The vault's files: the server's, then each picture at `attachments/<slug>/<file>` inside the
  * vault folder, fetched only when the zip reaches it. `fetchImage` gives a picture's body, null
  * when it was deleted since the list was read (it is left out, as every deleted picture is), or
- * throws `ExportStopped`. `onPicture` hears how many pictures are in the zip so far.
+ * throws `ExportStopped`.
  */
 export async function* vaultFiles(
   server: ZipFile[],
   images: ExportImage[],
   fetchImage: (path: string) => Promise<ReadableStream<Uint8Array> | null>,
   when: Date,
-  onPicture: (done: number, total: number) => void = () => {},
 ) {
   for (const file of server) yield { name: file.name, lastModified: when, input: file.bytes };
-  onPicture(0, images.length);
-  for (const [i, image] of images.entries()) {
+  for (const image of images) {
     const body = await fetchImage(image.path);
     if (body) yield { name: `${VAULT_FOLDER}/${image.path}`, lastModified: when, input: body };
-    onPicture(i + 1, images.length);
   }
 }
 
