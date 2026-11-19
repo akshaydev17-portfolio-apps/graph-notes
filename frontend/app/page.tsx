@@ -892,7 +892,7 @@ export default function Page() {
   // service worker there to serve the copy.
   useEffect(() => {
     if (!reader || !online || !offlineReady || savedRounds === 0) return;
-    const timer = window.setTimeout(() => void syncOfflineImages(listNow.current.map((g) => g.slug), screenNow.current, setOfflineImages), 300);
+    const timer = window.setTimeout(() => void syncOfflineImages(listNow.current.map((g) => g.slug), screenNow.current, libraryNow.current, setOfflineImages), 300);
     return () => window.clearTimeout(timer);
   }, [reader, online, offlineReady, savedRounds, listSlugs, screenVersion]);
   const offlineNow = sync === 'offline' || !online;
