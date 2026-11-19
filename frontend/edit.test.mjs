@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { crc32, deflateSync } from 'node:zlib';
 import { chromium } from 'playwright-core';
 
 const frontend = dirname(fileURLToPath(import.meta.url));
@@ -59,11 +60,15 @@ async function start(t, command, args, options, ready) {
  *  `phone` opens it on a phone, 390px wide unless it gives another width. `publish` makes
  *  those of the owner's graphs public first; `signedOut` opens it as a visitor without a
  *  session instead, as /graph is once the owner's Access change lets it open signed out
- *  (Access turns the private API away; the pages and the public API answer). */
-async function openApp(t, { phone = false, cameFrom = null, publish = [], signedOut = false } = {}) {
+ *  (Access turns the private API away; the pages and the public API answer). `someoneElse`
+ *  also starts a second API as that person, over the same database and image bucket
+ *  (`otherApi`), as a second signed-in user sees the same Worker. */
+async function openApp(t, { phone = false, cameFrom = null, publish = [], signedOut = false, someoneElse = null } = {}) {
   const [port, inspector, apiPort] = [await freePort(), await freePort(), await freePort()];
   const base = `http://127.0.0.1:${port}`;
   const api = `http://127.0.0.1:${apiPort}`;
+  // Shared only when a second person needs to see the same data; otherwise all in memory.
+  const store = someoneElse ? { DB: join(scratch, `db-${apiPort}.sqlite`), IMAGES_DIR: join(scratch, `images-${apiPort}`) } : { DB: ':memory:' };
   await Promise.all([
     start(t, wrangler, ['dev', '-c', join(frontend, 'shell-contract/unbound.jsonc'), '--ip', '127.0.0.1', '--port', String(port),
       '--inspector-port', String(inspector), '--persist-to', join(scratch, `state-${port}`), '--log-level', 'info'],
@@ -71,9 +76,17 @@ async function openApp(t, { phone = false, cameFrom = null, publish = [], signed
       /Ready on/),
     // -u: the line that says it is listening must not wait in a buffer. -B: no __pycache__ in the checkout.
     start(t, 'python3', ['-B', '-u', 'local_server.py'],
-      { cwd: backend, env: { ...process.env, PORT: String(apiPort), FRONTEND_ORIGINS: base, LOCAL_EMAIL: 'owner@example.test', DB: ':memory:' } },
+      { cwd: backend, env: { ...process.env, PORT: String(apiPort), FRONTEND_ORIGINS: base, LOCAL_EMAIL: 'owner@example.test', ...store } },
       /graph-notes API on/),
   ]);
+  let otherApi = null;
+  if (someoneElse) {
+    const otherPort = await freePort();
+    otherApi = `http://127.0.0.1:${otherPort}`;
+    await start(t, 'python3', ['-B', '-u', 'local_server.py'],
+      { cwd: backend, env: { ...process.env, PORT: String(otherPort), FRONTEND_ORIGINS: base, LOCAL_EMAIL: someoneElse, ...store } },
+      /graph-notes API on/);
+  }
 
   const browser = await chromium.launch({ channel: 'chrome' });
   t.after(() => browser.close());
@@ -115,7 +128,7 @@ async function openApp(t, { phone = false, cameFrom = null, publish = [], signed
       headers: { origin: base, 'x-graph-notes': '1', 'content-type': 'application/json' },
       body: JSON.stringify(change),
     });
-  return { page, errors, stored, requests, net, saveElsewhere, api, base };
+  return { page, errors, stored, requests, net, saveElsewhere, api, base, otherApi, context };
 }
 
 const GRAPH_MENU = { name: 'Graph menu' };
@@ -551,7 +564,7 @@ test('Delete forever asks first: Cancel keeps the graph in the trash, confirming
   await page.getByRole('button', GRAPH_MENU).click();
   await page.getByRole('menuitem', { name: 'Trash', exact: true }).click();
   const trash = page.getByRole('complementary', { name: 'Trash' });
-  await trash.getByText('Graphs are removed automatically after 30 days in the trash.').waitFor();
+  await trash.getByText('Graphs and their images are removed automatically after 30 days in the trash.').waitFor();
   const row = trash.getByRole('listitem').filter({ hasText: 'Example' });
   await row.getByRole('button', { name: 'Restore' }).waitFor();
 
@@ -1451,4 +1464,466 @@ test('signed out on a phone, a tapped picture opens full size across the screen,
   view = await fullViewSettles(page, false);
   assert.deepEqual([view.search, view.sheet], ['?g=example', true], 'Back closes it, on the same graph with its note sheet open');
   assert.deepEqual(phone.errors, []);
+});
+
+// ── Each graph's image library ──────────────────────────────────────────────
+
+/** A real PNG of one colour. */
+function pngOf(width, height, rgb = [192, 57, 43]) {
+  const chunk = (kind, data) => {
+    const head = Buffer.alloc(4);
+    head.writeUInt32BE(data.length);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(Buffer.concat([Buffer.from(kind), data])));
+    return Buffer.concat([head, Buffer.from(kind), data, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr.set([8, 2, 0, 0, 0], 8);
+  const row = Buffer.concat([Buffer.from([0]), Buffer.from(Array.from({ length: width }, () => rgb).flat())]);
+  const raw = Buffer.concat(Array.from({ length: height }, () => row));
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+/** A JPEG the page draws (a camera's would do), with an Exif block holding `orientation` and, with `gps`,
+ *  a GPS pointer: what a phone photo carries. */
+async function jpegOf(page, width, height, { orientation = 1, gps = false } = {}) {
+  const drawn = await page.evaluate(async ({ width, height }) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const g = canvas.getContext('2d');
+    g.fillStyle = '#2d6cdf';
+    g.fillRect(0, 0, width, height);
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, width / 4, height / 4);
+    const blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', 0.9));
+    return [...new Uint8Array(await blob.arrayBuffer())];
+  }, { width, height });
+  const tags = [[0x0112, orientation], ...(gps ? [[0x8825, 0]] : [])];
+  const ifd = [0, tags.length, ...tags.flatMap(([t, v]) => [t >> 8, t & 255, 0, 3, 0, 0, 0, 1, v >> 8, v & 255, 0, 0]), 0, 0, 0, 0];
+  const payload = [...Buffer.from('Exif\0\0'), 0x4d, 0x4d, 0, 0x2a, 0, 0, 0, 8, ...ifd];
+  return Buffer.from([...drawn.slice(0, 2), 0xff, 0xe1, (payload.length + 2) >> 8, (payload.length + 2) & 255, ...payload, ...drawn.slice(2)]);
+}
+
+/** The orientation and whether a GPS pointer is left in a JPEG's Exif block, as the server stored it. */
+function exifOf(bytes) {
+  const at = bytes.indexOf(Buffer.from('Exif\0\0'));
+  if (at < 0) return { orientation: null, gps: false };
+  const tiff = bytes.subarray(at + 6);
+  const count = tiff.readUInt16BE(8);
+  const tags = Array.from({ length: count }, (_, i) => [tiff.readUInt16BE(10 + 12 * i), tiff.readUInt16BE(18 + 12 * i)]);
+  return { orientation: tags.find(([t]) => t === 0x0112)?.[1] ?? null, gps: tags.some(([t]) => t === 0x8825) };
+}
+
+const libraryOf = async (api, slug) => (await (await fetch(`${api}/graph/api/graphs/${slug}/images`)).json()).images;
+const imageBytes = async (api, path) => {
+  const [, slug, file] = path.split('/');
+  const res = await fetch(`${api}/graph/api/graphs/${slug}/images/${file}`);
+  return res.status === 200 ? Buffer.from(await res.arrayBuffer()) : res.status;
+};
+const pickImages = (page, files) => page.locator('.note-images-add input[type=file]').setInputFiles(files);
+const cardOf = (page, id) => page.locator(`.react-flow__node[data-id="${id}"]`);
+const nodeOf = (doc, id) => doc.canvas.nodes.find((n) => n.id === id);
+const imageLineIn = (text, slug) => (text ?? '').split('\n').find((l) => l.includes(`](attachments/${slug}/img_`));
+
+/** Clicks (or on a phone, taps) a card near its top, where its title is. */
+async function chooseCard(page, id, { phone = false } = {}) {
+  const box = await cardOf(page, id).boundingBox();
+  if (phone) await page.touchscreen.tap(box.x + box.width / 2, box.y + 12);
+  else await page.mouse.click(box.x + box.width / 2, box.y + 12);
+  await page.locator('.inspector .note-images-add').waitFor();
+}
+
+/** A picture's line, once the page has the card's picture drawn: its own size as the browser drew it. */
+const drawnPicture = (page, id) =>
+  page.waitForFunction((id) => {
+    const img = document.querySelector(`.react-flow__node[data-id="${id}"] .note img:not(.card-upload-preview):not(.card-status-thumb)`);
+    return img?.complete && img.naturalWidth ? { natural: [img.naturalWidth, img.naturalHeight], src: img.getAttribute('src') } : null;
+  }, id, { timeout: 20000 }).then((h) => h.jsonValue());
+
+/** Uploads a file straight to the API as the owner (another device), as the web app sends it. */
+async function uploadElsewhere({ api, base }, slug, buffer, { type = 'image/png', name = 'elsewhere.png' } = {}) {
+  const { createHash } = await import('node:crypto');
+  const res = await fetch(`${api}/graph/api/graphs/${slug}/images`, {
+    method: 'POST',
+    headers: { origin: base, 'x-graph-notes': '1', 'content-type': type, 'x-content-sha256': createHash('sha256').update(buffer).digest('hex'), 'x-image-name': encodeURIComponent(name) },
+    body: buffer,
+  });
+  assert.ok(res.status === 201 || res.status === 200, `uploaded ${name} (${res.status})`);
+  return res.json();
+}
+
+/** Adds cards (`{id: text}`) to a graph straight through the API, as another device's save. */
+async function addCardsElsewhere({ api, base }, slug, cards, api2 = api) {
+  const doc = await (await fetch(`${api2}/graph/api/graphs/${slug}`)).json();
+  const nodes = [...doc.canvas.nodes, ...Object.entries(cards).map(([id, text], i) => ({ id, type: 'text', text, x: -900, y: -300 + 260 * i, width: 260, height: 220 }))];
+  const res = await fetch(`${api2}/graph/api/graphs/${slug}`, {
+    method: 'PUT',
+    headers: { origin: base, 'x-graph-notes': '1', 'content-type': 'application/json' },
+    body: JSON.stringify({ base: doc.version.n, canvas: { ...doc.canvas, nodes } }),
+  });
+  assert.equal(res.status, 200, `saved the cards into ${slug}`);
+  return res.json();
+}
+
+test('a phone photo added from the inspector goes into the library and onto an empty note: location removed, kept upright, the note takes its shape, and one Undo takes it back', async (t) => {
+  const { page, errors, stored, api } = await openApp(t);
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await page.getByRole('button', { name: 'Note', exact: true }).click();
+  const [note] = await eventually(() => selectedCards(page), (ids) => ids.length === 1);
+  const before = nodeOf(await eventually(() => stored('example'), (d) => !!nodeOf(d, note)), note);
+
+  await pickImages(page, { name: 'IMG_2041.jpg', mimeType: 'image/jpeg', buffer: await jpegOf(page, 1600, 1200, { orientation: 6, gps: true }) });
+  const saved = await eventually(() => stored('example'), (d) => imageLineIn(nodeOf(d, note)?.text, 'example'));
+  const line = imageLineIn(nodeOf(saved, note).text, 'example');
+  assert.match(line, /^!\[IMG_2041\.jpg\]\(attachments\/example\/img_[0-9a-f]{16}\.jpg\)$/, 'the line is the note\'s whole text');
+  assert.equal(nodeOf(saved, note).text, line);
+  const [entry] = await libraryOf(api, 'example');
+  assert.equal(entry.name, 'IMG_2041.jpg');
+  assert.deepEqual(exifOf(await imageBytes(api, entry.path)), { orientation: 6, gps: false }, 'the location is gone; the orientation stays');
+
+  const picture = await drawnPicture(page, note);
+  assert.deepEqual(picture.natural, [1200, 1600], 'drawn upright (turned by its orientation)');
+  assert.equal(picture.src, `/graph/api/graphs/example/images/${entry.file}`, 'from the owner\'s route');
+  assert.equal(nodeOf(saved, note).width, before.width, 'the width is kept');
+  assert.equal(nodeOf(saved, note).height, Math.ceil(((before.width - 28) * 1600) / 1200 + 30), 'the height fits the picture');
+  assert.equal(await page.locator('.inspector .note-images .image-name').textContent(), 'IMG_2041.jpg');
+
+  await page.getByRole('button', { name: 'Undo' }).click();
+  const undone = await eventually(() => stored('example'), (d) => !nodeOf(d, note)?.text);
+  assert.deepEqual([nodeOf(undone, note).text, nodeOf(undone, note).height], [before.text, before.height], 'one Undo takes back the line and the size');
+  assert.equal((await libraryOf(api, 'example')).length, 1, 'the picture stays in the library');
+  assert.deepEqual(errors, []);
+});
+
+test('a picture on a note with text goes under its title and the note keeps its size; it shows in view mode, the note sheet and its full view, and signed out once the graph is public', async (t) => {
+  const app = await openApp(t, { publish: ['example'] });
+  const { page, errors, stored } = app;
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await chooseCard(page, 'api');
+  const before = nodeOf(await stored('example'), 'api');
+  await pickImages(page, { name: 'chart.png', mimeType: 'image/png', buffer: pngOf(600, 400) });
+  const saved = await eventually(() => stored('example'), (d) => imageLineIn(nodeOf(d, 'api').text, 'example'));
+  const lines = nodeOf(saved, 'api').text.split('\n');
+  assert.equal(lines[0], '## Read API');
+  assert.match(lines[1], /^!\[chart\.png\]\(attachments\/example\//, 'right under the title');
+  assert.equal(lines[lines.length - 1], '#auth', 'the cluster line stays last');
+  assert.deepEqual([nodeOf(saved, 'api').width, nodeOf(saved, 'api').height], [before.width, before.height], 'a note with text keeps its size');
+  await drawnPicture(page, 'api');
+
+  await page.getByRole('button', { name: 'Done' }).click();
+  await cardOf(page, 'api').click();
+  const sheet = await picturesIn(page, '.sheet-body').catch(() => null) ?? await page.waitForFunction(() => {
+    const img = document.querySelector('.sheet-body img');
+    return img?.complete && img.naturalWidth ? [{ natural: [img.naturalWidth, img.naturalHeight] }] : null;
+  }).then((h) => h.jsonValue());
+  assert.deepEqual(sheet[0].natural, [600, 400], 'the sheet shows it');
+  await page.locator('.sheet-body img').click();
+  const view = await eventually(() => fullViewOf(page), (v) => v.open && v.natural?.[0] > 0);
+  assert.deepEqual(view.natural, [600, 400], 'and opens it full size');
+  await page.keyboard.press('Escape');
+
+  // Signed out, on a phone: the public route serves what the current cards show.
+  const out = await openApp(t, { signedOut: true, publish: ['example'], phone: true });
+  const entry = await uploadElsewhere(out, 'example', pngOf(300, 200, [20, 120, 60]), { name: 'shown.png' });
+  await addCardsElsewhere(out, 'example', { shown: `## Shown\n![shown.png](${entry.path})` });
+  await out.page.reload();
+  await out.page.getByText('Public · view only').waitFor();
+  await out.page.getByRole('button', { name: 'Fit View' }).click();
+  const signedOut = await drawnPicture(out.page, 'shown');
+  assert.equal(signedOut.src, `/graph/api/public/graphs/example/images/${entry.file}`, 'from the public route');
+  assert.deepEqual([...errors, ...out.errors], []);
+});
+
+test('each upload that fails says why, on the card and in the inspector, and changes neither the note nor the library', async (t) => {
+  const { page, errors, stored, api, net } = await openApp(t);
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await chooseCard(page, 'pwa');
+  const before = nodeOf(await stored('example'), 'pwa').text;
+  const cases = [
+    [{ name: 'diagram.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>') }, "SVG isn't accepted (it can carry scripts): export it as PNG"],
+    [{ name: 'IMG_2042.heic', mimeType: 'image/heic', buffer: Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypheic'), Buffer.alloc(64)]) }, "This browser can't read HEIC. Choose a JPEG, PNG, WebP or GIF"],
+    [{ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not a picture') }, 'Only PNG, JPEG, WebP and GIF images can be added'],
+  ];
+  for (const [file, why] of cases) {
+    await pickImages(page, file);
+    const card = cardOf(page, 'pwa').locator('.card-status.failed');
+    await card.waitFor();
+    assert.equal(await card.textContent(), `⚠ Not added: ${why}`, file.name);
+    const row = page.locator('.inspector .image-row.failed');
+    assert.equal(await row.locator('strong').textContent(), `⚠ ${file.name}: not added`);
+    await row.getByRole('button', { name: 'Dismiss' }).click();
+    await card.waitFor({ state: 'detached' });
+  }
+  // The network: unreachable, and a lapsed sign-in (Access's redirect).
+  for (const [answer, why] of [['abort', 'Offline: nothing was added. Try again when connected'], ['signin', 'Signed out: sign in, then try again']]) {
+    net.instead = async (route, call) => {
+      if (/^POST .*\/images$/.test(call)) return (answer === 'abort' ? await route.abort('internetdisconnected') : await toLogin(route)), true;
+      if (answer === 'signin' && call === 'GET /graph/api/graphs') return await toLogin(route), true;
+      return false;
+    };
+    await pickImages(page, { name: 'chart.png', mimeType: 'image/png', buffer: pngOf(40, 30) });
+    const card = cardOf(page, 'pwa').locator('.card-status.failed');
+    await card.waitFor();
+    assert.equal(await card.textContent(), `⚠ Not added: ${why}`);
+    await page.locator('.inspector .image-row.failed').getByRole('button', { name: 'Dismiss' }).click();
+  }
+  net.instead = null;
+  assert.equal(nodeOf(await stored('example'), 'pwa').text, before, 'the note is unchanged');
+  assert.deepEqual(await libraryOf(api, 'example'), [], 'nothing reached the library');
+  assert.deepEqual(errors, []);
+});
+
+test('an upload can be cancelled while it runs: nothing goes into the note or the library', async (t) => {
+  const { page, errors, stored, api, net } = await openApp(t);
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await chooseCard(page, 'pwa');
+  const before = nodeOf(await stored('example'), 'pwa').text;
+  let held = null;
+  net.instead = async (route, call) => (/^POST .*\/images$/.test(call) ? ((held = route), true) : false);
+  await pickImages(page, { name: 'slow.png', mimeType: 'image/png', buffer: pngOf(200, 100) });
+  await cardOf(page, 'pwa').locator('.card-status.uploading').waitFor();
+  assert.match(await page.locator('.status').textContent(), /Uploading image… \d+%/);
+  await page.locator('.inspector .image-row.uploading').getByRole('button', { name: 'Cancel' }).click();
+  await cardOf(page, 'pwa').locator('.card-status').waitFor({ state: 'detached' });
+  assert.equal(await page.locator('.inspector .image-row').count(), 0);
+  await eventually(() => held, (h) => h !== null);
+  await held.abort().catch(() => {});
+  net.instead = null;
+  assert.equal(nodeOf(await stored('example'), 'pwa').text, before);
+  assert.deepEqual(await libraryOf(api, 'example'), []);
+  assert.doesNotMatch(await page.locator('.status').textContent(), /Uploading|Not added/);
+  assert.deepEqual(errors, []);
+});
+
+test('Remove from note is an undoable edit that keeps the picture; Delete image names its cards, takes it out of all of them as one version, older versions show "Image removed", and a restored one offers Remove line', async (t) => {
+  const { page, errors, stored, api } = await openApp(t);
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await chooseCard(page, 'api');
+  await pickImages(page, { name: 'whiteboard.png', mimeType: 'image/png', buffer: pngOf(400, 300) });
+  await eventually(() => stored('example'), (d) => imageLineIn(nodeOf(d, 'api').text, 'example'));
+  // The same picture on a second card, from the library.
+  await chooseCard(page, 'pwa');
+  await page.getByRole('button', { name: 'Choose from this graph…' }).click();
+  const panel = page.locator('.images-panel');
+  await panel.getByRole('button', { name: 'Add to note' }).click();
+  await eventually(() => stored('example'), (d) => imageLineIn(nodeOf(d, 'pwa').text, 'example'));
+  assert.match(await panel.locator('.image-usage').textContent(), /^On 2 cards: (Read API, PWA|PWA, Read API)$/, 'the library says which cards show it');
+  await panel.getByRole('button', { name: 'Close' }).click();
+
+  // Remove from note: a text edit, undone like any other.
+  await chooseCard(page, 'api');
+  await page.locator('.inspector').getByRole('button', { name: 'Remove from note' }).click();
+  await eventually(() => stored('example'), (d) => !imageLineIn(nodeOf(d, 'api').text, 'example'));
+  assert.equal((await libraryOf(api, 'example')).length, 1, 'still in the library');
+  await page.getByRole('button', { name: 'Undo' }).click();
+  const back = await eventually(() => stored('example'), (d) => imageLineIn(nodeOf(d, 'api').text, 'example'));
+  const withImage = back.version.n;
+
+  // Delete image: confirmed, naming both cards.
+  await page.locator('.inspector').getByRole('button', { name: 'Delete image…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Delete image' });
+  await dialog.waitFor();
+  assert.deepEqual((await dialog.locator('.delete-image-cards li').allTextContents()).sort(), ['PWA', 'Read API']);
+  assert.match(await dialog.textContent(), /This cannot be undone\./);
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Cancel', 'Cancel has the focus');
+  await dialog.getByRole('button', { name: 'Delete image' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  const after = await eventually(() => stored('example'), (d) => d.version.n === withImage + 1);
+  assert.equal(after.version.action, 'delete-image');
+  assert.ok(!imageLineIn(nodeOf(after, 'api').text, 'example') && !imageLineIn(nodeOf(after, 'pwa').text, 'example'), 'out of both cards');
+  assert.deepEqual(await libraryOf(api, 'example'), []);
+  assert.equal(await imageBytes(api, imageLineIn(nodeOf(back, 'api').text, 'example').match(/\((.*)\)/)[1]), 404, 'gone from the bucket');
+
+  // History: the version before shows "Image removed", and the banner counts it.
+  await page.getByRole('button', { name: 'Done' }).click();
+  await page.getByRole('button', { name: GRAPH_MENU.name }).click();
+  await page.getByRole('menuitem', { name: 'History' }).click();
+  await page.locator('.versions .version', { hasText: `v${withImage}` }).click();
+  await page.locator('.banner.preview', { hasText: '1 image in this version has since been deleted.' }).waitFor();
+  await cardOf(page, 'api').locator('.image-box', { hasText: 'Image removed' }).waitFor();
+  await page.getByRole('button', { name: 'Restore this version' }).click();
+  await eventually(() => stored('example'), (d) => d.version.action === 'restore');
+  await page.getByRole('button', { name: 'Close' }).first().click();
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await chooseCard(page, 'api');
+  const row = page.locator('.inspector .image-row.gone');
+  assert.match(await row.textContent(), /Deleted from this graph’s images/);
+  await row.getByRole('button', { name: 'Remove line' }).click();
+  await eventually(() => stored('example'), (d) => !imageLineIn(nodeOf(d, 'api').text, 'example'));
+  assert.deepEqual(errors, []);
+});
+
+test('Delete image waits for saved changes; a picture on no card goes without a version; a stale confirm is refused and the dialog shows the cards that show it now', async (t) => {
+  const app = await openApp(t);
+  const { page, errors, stored, api } = app;
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await page.getByRole('button', { name: GRAPH_MENU.name }).click();
+  await page.getByRole('menuitem', { name: 'Images' }).click();
+  const panel = page.locator('.images-panel');
+  await panel.locator('input[type=file]').setInputFiles([
+    { name: 'lone.png', mimeType: 'image/png', buffer: pngOf(30, 30, [1, 2, 3]) },
+    { name: 'raced.png', mimeType: 'image/png', buffer: pngOf(30, 30, [4, 5, 6]) },
+  ]);
+  await eventually(() => libraryOf(api, 'example'), (l) => l.length === 2);
+  await panel.locator('.image-row', { hasText: 'raced.png' }).waitFor();
+
+  // Unsaved changes: Delete waits for them.
+  await panel.getByRole('button', { name: 'Close' }).click();
+  await chooseCard(page, 'pwa');
+  await page.locator('.inspector textarea').fill('## PWA\nEdited.');
+  await page.getByRole('button', { name: 'Choose from this graph…' }).click();
+  const blocked = panel.locator('.image-row', { hasText: 'lone.png' }).getByRole('button', { name: 'Delete…' });
+  if (await blocked.isDisabled()) assert.equal(await blocked.getAttribute('title'), 'Saving your changes first');
+  await page.locator('.status .badge', { hasText: /^Saved · v/ }).waitFor();
+  assert.equal(await blocked.isDisabled(), false, 'once saved, it can be deleted');
+
+  // On no card: no version.
+  const head = (await stored('example')).version.n;
+  await blocked.click();
+  const dialog = page.getByRole('dialog', { name: 'Delete image' });
+  assert.match(await dialog.textContent(), /It isn’t on any card\./);
+  await dialog.getByRole('button', { name: 'Delete image' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.deepEqual((await libraryOf(api, 'example')).map((i) => i.name), ['raced.png']);
+  assert.equal((await stored('example')).version.n, head, 'no card changed: no version');
+
+  // Stale: another device puts it on a card while the dialog is open.
+  await panel.locator('.image-row', { hasText: 'raced.png' }).getByRole('button', { name: 'Delete…' }).click();
+  await dialog.waitFor();
+  const [raced] = await libraryOf(api, 'example');
+  await addCardsElsewhere(app, 'example', { racer: `## Racer\n![raced.png](${raced.path})` });
+  await dialog.getByRole('button', { name: 'Delete image' }).click();
+  await dialog.locator('.form-notice').waitFor();
+  assert.deepEqual(await dialog.locator('.delete-image-cards li').allTextContents(), ['Racer'], 'the dialog now names the card that shows it');
+  await dialog.getByRole('button', { name: 'Delete image' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  const after = await eventually(() => stored('example'), (d) => !imageLineIn(nodeOf(d, 'racer')?.text, 'example'));
+  assert.equal(nodeOf(after, 'racer').text, '## Racer');
+  assert.deepEqual(await libraryOf(api, 'example'), []);
+  assert.deepEqual(errors, []);
+});
+
+/** Pastes `text` into the inspector's note text, at its end, as a reader's paste. */
+async function pasteText(page, text) {
+  const area = page.locator('.inspector textarea');
+  await area.focus();
+  await area.evaluate((el, text) => {
+    el.setSelectionRange(el.value.length, el.value.length);
+    const data = new DataTransfer();
+    data.setData('text/plain', text);
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  }, text);
+}
+
+test('text pasted from another graph has its pictures copied here first: any from your own graph, only what someone else\'s public graph shows, and nothing when the copy cannot be made', async (t) => {
+  const OTHER = 'someone.else@example.test';
+  const app = await openApp(t, { someoneElse: OTHER });
+  const { page, errors, stored, api, net, base, otherApi } = app;
+  // Mine: a picture on a card of "example", and an empty graph to paste into.
+  const mine = await uploadElsewhere(app, 'example', pngOf(50, 40, [9, 9, 9]), { name: 'chunking.png' });
+  await fetch(`${api}/graph/api/graphs`, { method: 'POST', headers: { origin: base, 'x-graph-notes': '1', 'content-type': 'application/json' }, body: JSON.stringify({ slug: 'target', title: 'Target' }) });
+  // Theirs: a public graph with one picture on a card and one only in its library.
+  const theirs = { api: otherApi, base };
+  await fetch(`${otherApi}/graph/api/graphs`, { method: 'POST', headers: { origin: base, 'x-graph-notes': '1', 'content-type': 'application/json' }, body: JSON.stringify({ slug: 'theirs', title: 'Theirs' }) });
+  const shown = await uploadElsewhere(theirs, 'theirs', pngOf(30, 30, [200, 0, 0]), { name: 'shown.png' });
+  const hidden = await uploadElsewhere(theirs, 'theirs', pngOf(30, 30, [0, 200, 0]), { name: 'hidden.png' });
+  const doc = await addCardsElsewhere(theirs, 'theirs', { pic: `![shown.png](${shown.path})` }, otherApi);
+  await fetch(`${otherApi}/graph/api/graphs/theirs/visibility`, { method: 'POST', headers: { origin: base, 'x-graph-notes': '1', 'content-type': 'application/json' }, body: JSON.stringify({ base: doc.version.n, visibility: 'public' }) });
+
+  await page.goto(`${app.base}/graph/?g=target`);
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await page.getByRole('button', { name: 'Note', exact: true }).click();
+  const [note] = await eventually(() => selectedCards(page), (ids) => ids.length === 1);
+  await page.locator('.inspector textarea').waitFor();
+
+  await pasteText(page, `From my graph\n![chunking.png](${mine.path})`);
+  let saved = await eventually(() => stored('target'), (d) => (nodeOf(d, note)?.text ?? '').includes('attachments/target/'));
+  assert.equal(nodeOf(saved, note).text, `From my graph\n![chunking.png](attachments/target/${mine.file})`, 'the same file name, now in this graph');
+  assert.deepEqual((await libraryOf(api, 'target')).map((i) => i.name), ['chunking.png']);
+
+  await pasteText(page, `\n![shown.png](${shown.path})\n![hidden.png](${hidden.path})`);
+  saved = await eventually(() => stored('target'), (d) => (nodeOf(d, note)?.text ?? '').includes(shown.file));
+  assert.ok(nodeOf(saved, note).text.endsWith(`![shown.png](attachments/target/${shown.file})`), 'what their cards show is copied');
+  assert.ok(!nodeOf(saved, note).text.includes(hidden.file), 'what they never published is left out');
+  await noticeOf(page).filter({ hasText: 'Pasted without hidden.png: not available' }).waitFor();
+
+  // The copy cannot be made: nothing is pasted.
+  const now = nodeOf(saved, note).text;
+  net.instead = async (route, call) => (call.endsWith('/images/copy') ? (await route.abort('internetdisconnected'), true) : false);
+  await pasteText(page, `![chunking.png](${mine.path})`);
+  await noticeOf(page).filter({ hasText: 'Offline: nothing was pasted' }).waitFor();
+  net.instead = null;
+  await page.waitForTimeout(1200);
+  assert.equal(nodeOf(await stored('target'), note).text, now);
+  assert.deepEqual(errors, []);
+});
+
+/** A DataTransfer in the page holding a PNG file, for drag and drop and paste. */
+const filesInPage = (page, png, name = 'dropped.png') =>
+  page.evaluateHandle(({ bytes, name }) => {
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array(bytes)], name, { type: 'image/png' }));
+    return data;
+  }, { bytes: [...png], name });
+
+test('a picture dropped on a note goes onto it (only that note lights up), dropped on the empty canvas it makes a new note, and pasted while a note is selected it goes onto that note', async (t) => {
+  const { page, errors, stored } = await openApp(t);
+  await page.getByRole('button', { name: 'Edit' }).click();
+  const data = await filesInPage(page, pngOf(320, 240));
+  await cardOf(page, 'pwa').locator('.note').dispatchEvent('dragover', { dataTransfer: data });
+  await cardOf(page, 'pwa').locator('.note.drop-target').waitFor();
+  assert.equal(await page.locator('.note.drop-target').count(), 1, 'only the note under the pointer');
+  assert.equal(await cardOf(page, 'pwa').locator('.drop-label').textContent(), 'Drop to add to this note');
+  await cardOf(page, 'pwa').locator('.note').dispatchEvent('drop', { dataTransfer: data });
+  await eventually(() => stored('example'), (d) => imageLineIn(nodeOf(d, 'pwa').text, 'example'));
+  assert.equal(await page.locator('.note.drop-target').count(), 0);
+
+  const pane = page.locator('.react-flow__pane');
+  const box = await pane.boundingBox();
+  const empty = await filesInPage(page, pngOf(400, 200, [0, 0, 200]), 'banner.png');
+  await pane.dispatchEvent('dragover', { dataTransfer: empty, clientX: box.x + 60, clientY: box.y + box.height - 60 });
+  await page.locator('.drop-hint', { hasText: 'Drop to make a new note' }).waitFor();
+  const count = (await stored('example')).canvas.nodes.length;
+  await pane.dispatchEvent('drop', { dataTransfer: empty, clientX: box.x + 60, clientY: box.y + box.height - 60 });
+  const withNew = await eventually(() => stored('example'), (d) => d.canvas.nodes.length === count + 1);
+  const made = withNew.canvas.nodes[withNew.canvas.nodes.length - 1];
+  assert.match(made.text, /^!\[banner\.png\]\(attachments\/example\/img_[0-9a-f]{16}\.png\)$/, 'a new note holding just the picture');
+  assert.equal(made.height, Math.ceil(((made.width - 28) * 200) / 400 + 30), 'in the picture\'s shape');
+
+  await chooseCard(page, 'access');
+  await page.evaluate(async ({ bytes }) => {
+    document.activeElement?.blur();
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array(bytes)], 'pasted.png', { type: 'image/png' }));
+    document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  }, { bytes: [...pngOf(60, 60, [0, 150, 0])] });
+  await eventually(() => stored('example'), (d) => (nodeOf(d, 'access').text ?? '').includes('![pasted.png]'));
+  assert.deepEqual(errors, []);
+});
+
+test('on a phone, the inspector\'s Images field, the Images panel and the Delete image dialog fit the screen, and an upload works', async (t) => {
+  const { page, errors, stored } = await openApp(t, { phone: true });
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await chooseCard(page, 'pwa', { phone: true });
+  await page.locator('.note-images-add').scrollIntoViewIfNeeded();
+  await pickImages(page, { name: 'phone.png', mimeType: 'image/png', buffer: pngOf(800, 600) });
+  await eventually(() => stored('example'), (d) => imageLineIn(nodeOf(d, 'pwa').text, 'example'));
+  await page.locator('.inspector .note-images .image-name', { hasText: 'phone.png' }).waitFor();
+  const fits = (sel) => page.evaluate((sel) => {
+    const el = document.querySelector(sel);
+    const r = el.getBoundingClientRect();
+    return { left: r.left >= 0, right: r.right <= innerWidth + 0.5, page: document.documentElement.scrollWidth <= innerWidth };
+  }, sel);
+  assert.deepEqual(await fits('.inspector'), { left: true, right: true, page: true }, 'the inspector');
+  await page.getByRole('button', { name: 'Choose from this graph…' }).click();
+  await page.locator('.images-panel .image-row').first().waitFor();
+  assert.deepEqual(await fits('.images-panel'), { left: true, right: true, page: true }, 'the Images panel');
+  await page.locator('.images-panel').getByRole('button', { name: 'Delete…' }).click();
+  await page.getByRole('dialog', { name: 'Delete image' }).waitFor();
+  assert.deepEqual(await fits('dialog.modal'), { left: true, right: true, page: true }, 'the dialog');
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  assert.deepEqual(errors, []);
 });

@@ -1,5 +1,6 @@
 /**
- * The editor's calls to /graph/api: writes, history, trash (restore, delete forever) and the export.
+ * The editor's calls to /graph/api: writes, history, trash (restore, delete forever), the export, and
+ * each graph's image library (list, Delete image, copy from another graph; uploads are lib/imageUpload.ts).
  *
  * Every write carries the `X-Graph-Notes` header and a JSON body; with the
  * browser's own Origin header that is what the API's same-origin rule checks
@@ -9,6 +10,7 @@
 import type { CanvasDoc } from './canvas.ts';
 import type { GraphSummary, Version, Visibility } from './graph.ts';
 import { API_BASE, classifyResponse } from './graphData.ts';
+import type { LibraryImage } from './images.ts';
 
 export type Result<T> =
   | { kind: 'ok'; data: T }
@@ -77,7 +79,19 @@ export const listVersions = (slug: string, before?: number) =>
 
 export const getVersion = (slug: string, n: number) => call<VersionDoc>('GET', `/graphs/${encodeURIComponent(slug)}/versions/${n}`);
 
-export const listTrash = () => call<{ graphs: GraphSummary[] }>('GET', '/trash');
+export const listTrash = () => call<{ graphs: (GraphSummary & { images?: number })[] }>('GET', '/trash');
+
+/** The graph's image library, newest first; owner only. */
+export const listImages = (slug: string) => call<{ images: LibraryImage[] }>('GET', `/graphs/${encodeURIComponent(slug)}/images`);
+
+/** Delete image: out of every current card (one version) and out of the bucket, for good. `base` is the
+ *  version the confirm was built from: a graph that moved on since answers `conflict`. */
+export const deleteImage = (slug: string, file: string, base: number) =>
+  call<GraphSummary & { deleted: string; removed_from: string[] }>('DELETE', `/graphs/${encodeURIComponent(slug)}/images/${file}?base=${base}`);
+
+/** Copies images into `slug`'s library from graph `from`, as a paste of their lines does. */
+export const copyImages = (slug: string, from: string, files: string[]) =>
+  call<{ copied: Record<string, string>; unavailable: string[] }>('POST', `/graphs/${encodeURIComponent(slug)}/images/copy`, { from, files });
 
 /** A slug for a new graph's title: what `?g=` and the exported file are named. */
 export function slugFor(title: string): string {

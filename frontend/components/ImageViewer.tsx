@@ -13,13 +13,29 @@
  * (same address) so that Back on a phone closes the overlay instead of leaving the
  * graph; every other way of closing goes back through that entry, so history never grows.
  * useFullView is the one way in: anything that holds a picture element can open it.
+ *
+ * A picture from the graph's own library (`attachments/<slug>/<file>`, lib/images.ts) is fetched
+ * through the API, from the graph named by ImageSource: the owner's route on your own graph, the
+ * public route on anyone else's. Where it cannot be drawn it says why in a quiet box, never the
+ * browser's broken-picture icon: "Image removed" (deleted from the library), "Not saved for offline
+ * yet" (offline), or "Not in this graph's images" (a path naming another graph). The card on the
+ * canvas draws its pictures the same way (CardPicture).
  */
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
+import { API_BASE } from '@/lib/graphData';
+import { resolveImage } from '@/lib/images';
 import { fittedView, panBy, pinch, wheelFactor, zoomAt, type Point, type Size, type View } from '@/lib/imageView';
+
+/**
+ * The graph whose notes are drawn, so a library path finds its picture; null outside a graph. `at` is set
+ * on a history preview; `removed` holds the pictures deleted in this tab, which the browser may still hold
+ * in memory and would otherwise draw.
+ */
+export const ImageSource = createContext<{ slug: string; mine: boolean; at?: number; removed?: ReadonlySet<string> } | null>(null);
 
 /** The picture on show, and the element it was opened from (focus goes back to it). */
 type Picture = { src: string; alt: string; from: HTMLElement; size: Size | null };
@@ -106,24 +122,74 @@ export function NoteMarkdown({ text }: { text: string }) {
 /** Whether what is drawn sits inside a link in the note. */
 const InLink = createContext(false);
 
-/** A picture in the note: one inside a link is drawn as it is, any other opens full size. */
-function NotePicture({ show, ...props }: ComponentProps<'img'> & { show: (img: HTMLImageElement) => void }) {
-  if (useContext(InLink)) return <img {...props} />;
+/** A quiet box where a picture cannot be drawn, saying why. */
+export function ImageBox({ title, detail }: { title: string; detail?: string }) {
+  return (
+    <span className="image-box" role="img" aria-label={detail ? `${title}: ${detail}` : title}>
+      <span className="image-box-title">{title}</span>
+      {detail && <span className="image-box-detail">{detail}</span>}
+    </span>
+  );
+}
+
+type Trouble = 'removed' | 'offline' | 'failed' | null;
+
+/**
+ * A note's picture, its library path resolved (ImageSource). When a library picture fails to load,
+ * it asks once why: offline, or a 404 from a reachable server (deleted from the library).
+ */
+function Picture({ src, alt, onOpen, ...props }: ComponentProps<'img'> & { onOpen?: (img: HTMLImageElement) => void }) {
+  const where = useContext(ImageSource);
+  const resolved = resolveImage(typeof src === 'string' ? src : undefined, where, API_BASE);
+  const url = resolved.kind === 'foreign' ? null : resolved.url;
+  const [trouble, setTrouble] = useState<{ url: string | null; why: Trouble }>({ url, why: null });
+  const why = trouble.url === url ? trouble.why : null;
+  const name = alt || 'This image';
+
+  if (resolved.kind === 'foreign') return <ImageBox title="Not in this graph's images" detail={`${name} is in the images of “${resolved.slug}”`} />;
+  if (why === 'removed' || (resolved.kind === 'library' && where?.removed?.has(resolved.file))) return <ImageBox title="Image removed" detail={`${name} was deleted from this graph's images`} />;
+  if (why === 'offline') return <ImageBox title="Not saved for offline yet" detail={alt || undefined} />;
+  if (why === 'failed') return <ImageBox title="Image not loaded" detail={`${name} could not be fetched; try again later`} />;
+  const failed = async () => {
+    if (resolved.kind !== 'library') return; // a web picture fails as it always did
+    if (!navigator.onLine) return setTrouble({ url, why: 'offline' });
+    try {
+      const res = await fetch(resolved.url, { method: 'HEAD', credentials: 'same-origin', cache: 'no-store' });
+      setTrouble({ url, why: res.status === 404 ? 'removed' : 'failed' });
+    } catch {
+      setTrouble({ url, why: 'offline' });
+    }
+  };
+  if (!onOpen) return <img {...props} src={resolved.url} alt={alt} onError={failed} />;
   return (
     <img
       {...props}
+      src={resolved.url}
+      alt={alt}
+      onError={failed}
       role="button"
       tabIndex={0}
-      aria-label={props.alt ? `${props.alt} (open full size)` : 'Open picture full size'}
-      onClick={(e) => show(e.currentTarget)}
+      aria-label={alt ? `${alt} (open full size)` : 'Open picture full size'}
+      onClick={(e) => onOpen(e.currentTarget)}
       onKeyDown={(e: KeyboardEvent<HTMLImageElement>) => {
         if (e.key !== 'Enter' && e.key !== ' ') return;
         e.preventDefault();
-        show(e.currentTarget);
+        onOpen(e.currentTarget);
       }}
     />
   );
 }
+
+/** A picture in the note: one inside a link is drawn as it is, any other opens full size. */
+function NotePicture({ show, ...props }: ComponentProps<'img'> & { show: (img: HTMLImageElement) => void }) {
+  const inLink = useContext(InLink);
+  return <Picture {...props} onOpen={inLink ? undefined : show} />;
+}
+
+/** How a card on the canvas draws its note's pictures (it opens nothing: a tap opens the note). */
+export const CARD_MARKDOWN: Components = {
+  img: ({ node: _node, ...props }: ComponentProps<'img'> & { node?: unknown }) => <Picture {...props} />,
+};
 
 /** Where a pointer is, from the centre of `el`. */
 function fromCentre(el: HTMLElement, e: { clientX: number; clientY: number }): Point {

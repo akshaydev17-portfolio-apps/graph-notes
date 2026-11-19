@@ -16,11 +16,13 @@ under `/graph` but ADR 0001's public pages).
 > API job refuses to run while `backend/wrangler.jsonc` holds the
 > `REPLACE_AFTER_d1_create` placeholder, and the frontend job waits for the API
 > job, so until §B is done pushes stop at "Check the D1 database_id is set".
+> The API Worker also binds the R2 bucket `graph-notes` (§B.2): until the owner
+> creates it, the API deploy fails at the Worker step.
 
 Topology:
 
 ```
-akshayprabhakant.com/graph/api/*     → backend Worker  (Python + D1)    backend/wrangler.jsonc
+akshayprabhakant.com/graph/api/*     → backend Worker  (Python + D1 + R2) backend/wrangler.jsonc
 akshayprabhakant.com/graph*          → frontend Worker (static assets)  frontend/wrangler.jsonc
 everything else                      → untouched (GitHub Pages, quiz-app, ai-chat-archive)
 ```
@@ -140,6 +142,25 @@ cd frontend && npm ci && cd ../backend
 Paste the printed `database_id` into `backend/wrangler.jsonc`, replacing
 `REPLACE_AFTER_d1_create`, and commit. The migrations run in CI.
 
+## B.2 R2: the image bucket
+
+Each graph's pictures are stored in one private R2 bucket, `graph-notes`, bound to
+the API Worker as `IMAGES` (`backend/wrangler.jsonc`), at
+`<people.id>/<graph slug>/<file>`: an opaque id per person, never the email. D1
+holds one row per picture, and every route checks it before reading the bucket.
+R2 is already enabled on the account; the bucket is created once, by the owner:
+
+```sh
+cd backend && ../frontend/node_modules/.bin/wrangler r2 bucket create graph-notes
+```
+
+Leave it private: no public access, no `r2.dev` URL, no custom domain. The Worker
+is the only way in. `wrangler deploy` refuses a Worker bound to a bucket that does
+not exist, so create it before the first deploy of a Worker carrying the binding.
+The expected cost is $0 a month within R2's free tier (10 GB-month of storage, 1
+million Class A and 10 million Class B operations a month; egress and deletes are
+free).
+
 ## C. (no Worker secrets)
 
 There is still no secret to set. Access authenticates every private API request
@@ -151,7 +172,9 @@ signed by a key from `https://shiny-moon-6b37.cloudflareaccess.com/cdn-cgi/acces
 issued by that team, for the `/graph` application's audience, not expired, naming
 an email). That email, lowercased, is the owner whose graphs it may see and change.
 Writes (`POST`, `PUT`, `DELETE`) must also come from the site's own `Origin` with
-the `X-Graph-Notes` header and a JSON body (cross-site request forgery).
+the `X-Graph-Notes` header and a JSON body (cross-site request forgery); the
+picture upload (`POST /graph/api/graphs/<slug>/images`) sends the file itself, with
+its `image/*` type, and the same header and `Origin`.
 
 - `ACCESS_TEAM_DOMAIN` is a plain var in `backend/wrangler.jsonc`.
 - `ACCESS_AUD`, the audience tag of the application that guards the sign-in page and
@@ -183,6 +206,9 @@ secrets:
   existing token: My Profile → API Tokens → Edit on that token → Add more →
   Account / the permission / Read → Continue to summary → Update token. The
   token value does not change, so the GitHub secret stays as it is.
+  Whether deploying a Worker bound to an R2 bucket also needs **Account · Workers
+  R2 Storage · Edit** is not documented: if the first deploy with the `IMAGES`
+  binding fails on permissions, add it the same way.
 - `CLOUDFLARE_ACCOUNT_ID`.
 
 **The shared site theme: site-shell.** The frontend Worker binds the Worker
@@ -237,6 +263,14 @@ before the Worker step. A database the v1 app never filled passes.
   Make it public there: it is labelled **Public**, ⋯ → History shows "Made
   public", and signed out the public graphs list it: at `/graph/` after §A.7, at
   `/graph/public` before it.
+- **Pictures** (once the bucket exists, §B.2): in Edit mode, drop a phone photo on
+  a note; it shows on the card, and ⋯ → Images lists it. Make the graph public: signed
+  out, the picture shows on the card; an image in the library but on no card answers
+  404 at `/graph/api/public/graphs/<slug>/images/<file>`. While uploading a large
+  file, `npx wrangler tail graph-notes-backend` shows the request's `cpuTime`: it
+  must stay under the Free plan's 10 ms (the Worker passes the body to R2 as a
+  stream and never reads it; Phase 0 could not measure CPU time locally). ⋯ →
+  Images → Delete… removes it from its cards and from the bucket.
 - `https://akshayprabhakant.com/quiz` and `/chat-archives` still work (routes untouched).
 - **iPhone (Safari):** open `/graph`, sign in, Share → Add to Home Screen. Open
   from the home screen; wait for "✓ Offline ready". Turn on Airplane Mode, force-quit,
@@ -290,7 +324,12 @@ Git no longer holds the graphs, so D1 keeps their history itself:
   ../frontend/node_modules/.bin/wrangler d1 time-travel restore graph-notes --timestamp=<RFC3339 or unix>
   ```
   This needs a token with D1 Edit, run by hand; it rewinds every graph, so prefer
-  the in-app history for one graph.
+  the in-app history for one graph. Time Travel does not bring back images: R2 is
+  not rewound, so a rewind past a Delete image or a Delete forever brings back rows
+  whose pictures are gone, and those show "Image removed".
+- **A deleted picture.** ⋯ → Images → **Delete…** (or Delete image… in a note's
+  panel) is confirmed and cannot be undone: the file leaves the bucket at once.
+  Older versions keep their line for it and show "Image removed".
 - **An offline copy.** ⋯ → Download for Obsidian is a full export of every live
   graph (the `.canvas` files as stored).
 
@@ -317,6 +356,14 @@ starts a purge. The 30 days count from when the graph last entered the trash.
   Trigger Events, [Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/)).
 - **A run that fails** changes nothing (the removal is one transaction) and the
   next day's run tries again.
+- **Pictures.** Removing a graph for good (here or by Delete forever) also removes
+  its library rows and queues its bucket folder in `pending_deletes`, in the same
+  transaction; only files uploaded before that moment go, so a new graph reusing
+  the address keeps its own. After the purge, the run finishes every queued bucket
+  delete it can within the run's 50 subrequests (a folder of 1,000 pictures takes
+  2), and prints `pending deletes: finished <n>, deleted <m> objects`. Anything left,
+  or a delete R2 refused earlier (Delete image, Delete forever), is retried the next
+  day; nothing serves a picture whose row is gone meanwhile.
 - **Trying it locally.** `uv run pywrangler dev` with a local D1 (README, Local
   development), then `curl "http://localhost:8787/cdn-cgi/local/scheduled"`.
   Never against the production database.

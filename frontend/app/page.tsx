@@ -7,9 +7,17 @@
  * reading, then the fresh one.
  *
  * Online, the graph can be edited (Edit), and the ⋯ menu makes, renames and
- * deletes graphs, shows a graph's history and the trash (restore a graph, or
- * delete it forever), and downloads every graph for Obsidian. Offline, it is the
- * read-only viewer it always was.
+ * deletes graphs, shows a graph's history, its image library and the trash
+ * (restore a graph, or delete it forever), and downloads every graph for
+ * Obsidian. Offline, it is the read-only viewer it always was.
+ *
+ * Pictures go into the graph's image library (lib/images.ts) from the Images panel,
+ * or straight onto a note: dropped or pasted onto it, or ＋ Upload… in the inspector.
+ * The note's text changes only once the upload has succeeded (one undo step, and an
+ * empty note takes the picture's shape), so autosave never saves a line pointing at
+ * bytes that do not exist. Text pasted from another graph has its pictures copied
+ * into this graph's library first. Delete image is the one irreversible step: it
+ * needs saved changes, and the editor then takes the version it wrote.
  *
  * Signed out (the list's first answer is Access turning the reader away), it is the
  * public gallery instead (components/PublicGallery.tsx), with Sign in: once the owner
@@ -22,19 +30,22 @@
 import { ReactFlowProvider } from '@xyflow/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { NewGraphDialog, RenameDialog, TrashDialog, VisibilityDialog } from '@/components/Dialogs';
+import { DeleteImageDialog, NewGraphDialog, RenameDialog, TrashDialog, VisibilityDialog } from '@/components/Dialogs';
 import { EditToolbar, VisibilityIcon } from '@/components/EditToolbar';
-import { GraphView, type Rect, type Selection } from '@/components/GraphView';
-import { NoteMarkdown } from '@/components/ImageViewer';
-import { Inspector } from '@/components/Inspector';
-import { HistoryPanel, TrashPanel, when } from '@/components/Panels';
+import { CardStates, GraphView, type CardState, type Rect, type Selection } from '@/components/GraphView';
+import { ImageSource, NoteMarkdown } from '@/components/ImageViewer';
+import { Inspector, type NoteImages } from '@/components/Inspector';
+import { HistoryPanel, ImagesPanel, TrashPanel, when, type UploadRow } from '@/components/Panels';
 import { PublicGallery, signInUrl } from '@/components/PublicGallery';
 import { useEditor } from '@/components/useEditor';
 import {
+  copyImages,
   createGraph,
   deleteGraphForever,
+  deleteImage,
   downloadExport,
   getVersion,
+  listImages,
   restoreVersion,
   setVisibility,
   trashGraph,
@@ -42,10 +53,26 @@ import {
   versionNumber,
   type VersionDoc,
 } from '@/lib/api';
-import { addEdge, addNode, freeSpot, NEW_CARDS, newCard, newId, patchEdge, patchNode, placeNodes, removeItems, type NewCard, type Patch } from '@/lib/canvas';
+import { addEdge, addNode, freeSpot, NEW_CARDS, newCard, newId, patchEdge, patchNode, placeNodes, removeItems, splitTags, type CanvasDoc, type NewCard, type Patch } from '@/lib/canvas';
 import { isDirty } from '@/lib/editor';
-import { clustersByNode, hiddenNodeIds, type GraphSummary, type Side } from '@/lib/graph';
+import { clustersByNode, hiddenNodeIds, noteTitle, type GraphSummary, type Side } from '@/lib/graph';
 import {
+  cardLabel,
+  fittedHeight,
+  foreignImages,
+  imageLine,
+  imagePath,
+  imagesIn,
+  insertImageLine,
+  ownImageUrl,
+  rewriteImages,
+  usage,
+  withoutImage,
+  type LibraryImage,
+} from '@/lib/images';
+import { naturalSize, prepareImage, uploadImage, uploadProblem } from '@/lib/imageUpload';
+import {
+  API_BASE,
   cacheGraph,
   dropCachedGraph,
   fetchFresh,
@@ -70,7 +97,11 @@ const SITE_PATH_FALLBACK = { __html: '' };
 const NO_SELECTION: Selection = { nodes: [], edges: [] };
 
 type Sync = 'loading' | 'fresh' | Exclude<Fresh<unknown>['kind'], 'ok'>;
-type Panel = 'clusters' | 'history' | 'trash' | null;
+type Panel = 'clusters' | 'history' | 'trash' | 'images' | null;
+/** Where an upload's picture goes once it is in the library: a note (at `caret` if its text is still
+ *  `text`), a new note centred at `at`, or nowhere but the library. */
+type UploadTarget = { kind: 'note'; note: string; caret: number | null; text: string } | { kind: 'new'; at: { x: number; y: number } } | { kind: 'library' };
+type Upload = UploadRow & { slug: string; target: UploadTarget; preview?: string; abort?: () => void };
 type Dialog = 'new' | 'rename' | 'trash' | 'visibility' | null;
 type Notice = { text: string; trashed?: string } | null; // trashed: the slug Undo brings back
 
@@ -111,6 +142,19 @@ function formatDate(iso: string | undefined): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 }
+
+/** The middle of the canvas on screen, in flow units (React Flow's viewport transform). */
+function viewCentre(): { x: number; y: number } {
+  const pane = document.querySelector('.react-flow')?.getBoundingClientRect();
+  const m = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)\s*scale\(([-\d.]+)\)/.exec(
+    (document.querySelector('.react-flow__viewport') as HTMLElement | null)?.style.transform ?? '',
+  );
+  if (!pane || !m) return { x: 0, y: 0 };
+  const [x, y, zoom] = [Number(m[1]), Number(m[2]), Number(m[3]) || 1];
+  return { x: (pane.width / 2 - x) / zoom, y: (pane.height / 2 - y) / zoom };
+}
+
+let uploadCount = 0;
 
 function useOnline(): boolean {
   const [online, setOnline] = useState(true);
@@ -172,6 +216,18 @@ export default function Page() {
   }, [showInList]);
   const ed = useEditor(data, onSaved);
   const editor = ed.editor && ed.editor.slug === slug ? ed.editor : null;
+  const editorNow = useRef(editor);
+  editorNow.current = editor;
+  // The graph's image library (owner only), loaded when the panel, the editor or a history preview needs it.
+  const [library, setLibrary] = useState<{ slug: string; images: LibraryImage[] } | null>(null);
+  const [libraryProblem, setLibraryProblem] = useState<string | null>(null);
+  const libraryNow = useRef(library);
+  libraryNow.current = library;
+  const [uploads, setUploads] = useState<Upload[]>([]);
+  const [copying, setCopying] = useState<{ note: string | null; text: string } | null>(null);
+  const [deletingImage, setDeletingImage] = useState<{ image: LibraryImage; notice?: string } | null>(null);
+  // Pictures deleted in this tab, by `slug/file`: the page may still hold them in memory.
+  const [removedHere, setRemovedHere] = useState<ReadonlySet<string>>(new Set());
 
   useEffect(() => {
     if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
@@ -547,6 +603,171 @@ export default function Page() {
     return null;
   };
 
+  // ── images ───────────────────────────────────────────────────────────────
+  const loadLibrary = useCallback(async (which: string) => {
+    const res = await listImages(which);
+    if (res.kind === 'ok') {
+      setLibrary({ slug: which, images: res.data.images });
+      setLibraryProblem(null);
+    } else
+      setLibraryProblem(
+        res.kind === 'offline' ? 'Offline: the images need a connection.' : res.kind === 'signin' ? 'Sign in to see the images.' : 'Could not load the images.',
+      );
+  }, []);
+
+  const changeUpload = (id: string, change: Partial<Upload>) => setUploads((all) => all.map((u) => (u.id === id ? { ...u, ...change } : u)));
+  const dropUpload = (id: string) =>
+    setUploads((all) => {
+      const gone = all.find((u) => u.id === id);
+      if (gone?.preview) URL.revokeObjectURL(gone.preview);
+      gone?.abort?.();
+      return all.filter((u) => u.id !== id);
+    });
+
+  /** Puts a library picture where its upload was headed: one undo step; an empty note takes its shape. */
+  const placeImage = (image: LibraryImage, target: UploadTarget, size: { width: number; height: number } | null, into: string) => {
+    if (target.kind === 'library' || into !== slugNow.current || !editorNow.current) return;
+    const line = imageLine(image.name, image.path);
+    const shape = size ?? (image.width && image.height ? { width: image.width, height: image.height } : null);
+    if (target.kind === 'note') {
+      edit((doc) => {
+        const node = doc.nodes?.find((n) => n.id === target.note);
+        if (!node || node.type !== 'text') return doc;
+        const text = typeof node.text === 'string' ? node.text : '';
+        const next = insertImageLine(text, line, text === target.text ? target.caret : null).text;
+        const empty = !splitTags(text).body.trim();
+        return patchNode(doc, node.id, empty && shape ? { text: next, height: fittedHeight(node.width, shape) } : { text: next });
+      });
+      return;
+    }
+    const id = newId(editorNow.current.doc);
+    const width = NEW_CARDS.text.width;
+    const height = shape ? fittedHeight(width, shape) : NEW_CARDS.text.height;
+    edit((doc) => addNode(doc, { ...newCard('text', id, { x: Math.round(target.at.x - width / 2), y: Math.round(target.at.y - height / 2) }), text: line, height }));
+    setSelection({ nodes: [id], edges: [] });
+  };
+
+  /** Uploads `files` into this graph's library, one at a time, then places each where `target` says. */
+  const addFiles = async (files: File[], target: UploadTarget) => {
+    const into = slug;
+    if (!into) return;
+    for (const file of files) {
+      const id = `upload-${++uploadCount}`;
+      setUploads((all) => [...all, { id, slug: into, target, name: file.name || 'image', bytes: file.size, progress: 0 }]);
+      const prepared = await prepareImage(file);
+      if ('error' in prepared) {
+        changeUpload(id, { error: prepared.error });
+        continue;
+      }
+      changeUpload(id, { name: prepared.name, bytes: prepared.blob.size, preview: prepared.preview, cleaned: prepared.removed });
+      const known = libraryNow.current?.slug === into ? libraryNow.current.images.find((i) => i.sha256 === prepared.sha256) : undefined;
+      let image = known;
+      if (!image) {
+        const controller = new AbortController();
+        changeUpload(id, { abort: () => controller.abort() });
+        const result = await uploadImage(prepared, into, (progress) => changeUpload(id, { progress }), controller.signal);
+        if (result.kind === 'cancelled') {
+          dropUpload(id);
+          continue;
+        }
+        if (result.kind !== 'ok') {
+          URL.revokeObjectURL(prepared.preview);
+          changeUpload(id, { error: uploadProblem(result), preview: undefined, abort: undefined });
+          continue;
+        }
+        image = result.image;
+        const added = result.image;
+        setLibrary((l) => (l && l.slug === into ? { slug: into, images: [added, ...l.images.filter((i) => i.file !== added.file)] } : l));
+      }
+      dropUpload(id);
+      placeImage(image, target, prepared.size, into);
+    }
+  };
+
+  const textOf = (note: string) => {
+    const node = editorNow.current?.doc.nodes?.find((n) => n.id === note);
+    return typeof node?.text === 'string' ? node.text : '';
+  };
+  const uploadToNote = (note: string, files: File[], caret: number | null) => void addFiles(files, { kind: 'note', note, caret, text: textOf(note) });
+
+  /** "Add to note" from the library: the picture's drawn size first, for an empty note's shape. */
+  const addFromLibrary = async (image: LibraryImage, note: string) => {
+    if (!slug) return;
+    const size = await naturalSize(ownImageUrl(slug, image.file, API_BASE));
+    placeImage(image, { kind: 'note', note, caret: null, text: textOf(note) }, size, slug);
+  };
+
+  /**
+   * Text pasted into a note from another graph: its pictures are copied into this graph's library and
+   * the paths rewritten before anything is pasted. A picture that cannot be copied (deleted, or someone
+   * else's that is no longer public) is left out, and a notice names it. Offline, nothing is pasted.
+   */
+  const pasteFromGraphs = async (text: string, note: string | null): Promise<string | null> => {
+    if (!slug) return null;
+    const foreign = foreignImages(text, slug);
+    const sources = Object.keys(foreign);
+    const count = Object.values(foreign).flat().length;
+    const source = list.find((g) => g.slug === sources[0])?.title ?? sources[0];
+    if (!online) {
+      setNotice({ text: `Offline: nothing was pasted. Copying ${count === 1 ? 'its image' : 'its images'} needs a connection.` });
+      return null;
+    }
+    setCopying({ note, text: `Copying ${count} image${count === 1 ? '' : 's'} from ${sources.length === 1 ? source : `${sources.length} graphs`}…` });
+    const paths: Record<string, string> = {};
+    const missing: { slug: string; file: string }[] = [];
+    for (const [from, files] of Object.entries(foreign)) {
+      for (let i = 0; i < files.length; i += 15) {
+        const res = await copyImages(slug, from, files.slice(i, i + 15));
+        if (res.kind !== 'ok') {
+          setCopying(null);
+          setNotice({ text: res.kind === 'offline' ? 'Offline: nothing was pasted. Copying images needs a connection.' : `Nothing was pasted: ${res.kind === 'error' ? res.message : 'sign in again first'}.` });
+          return null;
+        }
+        for (const [file, path] of Object.entries(res.data.copied)) paths[imagePath(from, file)] = path;
+        missing.push(...res.data.unavailable.map((file) => ({ slug: from, file })));
+      }
+    }
+    setCopying(null);
+    await loadLibrary(slug); // before the lines go in, so the inspector knows their pictures
+    let pasted = rewriteImages(text, paths);
+    for (const m of missing) pasted = withoutImage(pasted, m.slug, m.file);
+    if (missing.length) {
+      const names = missing.map((m) => imagesIn(text).find((i) => i.slug === m.slug && i.file === m.file)?.alt || m.file);
+      setNotice({ text: `Pasted without ${names.join(', ')}: not available (deleted, or no longer public).` });
+    }
+    return pasted;
+  };
+
+  /** Takes the graph's newest version from the server into the editor (after Delete image, or its 409). */
+  const reloadGraph = async () => {
+    if (!slug) return;
+    const fresh = await fetchFresh<GraphResponse>(graphUrl(slug));
+    if (fresh.kind !== 'ok') return;
+    setData(fresh.data);
+    showInList(fresh.data);
+    ed.reset(fresh.data);
+    void cacheGraph(fresh.data);
+  };
+
+  /** Delete image, already confirmed. A stale confirm (409) reloads the graph and keeps the dialog open
+   *  with its current cards; an image already gone just leaves the library. */
+  const confirmDeleteImage = async (image: LibraryImage): Promise<string | null> => {
+    if (!slug || !editor) return null;
+    const res = await deleteImage(slug, image.file, editor.base);
+    if (res.kind === 'conflict') {
+      await reloadGraph();
+      setDeletingImage({ image, notice: 'The graph changed since this was opened. These are the cards that show the image now.' });
+      return 'Not deleted yet: check the cards above, then delete again.';
+    }
+    const gone = res.kind === 'ok' || (res.kind === 'error' && res.status === 404);
+    if (!gone) return res.kind === 'error' ? res.message : res.kind === 'offline' ? 'Offline: try again when connected.' : 'Sign in again first.';
+    setLibrary((l) => (l && l.slug === slug ? { slug, images: l.images.filter((i) => i.file !== image.file) } : l));
+    setRemovedHere((all) => new Set([...all, `${slug}/${image.file}`]));
+    if (res.kind === 'ok' && res.data.removed_from.length) await reloadGraph();
+    setNotice({ text: `Deleted “${image.name}” for good.` });
+    return null;
+  };
+
   const leave = async () => {
     if (!mayDiscard('signing out discards them. Sign out anyway?')) return;
     ed.allowLeaving();
@@ -573,6 +794,82 @@ export default function Page() {
   const writable = online && sync === 'fresh';
   const title = editor?.title ?? data?.title ?? '';
   const showInspector = editing && panel === null && (selection.nodes.length > 0 || selection.edges.length > 0) && editor !== null;
+
+  // The library, for the panel, the inspector (a note's pictures) and a history preview's count.
+  const libraryWanted = mine && writable && !!slug && data?.slug === slug && (editing || panel === 'images' || preview !== null);
+  useEffect(() => {
+    if (libraryWanted && slug) void loadLibrary(slug);
+  }, [libraryWanted, slug, loadLibrary]);
+  const images = library && library.slug === slug ? library.images : null;
+  const byFile = useMemo(() => (images ? new Map(images.map((i) => [i.file, i])) : null), [images]);
+  const shownDoc: CanvasDoc | null = editor?.doc ?? (data && data.slug === slug ? data.canvas : null);
+  const imageUse = useMemo(() => usage(shownDoc, slug ?? ''), [shownDoc, slug]);
+  const cardTitle = useCallback(
+    (id: string) => {
+      const node = graph?.nodes.find((n) => n.id === id);
+      return node?.type === 'text' ? cardLabel(node.text ?? '') : node ? noteTitle(node) : '';
+    },
+    [graph],
+  );
+  const deleteBlocked = dirty ? 'Saving your changes first' : null;
+  const selectedNote =
+    editing && selection.nodes.length === 1 && selection.edges.length === 0 && editor?.doc.nodes?.find((n) => n.id === selection.nodes[0] && n.type === 'text')
+      ? selection.nodes[0]
+      : null;
+  const hereUploads = uploads.filter((u) => u.slug === slug);
+  const cardStates = useMemo(() => {
+    const states = new Map<string, CardState>();
+    for (const u of uploads) if (u.slug === slug && u.target.kind === 'note') states.set(u.target.note, { name: u.name, progress: u.progress, preview: u.preview, error: u.error });
+    if (copying?.note) states.set(copying.note, { name: '', copying: copying.text });
+    return states;
+  }, [uploads, copying, slug]);
+  const imageSource = useMemo(() => {
+    if (!graph) return null;
+    const removed = new Set([...removedHere].filter((k) => k.startsWith(`${graph.slug}/`)).map((k) => k.slice(graph.slug.length + 1)));
+    return { slug: graph.slug, mine: preview !== null || mine, at: preview?.version.n, removed };
+  }, [graph, preview, mine, removedHere]);
+  const noteImages: NoteImages | undefined =
+    selectedNote && slug
+      ? {
+          slug,
+          library: byFile,
+          uploads: hereUploads.filter((u) => u.target.kind === 'note' && u.target.note === selectedNote),
+          onUpload: (files, caret) => uploadToNote(selectedNote, files, caret),
+          onChoose: () => setPanel('images'),
+          onDelete: (image) => setDeletingImage({ image }),
+          deleteBlocked,
+          onCancel: dropUpload,
+          onDismiss: dropUpload,
+          onPasteText: (text) => pasteFromGraphs(text, selectedNote),
+        }
+      : undefined;
+  const uploading = hereUploads.filter((u) => !u.error);
+  const failed = hereUploads.filter((u) => u.error && u.target.kind !== 'note');
+  const previewDeleted =
+    preview && images ? imagesIn((preview.canvas.nodes ?? []).map((n) => (typeof n.text === 'string' ? n.text : '')).join('\n')).filter((i) => i.slug === preview.slug && !byFile?.has(i.file)).length : 0;
+
+  // Leaving while a picture is still on its way asks first, as unsaved edits do.
+  useEffect(() => {
+    if (uploading.length === 0) return;
+    const ask = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
+  }, [uploading.length]);
+
+  // A picture pasted while editing (not into a text field): onto the selected note, else a new note mid-screen.
+  useEffect(() => {
+    if (!editing) return;
+    const paste = (e: ClipboardEvent) => {
+      if (typingInField(e as unknown as KeyboardEvent)) return;
+      const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/') || !f.type);
+      if (!files.length) return;
+      e.preventDefault();
+      if (selectedNote) uploadToNote(selectedNote, files, null);
+      else void addFiles(files, { kind: 'new', at: viewCentre() });
+    };
+    window.addEventListener('paste', paste);
+    return () => window.removeEventListener('paste', paste);
+  });
 
   // The site path (site-shell fills it at the edge, see worker.js). Empty as built, so the line
   // stays hidden when site-shell is absent; graph notes is one page, so no tail crumbs. The same
@@ -638,6 +935,7 @@ export default function Page() {
                       {visibility === 'public' ? 'Make private…' : 'Make public…'}
                     </button>
                     <button role="menuitem" disabled={!writable || !slug || !mine} onClick={() => setPanel('history')}>History</button>
+                    <button role="menuitem" disabled={!writable || !slug || !mine} onClick={() => setPanel('images')}>Images</button>
                     <button role="menuitem" disabled={!writable || ownGraphs.length === 0} onClick={download}>Download for Obsidian</button>
                     <hr />
                     <button role="menuitem" disabled={!writable || !editor || !mine} onClick={() => setDialog('trash')}>Move to trash…</button>
@@ -695,6 +993,18 @@ export default function Page() {
               <button className="link" onClick={ed.retry}>Retry</button>
             </span>
           )}
+          {uploading.length > 0 && (
+            <span className="badge" role="status">
+              {uploading.length === 1 ? 'Uploading image…' : `Uploading ${uploading.length} images…`} {Math.round((uploading[0].progress ?? 0) * 100)}%
+            </span>
+          )}
+          {copying && <span className="badge" role="status">{copying.text}</span>}
+          {failed.length > 0 && (
+            <span className="badge warn">
+              ⚠ Not added: {failed[failed.length - 1].name}: {failed[failed.length - 1].error}
+              <button className="badge-close" aria-label="Dismiss" onClick={() => failed.forEach((u) => dropUpload(u.id))}>×</button>
+            </span>
+          )}
           {notice && (
             <span className="badge">
               {notice.text}
@@ -730,6 +1040,9 @@ export default function Page() {
           <div className="banner preview" role="status">
             <span>
               Viewing <strong>v{preview.version.n}</strong> from {when(preview.version.saved_at)}, as “{preview.title}”. Read-only.
+              {previewDeleted > 0 && (
+                <> {previewDeleted === 1 ? '1 image in this version has' : `${previewDeleted} images in this version have`} since been deleted.</>
+              )}
             </span>
             <span className="banner-actions">
               <button className="button primary" onClick={restorePreview} disabled={!writable || dirty}>Restore this version</button>
@@ -738,9 +1051,11 @@ export default function Page() {
           </div>
         )}
 
+        <ImageSource.Provider value={imageSource}>
         <div className={`canvas${editing ? ' is-editing' : ''}`}>
           {graph ? (
             <ReactFlowProvider>
+              <CardStates.Provider value={cardStates}>
               <GraphView
                 graph={graph}
                 doc={editor?.doc ?? null}
@@ -756,7 +1071,11 @@ export default function Page() {
                 onConnect={onConnect}
                 onDelete={onDelete}
                 onAddNote={onAddNote}
+                onDropFiles={(files, target) =>
+                  target.note ? uploadToNote(target.note, files, null) : void addFiles(files, { kind: 'new', at: target.at })
+                }
               />
+              </CardStates.Provider>
               {graph.nodes.length === 0 && !preview && (
                 <p className="canvas-hint">
                   {editing ? 'An empty graph. Add a card with ＋ Note, or double-click the canvas.' : 'An empty graph. Choose Edit to add cards.'}
@@ -830,6 +1149,25 @@ export default function Page() {
             />
           )}
           {panel === 'trash' && <TrashPanel onRestore={restoreFromTrash} onDeleteForever={deleteForever} onClose={() => setPanel(null)} />}
+          {panel === 'images' && slug && (
+            <ImagesPanel
+              slug={slug}
+              images={images}
+              problem={libraryProblem}
+              usage={imageUse}
+              cardTitle={cardTitle}
+              publicGraph={visibility === 'public'}
+              uploads={hereUploads.filter((u) => u.target.kind === 'library')}
+              onAdd={selectedNote ? (image) => void addFromLibrary(image, selectedNote) : null}
+              addTo={selectedNote ? cardTitle(selectedNote) : null}
+              onUpload={(files) => void addFiles(files, { kind: 'library' })}
+              onCancel={dropUpload}
+              onDismiss={dropUpload}
+              onDelete={(image) => setDeletingImage({ image })}
+              deleteBlocked={deleteBlocked}
+              onClose={() => setPanel(null)}
+            />
+          )}
           {showInspector && editor && (
             <Inspector
               doc={editor.doc}
@@ -838,6 +1176,7 @@ export default function Page() {
               onEdge={(id, patch, key) => edit((doc) => patchEdge(doc, id, patch), key)}
               onDelete={() => onDelete(selection.nodes, selection.edges)}
               onClose={() => setSelection(NO_SELECTION)}
+              images={noteImages}
             />
           )}
         </div>
@@ -861,8 +1200,22 @@ export default function Page() {
             </div>
           </section>
         )}
+        </ImageSource.Provider>
       </div>
 
+      {deletingImage && slug && (
+        <DeleteImageDialog
+          key={`${deletingImage.image.file}-${deletingImage.notice ?? ''}`}
+          image={deletingImage.image}
+          thumb={ownImageUrl(slug, deletingImage.image.file, API_BASE)}
+          graphTitle={title}
+          cards={(imageUse.get(deletingImage.image.file) ?? []).map((id) => cardTitle(id) || 'Untitled note')}
+          publicGraph={visibility === 'public'}
+          notice={deletingImage.notice}
+          onDelete={() => confirmDeleteImage(deletingImage.image)}
+          onClose={() => setDeletingImage(null)}
+        />
+      )}
       {dialog === 'new' && <NewGraphDialog onCreate={create} onClose={() => setDialog(null)} />}
       {dialog === 'rename' && <RenameDialog current={title} onRename={rename} onClose={() => setDialog(null)} />}
       {dialog === 'trash' && <TrashDialog title={title} onTrash={trash} onClose={() => setDialog(null)} />}

@@ -19,7 +19,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { VisibilityIcon } from '@/components/EditToolbar';
 import { GraphView, type Selection } from '@/components/GraphView';
-import { NoteMarkdown } from '@/components/ImageViewer';
+import { ImageSource, NoteMarkdown } from '@/components/ImageViewer';
 import { clustersByNode, hiddenNodeIds, type GraphSummary } from '@/lib/graph';
 import { publicGraphUrl, publicGraphsUrl, toGraph, type GraphResponse } from '@/lib/graphData';
 
@@ -116,9 +116,12 @@ export function PublicGallery() {
     [],
   );
   const note = drawn?.nodes.find((n) => n.id === openNote) ?? null;
+  // A public graph's pictures come from the public route: only those its current cards show.
+  const imageSource = useMemo(() => (drawn ? { slug: drawn.slug, mine: false } : null), [drawn]);
   const graphs = list.kind === 'ok' ? list.data : [];
 
   return (
+    <ImageSource.Provider value={imageSource}>
     <div className="stage">
       <header className="bar">
         {slug ? (
@@ -232,5 +235,6 @@ export function PublicGallery() {
         </section>
       )}
     </div>
+    </ImageSource.Provider>
   );
 }

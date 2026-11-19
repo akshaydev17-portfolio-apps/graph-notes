@@ -1,12 +1,14 @@
 'use client';
 
 /**
- * The graph menu's dialogs (new graph, rename, move to trash, visibility) and the
- * trash's Delete forever. Native <dialog> (focus trapped, Escape closes), one at a time.
+ * The graph menu's dialogs (new graph, rename, move to trash, visibility), the
+ * trash's Delete forever and the image library's Delete image. Native <dialog>
+ * (focus trapped, Escape closes), one at a time.
  */
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 
 import { slugFor, TRASH_DAYS } from '@/lib/api';
+import { describeImage, type LibraryImage } from '@/lib/images';
 
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -118,14 +120,14 @@ export function TrashDialog({ title, onTrash, onClose }: { title: string; onTras
 }
 
 /** The one action here that cannot be undone, so Cancel has the focus and the button says what it does. */
-export function DeleteForeverDialog({ title, slug, onDelete, onClose }: { title: string; slug: string; onDelete: () => Promise<string | null>; onClose: () => void }) {
+export function DeleteForeverDialog({ title, slug, images = 0, onDelete, onClose }: { title: string; slug: string; images?: number; onDelete: () => Promise<string | null>; onClose: () => void }) {
   const { busy, error, submit } = useSubmit(onDelete, onClose);
   return (
     <Modal title="Delete forever" onClose={onClose}>
       <form onSubmit={submit}>
         <p>
-          Delete <strong>{title}</strong> and its whole history for good? Its address, <code>{slug}</code>, becomes free for a
-          new graph.
+          Delete <strong>{title}</strong>, its whole history{images > 0 ? <> and its {images} image{images === 1 ? '' : 's'}</> : null} for good? Its
+          address, <code>{slug}</code>, becomes free for a new graph.
         </p>
         <p>
           <strong>This cannot be undone.</strong>
@@ -172,6 +174,78 @@ export function VisibilityDialog({
         <div className="modal-actions">
           <button type="button" className="button" onClick={onClose}>Cancel</button>
           <button className="button primary" autoFocus disabled={busy}>{making === 'public' ? 'Make public' : 'Make private'}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+/**
+ * Delete image: the one way an image leaves a graph's library, and it cannot be undone. It names every
+ * card that shows the image (they lose it, as one new version), so Cancel has the focus.
+ */
+export function DeleteImageDialog({
+  image,
+  thumb,
+  graphTitle,
+  cards,
+  publicGraph,
+  notice,
+  onDelete,
+  onClose,
+}: {
+  image: LibraryImage;
+  thumb: string;
+  graphTitle: string;
+  cards: string[];
+  publicGraph: boolean;
+  /** Said first when the dialog was rebuilt because the graph moved on. */
+  notice?: string;
+  onDelete: () => Promise<string | null>;
+  onClose: () => void;
+}) {
+  const { busy, error, submit } = useSubmit(onDelete, onClose);
+  return (
+    <Modal title="Delete image" onClose={onClose}>
+      <form onSubmit={submit}>
+        {notice && <p className="form-notice">{notice}</p>}
+        <div className="delete-image-what">
+          <img src={thumb} alt="" />
+          <span>
+            <strong>{image.name}</strong>
+            <span className="muted small-print">{describeImage(image)}</span>
+          </span>
+        </div>
+        {cards.length > 0 ? (
+          <>
+            <p>
+              Delete it from <strong>{graphTitle}</strong> for good? It is on {cards.length} card{cards.length === 1 ? '' : 's'}, and will be
+              removed from {cards.length === 1 ? 'it' : 'them'}:
+            </p>
+            <ul className="delete-image-cards">
+              {cards.map((title, i) => (
+                <li key={i}><strong>{title}</strong></li>
+              ))}
+            </ul>
+            <p className="muted small-print">
+              Older versions in History will show &ldquo;Image removed&rdquo;.{publicGraph ? ' It leaves the public page at once.' : ''}
+            </p>
+          </>
+        ) : (
+          <>
+            <p>
+              Delete it from <strong>{graphTitle}</strong> for good? It isn&rsquo;t on any card.
+            </p>
+            <p className="muted small-print">Older versions in History that show it will show &ldquo;Image removed&rdquo;.</p>
+          </>
+        )}
+        <p>
+          <strong>This cannot be undone.</strong>
+        </p>
+        {error && <p className="form-error">{error}</p>}
+        <div className="modal-actions">
+          <button type="button" className="button" autoFocus onClick={onClose}>Cancel</button>
+          <button className="button danger" disabled={busy}>{busy ? 'Deleting…' : 'Delete image'}</button>
         </div>
       </form>
     </Modal>

@@ -5,13 +5,39 @@
  * Advanced Canvas's own vocabulary so Obsidian draws what this app drew. A value
  * the controls do not offer (say a "diamond" shape) is shown as it is and kept
  * unless that control is changed.
+ *
+ * A note's pictures are listed under its text (Images · in this note): Remove from note
+ * is an ordinary, undoable text edit that keeps the image in the graph's library;
+ * Delete image… is the library's irreversible delete. ＋ Upload… (and a file pasted into
+ * the text) adds a picture at the caret; text pasted from another graph has its pictures
+ * copied into this graph first (`images.onPasteText`).
  */
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ClipboardEvent, type ReactNode } from 'react';
 
+import { PickImages, UploadLine, type UploadRow } from '@/components/Panels';
 import { cleanTags, joinTags, splitTags, stylePatch, type CanvasDoc, type CanvasEdge, type CanvasNode, type Patch } from '@/lib/canvas';
 import { canvasColor } from '@/lib/graph';
+import { API_BASE } from '@/lib/graphData';
+import { describeImage, foreignImages, imagesIn, ownImageUrl, withoutImage, type LibraryImage } from '@/lib/images';
 
 import type { Selection } from './GraphView';
+
+/** The selected note's pictures and what can be done with them (the page owns the library and uploads). */
+export type NoteImages = {
+  slug: string;
+  /** The library by file, or null while it has not loaded. */
+  library: Map<string, LibraryImage> | null;
+  uploads: UploadRow[];
+  onUpload: (files: File[], caret: number | null) => void;
+  onChoose: () => void;
+  onDelete: (image: LibraryImage) => void;
+  /** Why Delete image is not offered right now (unsaved changes), or null. */
+  deleteBlocked: string | null;
+  onCancel: (id: string) => void;
+  onDismiss: (id: string) => void;
+  /** Text pasted from another graph, with its pictures copied here and paths rewritten; null pastes nothing. */
+  onPasteText: (text: string) => Promise<string | null>;
+};
 
 type Choice = [value: string, label: string];
 
@@ -32,9 +58,10 @@ type Props = {
   onEdge: (id: string, patch: Patch, key?: string) => void;
   onDelete: () => void;
   onClose: () => void;
+  images?: NoteImages;
 };
 
-export function Inspector({ doc, selection, onNode, onEdge, onDelete, onClose }: Props) {
+export function Inspector({ doc, selection, onNode, onEdge, onDelete, onClose, images }: Props) {
   const count = selection.nodes.length + selection.edges.length;
   const node = selection.nodes.length === 1 && count === 1 ? doc.nodes?.find((n) => n.id === selection.nodes[0]) : undefined;
   const edge = selection.edges.length === 1 && count === 1 ? doc.edges?.find((e) => e.id === selection.edges[0]) : undefined;
@@ -45,7 +72,7 @@ export function Inspector({ doc, selection, onNode, onEdge, onDelete, onClose }:
         <h2>{title}</h2>
         <button className="icon-button" onClick={onClose} aria-label="Close">×</button>
       </header>
-      {node && <NodeFields key={node.id} node={node} onChange={(p, k) => onNode(node.id, p, k)} />}
+      {node && <NodeFields key={node.id} node={node} images={images} onChange={(p, k) => onNode(node.id, p, k)} />}
       {edge && <EdgeFields key={edge.id} edge={edge} onChange={(p, k) => onEdge(edge.id, p, k)} />}
       {!node && !edge && (
         <p className="muted">
@@ -60,7 +87,7 @@ export function Inspector({ doc, selection, onNode, onEdge, onDelete, onClose }:
   );
 }
 
-function NodeFields({ node, onChange }: { node: CanvasNode; onChange: (patch: Patch, key?: string) => void }) {
+function NodeFields({ node, images, onChange }: { node: CanvasNode; images?: NoteImages; onChange: (patch: Patch, key?: string) => void }) {
   const style = (node.styleAttributes ?? {}) as Record<string, unknown>;
   const setStyle = (key: string, value: string, fallback: string) => onChange(stylePatch(node, { [key]: value === fallback ? undefined : value }));
   const text = typeof node.text === 'string' ? node.text : '';
@@ -76,19 +103,53 @@ function NodeFields({ node, onChange }: { node: CanvasNode; onChange: (patch: Pa
     setParts({ text: written, body: next.body, tags });
     onChange({ text: written }, key);
   };
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  const latest = useRef(current);
+  latest.current = current;
+  // Where the caret was last in the text, if it has been there: ＋ Upload… adds the picture there.
+  const lastCaret = useRef<number | null>(null);
+  const caret = () => lastCaret.current;
+  const onPaste = async (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!images) return;
+    const files = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/') || !f.type);
+    if (files.length) {
+      e.preventDefault();
+      images.onUpload(files, e.currentTarget.selectionStart);
+      return;
+    }
+    const text = e.clipboardData.getData('text/plain');
+    if (!text || Object.keys(foreignImages(text, images.slug)).length === 0) return;
+    e.preventDefault();
+    const [start, end] = [e.currentTarget.selectionStart, e.currentTarget.selectionEnd];
+    const pasted = await images.onPasteText(text);
+    if (pasted === null) return;
+    const body = latest.current.body;
+    write({ body: body.slice(0, start) + pasted + body.slice(Math.min(end, body.length)), tags: latest.current.tags });
+  };
   return (
     <>
       {node.type === 'text' && (
         <>
           <Field label="Note" hint="Markdown">
             <textarea
+              ref={textarea}
               className="input"
               rows={8}
               value={current.body}
               autoFocus={!current.body}
+              onPaste={onPaste}
+              onSelect={(e) => (lastCaret.current = e.currentTarget.selectionStart)}
               onChange={(e) => write({ body: e.target.value, tags: current.tags }, `text:${node.id}`)}
             />
           </Field>
+          {images && (
+            <NoteImagesField
+              body={current.body}
+              images={images}
+              onRemove={(slug, file) => write({ body: withoutImage(latest.current.body, slug, file), tags: latest.current.tags })}
+              caret={caret}
+            />
+          )}
           <Field label="Clusters" group>
             <TagInput tags={current.tags} onChange={(tags) => write({ body: current.body, tags })} />
           </Field>
@@ -174,6 +235,59 @@ function EdgeFields({ edge, onChange }: { edge: CanvasEdge; onChange: (patch: Pa
 }
 
 const str = (value: unknown, fallback: string) => (typeof value === 'string' ? value : fallback);
+
+/** Images · in this note: one row per picture the note shows, then its uploads, then the ways to add one. */
+function NoteImagesField({ body, images, onRemove, caret }: { body: string; images: NoteImages; onRemove: (slug: string, file: string) => void; caret: () => number | null }) {
+  const shown = imagesIn(body);
+  return (
+    <div className="field" role="group" aria-label="Images in this note">
+      <span className="field-label">Images · in this note</span>
+      {(shown.length > 0 || images.uploads.length > 0) && (
+        <ul className="image-list note-images">
+          {shown.map(({ slug, file, alt }) => {
+            const entry = slug === images.slug ? images.library?.get(file) : undefined;
+            const gone = slug !== images.slug ? 'Not in this graph’s images' : images.library && !entry ? 'Deleted from this graph’s images' : null;
+            return (
+              <li key={`${slug}/${file}`} className={`image-row${gone ? ' gone' : ''}`}>
+                {!gone && <img className="image-thumb" src={ownImageUrl(images.slug, file, API_BASE)} alt="" loading="lazy" />}
+                <span className="image-what">
+                  <strong className="image-name">{entry?.name ?? (alt || file)}</strong>
+                  <span className="small-print muted">{gone ?? (entry ? describeImage(entry) : ' ')}</span>
+                  <span className="image-actions">
+                    <button className="link" onClick={() => onRemove(slug, file)}>{gone ? 'Remove line' : 'Remove from note'}</button>
+                    {entry && (
+                      <button className="link danger-link" disabled={images.deleteBlocked !== null} title={images.deleteBlocked ?? undefined} onClick={() => images.onDelete(entry)}>
+                        Delete image…
+                      </button>
+                    )}
+                  </span>
+                  {!gone && <span className="small-print muted">Removing keeps it in this graph&rsquo;s images</span>}
+                </span>
+              </li>
+            );
+          })}
+          {images.uploads.map((row) => (
+            <UploadLine
+              key={row.id}
+              row={row}
+              onCancel={() => images.onCancel(row.id)}
+              onDismiss={() => images.onDismiss(row.id)}
+              onRetry={() => {
+                images.onDismiss(row.id);
+                document.querySelector<HTMLButtonElement>('.note-images-add .upload-pick')?.click();
+              }}
+            />
+          ))}
+        </ul>
+      )}
+      <div className="note-images-add">
+        <PickImages label="＋ Upload…" className="button upload-pick" onPick={(files) => images.onUpload(files, caret())} />
+        <button className="button" onClick={images.onChoose}>Choose from this graph…</button>
+      </div>
+      <span className="small-print muted">Uploads go into this graph&rsquo;s images · or drop or paste onto the card</span>
+    </div>
+  );
+}
 
 /** A labelled control; `group` for several controls (swatches, chips), which a <label> must not wrap. */
 function Field({ label, hint, group, children }: { label: string; hint?: string; group?: boolean; children: ReactNode }) {
