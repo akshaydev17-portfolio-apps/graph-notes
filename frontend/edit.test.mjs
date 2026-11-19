@@ -1173,6 +1173,72 @@ test('a note\'s pictures shrink to fit its card and its note sheet, keeping thei
   assert.deepEqual([...app.errors, ...phone.errors], []);
 });
 
+/** Saves a note far longer than the sheet, its title a full line, into the example graph and reloads.
+ *  Returns its id. */
+async function addLongNote({ page, stored, saveElsewhere }) {
+  const doc = await stored('example');
+  const para = (n) => `Paragraph ${n}. ` + 'The note goes on, so the sheet scrolls to reach its end. '.repeat(6);
+  const note = {
+    id: 'long-note', type: 'text', x: -800, y: -60, width: 260, height: 200,
+    text: ['# A title long enough to run the whole width of the sheet', ...[1, 2, 3, 4, 5, 6, 7, 8].map(para), 'The last line.'].join('\n\n'),
+  };
+  const saved = await saveElsewhere('example', { base: doc.version.n, canvas: { ...doc.canvas, nodes: [...doc.canvas.nodes, note] } });
+  assert.equal(saved.status, 200, 'the long note is saved');
+  await page.reload();
+  await page.locator(`.react-flow__node[data-id="${note.id}"]`).waitFor();
+  await page.getByRole('button', { name: 'Fit View' }).click();
+  return note.id;
+}
+
+/** Where the sheet's x is, relative to the sheet's visible box, and the boxes of its title's lines. */
+const sheetCloseOf = (page) =>
+  page.evaluate(() => {
+    const sheet = document.querySelector('.sheet');
+    const box = sheet.getBoundingClientRect();
+    const x = document.querySelector('.sheet-close').getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(document.querySelector('.sheet-body h1'));
+    return {
+      scrolled: sheet.scrollTop, room: sheet.scrollHeight - sheet.clientHeight,
+      close: { top: x.top - box.top, right: box.right - x.right, width: x.width, height: x.height },
+      inView: x.top >= box.top && x.bottom <= box.bottom && x.left >= box.left && x.right <= box.right,
+      overTitle: [...range.getClientRects()].some((l) => l.right > x.left && l.left < x.right && l.bottom > x.top && l.top < x.bottom),
+    };
+  });
+
+test('the note sheet\'s x stays at its top right while a long note scrolls, clear of the title, signed in and signed out on a phone', async (t) => {
+  for (const options of [{}, { signedOut: true, publish: ['example'], phone: true }]) {
+    const app = await openApp(t, options);
+    const { page } = app;
+    const where = options.phone ? 'signed out on a phone' : 'signed in';
+    const id = await addLongNote(app);
+    const card = page.locator(`.react-flow__node[data-id="${id}"]`);
+    if (options.phone) {
+      const b = await card.boundingBox();
+      await page.touchscreen.tap(b.x + b.width / 2, b.y + 20);
+    } else await card.click();
+    await page.locator('.sheet-body h1').waitFor();
+
+    const atTop = await sheetCloseOf(page);
+    assert.ok(atTop.room > 300, `${where}: the note is longer than the sheet (${atTop.room}px to scroll)`);
+    assert.ok(atTop.inView, `${where}: the x is in view at the top`);
+    assert.equal(atTop.overTitle, false, `${where}: the x does not cover the title`);
+    assert.ok(atTop.close.width >= 44 && atTop.close.height >= 44, `${where}: the x is a full tap target (${atTop.close.width}x${atTop.close.height})`);
+
+    await page.locator('.sheet-body p').last().scrollIntoViewIfNeeded();
+    const atEnd = await eventually(() => sheetCloseOf(page), (v) => v.scrolled >= v.room - 1);
+    assert.ok(atEnd.scrolled > 300, `${where}: the sheet scrolled to the end of the note`);
+    assert.ok(atEnd.inView, `${where}: the x is still in view at the end of the note`);
+    assert.deepEqual(atEnd.close, atTop.close, `${where}: the x stays where it was, at the sheet's top right`);
+
+    const x = await page.locator('.sheet-close').boundingBox();
+    if (options.phone) await page.touchscreen.tap(x.x + x.width / 2, x.y + x.height / 2);
+    else await page.mouse.click(x.x + x.width / 2, x.y + x.height / 2);
+    await page.locator('.sheet').waitFor({ state: 'detached' });
+    assert.deepEqual(app.errors, []);
+  }
+});
+
 /** The full view of a picture, or null while it is closed: the picture's drawn box and own size,
  *  the history the tab has, whether its top entry is the full view's, and what has focus. */
 const fullViewOf = (page) =>
