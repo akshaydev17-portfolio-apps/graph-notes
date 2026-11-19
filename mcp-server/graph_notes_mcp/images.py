@@ -214,7 +214,12 @@ def _jpeg_segments(b: bytes) -> list[tuple[int, bytes]]:
     """``[(marker, segment)]``: a JPEG's segments before its first scan."""
     segments: list[tuple[int, bytes]] = []
     at = 2
-    while at + 4 <= len(b) and b[at] == 0xFF:
+    while at + 4 <= len(b):
+        if b[at] != 0xFF or b[at + 1] == 0x00:
+            at = b.find(b"\xff", at + 1)  # not a marker: skipped, as _strip_jpeg skips it
+            if at < 0:
+                break
+            continue
         marker = b[at + 1]
         if marker == 0xFF:
             at += 1
@@ -255,9 +260,11 @@ def _strip_jpeg(b: bytes) -> bytes:
     placed = False
     at = 2
     while at + 2 <= len(b):
-        if b[at] != 0xFF:
-            kept.append(b[at:])  # not laid out as a JPEG from here: kept as it is
-            break
+        if b[at] != 0xFF or b[at + 1] == 0x00:
+            at = b.find(b"\xff", at + 1)  # not a marker: skipped up to the next 0xff, as decoders skip it
+            if at < 0:
+                break
+            continue
         marker = b[at + 1]
         if marker == 0xFF:
             at += 1  # fill

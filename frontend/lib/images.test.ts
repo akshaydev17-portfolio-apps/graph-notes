@@ -221,6 +221,18 @@ test('a JPEG loses its C2PA content credentials (APP11) and every application se
   assert.deepEqual([...stripMetadata(dirty, 'image/jpeg')], [0xff, 0xd8, ...JFIF, ...icc, ...adobe, ...SOF, ...SCAN]);
 });
 
+test('bytes between a JPEG\'s segments that are no marker, which decoders skip, go, and the metadata after them too', () => {
+  const exif = seg(0xe1, [...ascii('Exif\0\0'), ...tiff([[0x0112, 6], [0x8825, 1]])]);
+  const xmp = seg(0xe1, ascii('http://ns.adobe.com/xap/1.0/\0<x exif:GPSLatitude="1"/>'));
+  const app11 = seg(0xeb, [...ascii('JP'), 0, 1, 0, 0, 0, 1, ...C2PA]);
+  const clean = [0xff, 0xd8, ...JFIF, ...exif, ...xmp, ...app11, ...SOF, ...SCAN];
+  const dirty = [0xff, 0xd8, ...JFIF, 0, 0, ...exif, ...xmp, ...app11, 0x12, 0xff, 0x00, 0x34, ...SOF, ...SCAN];
+  const out = stripMetadata(new Uint8Array(dirty), 'image/jpeg');
+  assert.deepEqual([...out], [...stripMetadata(new Uint8Array(clean), 'image/jpeg')]);
+  assert.ok(!latin1(out).includes('GPS') && !latin1(out).includes('c2pa') && !latin1(out).includes('\x88\x25'));
+  assert.equal(exifOrientation(out.subarray(latin1(out).indexOf('Exif\0\0') + 6)), 6);
+});
+
 const pngChunk = (kind: string, data: number[]) => [0, 0, 0, data.length, ...ascii(kind), ...data, 1, 2, 3, 4];
 const PNG_SIG = [0x89, ...ascii('PNG\r\n\x1a\n')];
 

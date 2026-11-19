@@ -127,6 +127,21 @@ def test_a_jpeg_loses_its_c2pa_content_credentials_and_every_other_application_s
     assert out == jpeg(extra=adobe, icc=b"p")
 
 
+def with_stray_bytes(data: bytes) -> bytes:
+    """A jpeg() with bytes that are no marker before its first APP1 and before its frame header (a stuffed
+    0xff 0x00 among them), as some cameras leave after a segment: decoders skip them."""
+    exif_at, frame_at = data.index(b"\xff\xe1"), data.index(b"\xff\xc0")
+    return data[:exif_at] + b"\x00\x00" + data[exif_at:frame_at] + b"\x12\xff\x00\x34" + data[frame_at:]
+
+
+def test_bytes_between_a_jpegs_segments_that_are_no_marker_go_and_the_metadata_after_them_too():
+    original = jpeg(exif=tiff((ORIENTATION, 6), (GPS, 1)), xmp=XMP_GPS, extra=APP11_C2PA)
+    out = images.strip_metadata(with_stray_bytes(original), "image/jpeg")
+    assert out == images.strip_metadata(original, "image/jpeg")
+    assert b"\x88\x25" not in out and b"GPS" not in out and b"c2pa" not in out
+    assert images.jpeg_orientation(out) == 6
+
+
 def test_a_png_loses_its_c2pa_chunk_and_any_other_it_does_not_draw_with():
     kept = png_chunk(b"gAMA", b"\0\0\xb1\x8f") + png_chunk(b"pHYs", b"\0\0\x0b\x13\0\0\x0b\x13\x01")
     dirty = png(3, 2, extra=kept + png_chunk(b"caBX", C2PA) + png_chunk(b"iDOT", b"\0" * 28) + png_chunk(b"zxIf", b"x"))
@@ -189,6 +204,8 @@ def test_the_same_bytes_as_the_web_apps_removal(tmp_path):
         "jpeg-motion-photo": (jpeg(xmp=XMP_MOTION_PHOTO) + MP4_WITH_LOCATION, "image/jpeg"),
         "jpeg-app11-c2pa": (jpeg(extra=APP11_C2PA + segment(0xEE, b"Adobe\x00\x64"), icc=b"p"), "image/jpeg"),
         "jpeg-truncated": (jpeg(exif=tiff((ORIENTATION, 3)))[:-30], "image/jpeg"),
+        "jpeg-stray-bytes": (with_stray_bytes(jpeg(exif=tiff((ORIENTATION, 6), (GPS, 1)), xmp=XMP_GPS, extra=APP11_C2PA)), "image/jpeg"),
+        "jpeg-stray-to-the-end": (jpeg()[:20] + b"\x00\x12\x34", "image/jpeg"),
         "png-cabx": (png(4, 3, extra=png_chunk(b"caBX", C2PA) + png_chunk(b"pHYs", b"\0" * 9)) + b"tail", "image/png"),
         "webp-c2pa-trailer": (webp(5, 7, extra=webp_chunk(b"C2PA", C2PA)) + b"tail", "image/webp"),
         "gif-comment-xmp": (gif(blocks=GIF_LOOP + b"\x21\xfe\x02hi\x00" + GIF_FRAME + b"\x21\xff\x0bXMP DataXMP\x03abc\x00") + b"x", "image/gif"),

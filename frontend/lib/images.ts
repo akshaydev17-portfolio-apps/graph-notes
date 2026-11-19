@@ -325,9 +325,10 @@ function stripJpeg(b: Uint8Array): Uint8Array {
   let placed = false;
   let at = 2;
   while (at + 2 <= b.length) {
-    if (b[at] !== 0xff) {
-      kept.push(b.subarray(at)); // not laid out as a JPEG from here: kept as it is
-      break;
+    if (b[at] !== 0xff || b[at + 1] === 0x00) {
+      at = b.indexOf(0xff, at + 1); // not a marker: skipped up to the next 0xff, as decoders skip it
+      if (at < 0) break;
+      continue;
     }
     const marker = b[at + 1];
     if (marker === 0xff) {
