@@ -14,6 +14,11 @@ A personal knowledge graph at **akshayprabhakant.com/graph**.
   you click elsewhere (a click on another link moves it there). Hovering a link changes nothing, so
   moving across a dense graph stays calm. The same in every view, read-only and signed out
   included; editing, the click also selects it for the panel.
+- **Pictures**: each graph has an image library (⋯ → **Images**). Drop or paste a picture onto a
+  note, or use **＋ Upload…** in its panel: it goes into the library and a line for it goes into the
+  note. Location and other metadata are removed first, without touching a pixel. A picture stays in
+  the library until **Delete image**; removing it from a note or deleting the card keeps it. On a
+  public graph, only the pictures its cards show are public. See [Pictures](#pictures).
 - **See a picture full size**: open a note (click or tap its card) and click or tap a picture in it.
   It opens over the whole screen, whole and in its own shape, never enlarged past its own size;
   pinch or scroll to zoom, drag to move it, and close it with ×, a click beside it, Esc, or Back
@@ -48,6 +53,7 @@ A personal knowledge graph at **akshayprabhakant.com/graph**.
 | A note | **＋ Note**, or double-click the canvas; type Markdown in the panel on the right |
 | A group box (also a cluster) | **＋ Group**; the cards wholly inside it join the cluster named by its label, and move with it |
 | A link card | **＋ Link**, then its URL |
+| A picture | drop or paste a file onto a note, or **＋ Upload…** under **Images · in this note** in its panel; on the empty canvas, a dropped picture makes a new note. ⋯ → **Images** is the graph's library |
 | Clusters (overlapping allowed) | the **Clusters** field of a note (stored as `#tags` on its last line, as in Obsidian). Clusters are not drawn on the canvas: **Clusters** in the top bar lists them, and **focus** pans to one |
 | A relationship | drag from a dot on a card's side to another card; label, colour, line, arrows and path in the panel |
 | A style | colour, border, shape and text alignment of the selected card |
@@ -92,6 +98,45 @@ Not editable in the app: new *file* cards (graph-notes stores paths, not files) 
 order of cards. Keys the editor does not know are carried through untouched, so a graph keeps
 every Advanced Canvas attribute it had.
 
+## Pictures
+
+Each graph has an **image library**: ⋯ → **Images**, a side panel beside History and Trash (a
+bottom sheet on a phone), on your own graph, online, in view and Edit mode. There you upload
+pictures (several at once, or by dropping files on the panel), see which cards show each one
+(worked out from the canvas; **Not on any card** finds leftovers), open one full size, put it on the
+selected note (**Add to note**, in Edit mode) or **Delete…** it.
+
+- **On a card.** A card shows a picture with a Markdown line in its text,
+  `![whiteboard.jpg](attachments/<graph slug>/img_<16 hex>.jpg)`, the same kind of line any web
+  image uses; the canvas format does not change. It fits the card's width, is cut off at its
+  height, and the note sheet shows it whole. Uploading from a card (drop, paste, ＋ Upload…) is a
+  shortcut into the library: the line goes in once the upload has succeeded, at the caret if it was
+  in the text, else under the note's first line. An **empty note takes the picture's shape** (its
+  width kept, its height to fit, at most 600 px); a note with text keeps its size. That is one undo
+  step.
+- **Remove from note** (or deleting the line, or the card) is an ordinary, undoable edit: the
+  picture stays in the library. **Delete image** is the only way a picture goes: it is confirmed,
+  names every card that shows it, takes it out of them as one new version ("Image deleted"), deletes
+  the stored file at once, and cannot be undone. It waits until your changes are saved. Older
+  versions in History show **Image removed** where it was, and the preview banner counts them.
+- **Pasting** a note's text into a note of another graph copies its pictures into that graph's
+  library first (from your own graph, any picture; from someone else's public graph, only the ones
+  its cards show), then pastes with the paths rewritten. Offline, nothing is pasted.
+- **Who sees them.** The files are in a private R2 bucket that only the API Worker reads, at
+  `<opaque user id>/<graph slug>/<file>` (never your email). The owner fetches any picture of their
+  graph; anyone else only those the current version of a public graph's cards show. Making a graph
+  private, trashing it, removing a picture from its cards or deleting it takes it off the public
+  page on the next request.
+- **The trash keeps a graph's pictures**, and Restore brings them back. Delete forever, by hand or
+  after 30 days, deletes them with the graph.
+- **No upload limits**: PNG, JPEG, WebP and GIF of any size up to Cloudflare's own 100 MB request cap
+  (HEIC is turned into JPEG where the browser can read it, as Safari can; SVG is refused, as it can
+  carry scripts). Whether to add limits before a second user is
+  [issue #34](https://github.com/akshayDev17/graph-notes/issues/34).
+
+Not yet: pictures in the installed app's offline copy, pictures in the Obsidian download, and image
+tools for the MCP server. Each comes in its own later change.
+
 ## Version history and recovery
 
 Every save is a version, and while a graph exists its versions are never overwritten or deleted.
@@ -107,8 +152,12 @@ Restore. Two things remove it for good, with every version, and free its address
   trash for 30 days or more, counted from when it last went in: restoring a graph and trashing it
   again starts the 30 days over. A graph that is not in the trash is never touched.
 
+**Delete image** cannot be undone either: older versions keep their line for the picture and show
+**Image removed** in its place.
+
 For the whole database there is D1 Time Travel
-([docs/deploy.md §F](docs/deploy.md#f-version-history-and-recovery)).
+([docs/deploy.md §F](docs/deploy.md#f-version-history-and-recovery)). It does not bring pictures
+back: the bucket is not rewound.
 
 ## Reading in Obsidian
 
@@ -128,6 +177,8 @@ shapes, line styles and collapsed groups show too.
 
 - **Text and group cards** export as they are.
 - **Link cards** export as they are (their `url`); Obsidian shows the page when online.
+- **Pictures uploaded to a graph** are not in the download yet: their lines are, as text, so Obsidian
+  shows them as missing files until a later change adds `attachments/<slug>/` to the zip.
 - **File cards** keep their path. graph-notes stores the path, not the file, so a `.md` target gets
   a small stub note at that path (the card opens it instead of "file not found"), and any other
   target (an image, a PDF) is listed as missing in the zip's README. Absolute paths and paths with
@@ -195,8 +246,10 @@ saved sign-in, on `mcp-test-*` graphs it creates and leaves in the trash.
 ## Layout
 
 ```
-backend/     Python Worker: /graph/api/* over D1 (reads, Access-verified writes, history, export)
-             and the daily purge of the trash (a cron trigger), migrations, local_server.py; test/fixtures/ holds the canvases the tests and the local server use
+backend/     Python Worker: /graph/api/* over D1 (reads, Access-verified writes, history, export), each
+             graph's image library over a private R2 bucket (images.py, library.py), and the daily purge
+             of the trash (a cron trigger), migrations, local_server.py; test/fixtures/ holds the canvases
+             the tests and the local server use
 frontend/    Next.js static export (basePath /graph), React Flow viewer and editor, PWA service worker
 mcp-server/  the local MCP server (its own uv project; never part of a deploy), and its tests
 akshay-docs/superpowers/   spec and phased plan (local only; not tracked)
@@ -213,7 +266,8 @@ cd frontend && npm ci && NEXT_PUBLIC_API_BASE=http://127.0.0.1:8787 npm run dev
 ```
 
 The local server runs the real API over SQLite (`DB` keeps edits across restarts; without it they
-live in memory) and stands in for Cloudflare Access: it signs each request's assertion with a key
+live in memory) and a local stand-in for the R2 bucket (`IMAGES_DIR` keeps uploaded pictures across
+restarts; `graph_notes/local_bucket.py`), and stands in for Cloudflare Access: it signs each request's assertion with a key
 made at start-up, naming `LOCAL_EMAIL` (default `you@localhost`, who also owns the seeded graphs),
 so the Worker's verification runs locally too. Restart it with another `LOCAL_EMAIL` on the same
 `DB` to be a second user, or with `LOCAL_ACCESS=off` to be a signed-out visitor: then only
@@ -253,7 +307,14 @@ clicks relationships by their lines and labels, checks which one is emphasised, 
 emphasises none. It opens a note's pictures full size, signed in and signed out on a phone: whole and
 never enlarged, zoomed by the wheel and by a two-finger pinch, never dragged off screen, never opened
 from a card, and closed by Esc, ×, a click beside the picture and Back, through one history entry;
-a picture inside a link is no button and a click follows the link.
+a picture inside a link is no button and a click follows the link. For the image library, it uploads
+a phone photo (its location gone and its orientation kept in the stored file, the empty note taking
+its shape, one Undo taking it back), puts a picture under a note's title, shows it in view mode, the
+sheet and its full view and signed out once public, makes each kind of upload fail and cancels one,
+removes a picture from a note and deletes one from every card (older versions then show "Image
+removed", and a restored one offers Remove line), waits for saved changes, refuses a stale confirm,
+copies pictures with pasted text (from your own graph, from someone else's public one, and not when
+the copy fails), drops and pastes files onto notes and the canvas, and checks the phone layout.
 
 The shared site theme comes only from site-shell (`akshayDev17/site-themes`, `shell/`):
 in production `frontend/worker.js` passes every HTML page through its `compose()` over

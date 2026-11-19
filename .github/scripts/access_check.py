@@ -77,6 +77,7 @@ PROTECTED_PATHS = [
     "/graph/api/trash",
     "/graph/api/trash/probe",
     "/graph/api/export",
+    "/graph/api/graphs/probe/images/probe",
     "/graph/api/probe",
 ]
 
@@ -92,6 +93,7 @@ PUBLIC_PATHS = [
     "/graph/manifest.webmanifest",
     "/graph/public",
     "/graph/api/public/graphs",
+    "/graph/api/public/graphs/probe/images/probe",
 ]
 
 # The only destinations a Bypass application touching /graph may hold.

@@ -20,6 +20,12 @@
  * card or a group's collapse toggle); a click on another relationship moves it there
  * (lib/graph.ts linkFocus).
  * Hovering emphasises nothing: in a dense graph the pointer crosses lines all the time.
+ *
+ * A card draws its note's pictures as the note sheet does (ImageViewer.tsx CARD_MARKDOWN), fitted to
+ * its width and cut off at its height. Editing, a file dragged over a note lights that note up ("Drop to
+ * add to this note"); over the empty canvas, "Drop to make a new note". The drop goes to the page
+ * (`onDropFiles`), which uploads it; while it uploads, or once it failed, the card shows that
+ * (CardStates), in this tab only.
  */
 import {
   Background,
@@ -48,9 +54,11 @@ import {
   type NodeSelectionChange,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+
+import { CARD_MARKDOWN } from '@/components/ImageViewer';
 
 import { insideGroup, type CanvasDoc } from '@/lib/canvas';
 import { mergeNodes, sameSelection, selectionAfter, type Selection } from '@/lib/flow';
@@ -75,8 +83,13 @@ import {
 export type { Selection };
 export type Rect = { x: number; y: number; width?: number; height?: number };
 
+/** What a card shows about pictures on their way to it, in this tab only: an upload's progress over its
+ *  dimmed local preview, a failure, or a copy from another graph. */
+export type CardState = { name: string; progress?: number; preview?: string; error?: string; copying?: string };
+export const CardStates = createContext<ReadonlyMap<string, CardState>>(new Map());
+
 type Resized = (id: string, rect: Required<Rect>) => void;
-type NoteData = { node: GraphNode; editing: boolean; onResized: Resized };
+type NoteData = { node: GraphNode; editing: boolean; onResized: Resized; dropTarget?: boolean };
 type GroupData = NoteData & { collapsed: boolean; onToggle: (id: string) => void };
 
 const MIN_SIZE = 40;
@@ -108,15 +121,48 @@ function Resizer({ id, data, selected, keepHeight }: { id: string; data: NoteDat
   );
 }
 
+/**
+ * A picture on its way to the card: over the card's foot, so a small or full card still shows it, its
+ * progress (with the cleaned file dimmed: filling an empty note, where the picture will go, else as a
+ * thumbnail), or why it was not added.
+ */
+function CardPicture({ state, empty }: { state: CardState; empty: boolean }) {
+  if (state.error) return <p className="card-status failed">⚠ Not added: {state.error}</p>;
+  if (state.copying) return <p className="card-status">{state.copying}</p>;
+  const percent = Math.round((state.progress ?? 0) * 100);
+  return (
+    <>
+      {empty && state.preview && <img className="card-upload-preview" src={state.preview} alt="" />}
+      <div className="card-status uploading">
+        {!empty && state.preview && <img className="card-status-thumb" src={state.preview} alt="" />}
+        <span className="card-status-what">
+          <span className="card-status-label">Uploading {percent}%</span>
+          <span className="card-upload-bar" role="progressbar" aria-label={`Uploading ${state.name}`} aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
+            <span style={{ width: `${percent}%` }} />
+          </span>
+        </span>
+      </div>
+    </>
+  );
+}
+
 function NoteNode({ id, data, selected }: NodeProps<Node<NoteData>>) {
   const n = data.node;
+  const state = useContext(CardStates).get(id);
   const accent = canvasColor(n.color, 'var(--card-line)');
   const invisible = n.style.border === 'invisible';
   const body =
-    n.type === 'text' ? <Markdown remarkPlugins={[remarkGfm]}>{n.text ?? ''}</Markdown> : <p className="note-ref">{noteTitle(n)}</p>;
+    n.type === 'text' ? (
+      <Markdown remarkPlugins={[remarkGfm]} components={CARD_MARKDOWN}>
+        {n.text ?? ''}
+      </Markdown>
+    ) : (
+      <p className="note-ref">{noteTitle(n)}</p>
+    );
+  const empty = n.type === 'text' && !(n.text ?? '').trim();
   return (
     <div
-      className="note"
+      className={`note${data.dropTarget ? ' drop-target' : ''}`}
       style={{
         borderColor: accent,
         // The colour it glows in while a clicked relationship joins it (globals.css .lit).
@@ -133,7 +179,14 @@ function NoteNode({ id, data, selected }: NodeProps<Node<NoteData>>) {
       <Resizer id={id} data={data} selected={selected} />
       <SideHandles editing={data.editing} />
       {body}
-      {data.editing && n.type === 'text' && !(n.text ?? '').trim() && <p className="note-placeholder">Empty note</p>}
+      {data.editing && empty && !state && (
+        <p className="note-placeholder">
+          Empty note
+          <span className="note-placeholder-hint">Drop or paste an image</span>
+        </p>
+      )}
+      {state && <CardPicture state={state} empty={empty} />}
+      {data.dropTarget && <span className="drop-label">Drop to add to this note</span>}
     </div>
   );
 }
@@ -218,6 +271,7 @@ function flowNodes(
   lit: ReadonlySet<string>,
   onToggle: (id: string) => void,
   onResized: Resized,
+  dropTarget: string | null,
 ): Node[] {
   return graph.nodes.map((n) => {
     const isGroup = n.type === 'group';
@@ -235,7 +289,7 @@ function flowNodes(
       selectable: editing || !isGroup,
       selected: editing && selected.has(n.id),
       className: lit.has(n.id) ? 'lit' : undefined,
-      data: isGroup ? { node: n, editing, collapsed: closed, onToggle, onResized } : { node: n, editing, onResized },
+      data: isGroup ? { node: n, editing, collapsed: closed, onToggle, onResized } : { node: n, editing, onResized, dropTarget: dropTarget === n.id },
     };
   });
 }
@@ -353,8 +407,10 @@ export function GraphView(props: {
   onConnect: (from: string, fromSide: Side, to: string, toSide: Side) => void;
   onDelete: (nodes: string[], edges: string[]) => void;
   onAddNote: (at: { x: number; y: number }) => void;
+  /** Files dropped while editing: on a note (`note`), or on the empty canvas at `at` (flow units). */
+  onDropFiles?: (files: File[], target: { note: string | null; at: { x: number; y: number } }) => void;
 }) {
-  const { graph, doc, collapsed, hidden, onToggleGroup, editing, selection, onPlace, onSelect } = props;
+  const { graph, doc, collapsed, hidden, onToggleGroup, editing, selection, onPlace, onSelect, onDropFiles } = props;
   const flow = useReactFlow();
   const selectedNodes = useMemo(() => new Set(selection.nodes), [selection.nodes]);
   const selectedEdges = useMemo(() => new Set(selection.edges), [selection.edges]);
@@ -377,9 +433,11 @@ export function GraphView(props: {
     [onToggleGroup],
   );
 
+  // Where a dragged file would land: a note's id, '' for the empty canvas, null when nothing is dragged.
+  const [dropAt, setDropAt] = useState<string | null>(null);
   const built = useMemo(
-    () => flowNodes(graph, collapsed, hidden, editing, selectedNodes, lit, toggleGroup, onResized),
-    [graph, collapsed, hidden, editing, selectedNodes, lit, toggleGroup, onResized],
+    () => flowNodes(graph, collapsed, hidden, editing, selectedNodes, lit, toggleGroup, onResized, dropAt || null),
+    [graph, collapsed, hidden, editing, selectedNodes, lit, toggleGroup, onResized, dropAt],
   );
   // One source of truth per field (lib/flow.ts). The document and the selection are the page's;
   // React Flow's nodes add only what React Flow owns: the size it measured, and a drag or resize
@@ -491,6 +549,31 @@ export function GraphView(props: {
     [flow, onPlace],
   );
 
+  /** The text note under a dragged file, '' for anywhere else on the canvas, or null when it carries no file. */
+  const dropTargetOf = (e: DragEvent): string | null => {
+    if (!editing || !onDropFiles || !e.dataTransfer.types.includes('Files')) return null;
+    const id = (e.target as Element).closest?.('.react-flow__node')?.getAttribute('data-id');
+    return id && graph.nodes.some((n) => n.id === id && n.type === 'text') ? id : '';
+  };
+  const onDragOver = (e: DragEvent) => {
+    const target = dropTargetOf(e);
+    if (target === null) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    if (target !== dropAt) setDropAt(target);
+  };
+  const onDragLeave = (e: DragEvent) => {
+    if (!(e.relatedTarget as Element | null)?.closest?.('.react-flow')) setDropAt(null);
+  };
+  const onDrop = (e: DragEvent) => {
+    const target = dropTargetOf(e);
+    setDropAt(null);
+    if (target === null) return;
+    e.preventDefault();
+    const files = [...e.dataTransfer.files];
+    if (files.length) onDropFiles!(files, { note: target || null, at: flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }) });
+  };
+
   const onDoubleClick = (e: MouseEvent) => {
     if (!editing || !(e.target as Element).classList?.contains('react-flow__pane')) return;
     props.onAddNote(flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }));
@@ -524,6 +607,9 @@ export function GraphView(props: {
       }}
       onDelete={({ nodes: ns, edges: es }) => props.onDelete(ns.map((n) => n.id), es.map((e) => e.id))}
       onDoubleClick={onDoubleClick}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
       onEdgeClick={(_, edge) => pin(edge.id)}
       onPaneClick={() => setPinned(null)}
       onNodeClick={(_, node) => {
@@ -541,6 +627,7 @@ export function GraphView(props: {
       <Background gap={24} />
       <Controls showInteractive={false} />
       <MiniMap pannable zoomable />
+      {dropAt === '' && <p className="canvas-hint drop-hint">Drop to make a new note</p>}
     </ReactFlow>
   );
 }

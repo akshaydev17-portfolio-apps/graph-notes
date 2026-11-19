@@ -1,4 +1,4 @@
-"""Local development server: the real API over SQLite, with a stand-in for Access.
+"""Local development server: the real API over SQLite and a local image bucket, with a stand-in for Access.
 
 On start it applies the migrations and seeds the test fixtures (test/fixtures/*.canvas)
 as LOCAL_EMAIL's graphs, adding only the ones the database does not have yet.
@@ -12,6 +12,8 @@ Run:  python3 local_server.py   (then GET http://127.0.0.1:8787/graph/api/graphs
 Environment:
   PORT              listen port (default 8787)
   DB                SQLite file to keep edits across restarts (default: in memory)
+  IMAGES_DIR        folder to keep uploaded images across restarts (default: in memory);
+                    the stand-in for the R2 bucket (graph_notes/local_bucket.py)
   LOCAL_EMAIL       who the stand-in Access says you are, and who owns the seeded
                     graphs (default you@localhost); restart with another to be a second user
   FRONTEND_ORIGINS  origins allowed to write, comma-separated
@@ -33,8 +35,9 @@ from urllib.parse import parse_qsl, urlsplit
 
 from dev_access import claims_for, jwks, mint, new_key
 from graph_notes import store
-from graph_notes.api import ApiRequest, iso, serve
+from graph_notes.api import ApiRequest, is_upload, iso, serve
 from graph_notes.auth import WRITE_HEADER, AccessConfig, KeyCache
+from graph_notes.local_bucket import LocalBucket
 from graph_notes.sqlite_binding import SqliteD1
 
 BACKEND = Path(__file__).resolve().parent
@@ -69,7 +72,9 @@ async def seed(db, canvases: dict[str, dict], owner: str, when: str) -> None:
             await store.create(db, slug, title, store.items_for(canvas, []), owner, when)
 
 
-def make_handler(db: SqliteD1, own_origin: str, frontends: frozenset[str], email: str, signed: bool):
+def make_handler(db: SqliteD1, own_origin: str, frontends: frozenset[str], email: str, signed: bool,
+                 images: LocalBucket | None = None):
+    images = images if images is not None else LocalBucket()
     key = new_key(kid="local")
     keys = KeyCache(lambda: _async(jwks(key)))
     access = AccessConfig(TEAM, frozenset({AUD}), frozenset({own_origin}) | frontends)
@@ -86,7 +91,7 @@ def make_handler(db: SqliteD1, own_origin: str, frontends: frozenset[str], email
             self.send_response(204)
             self._cors()
             self.send_header("access-control-allow-methods", "GET, POST, PUT, DELETE")
-            self.send_header("access-control-allow-headers", f"content-type, {WRITE_HEADER}")
+            self.send_header("access-control-allow-headers", f"content-type, {WRITE_HEADER}, x-content-sha256, x-image-name")
             self.end_headers()
 
         def _serve(self):
@@ -95,22 +100,26 @@ def make_handler(db: SqliteD1, own_origin: str, frontends: frozenset[str], email
             if signed:
                 headers["cf-access-jwt-assertion"] = mint(key, claims_for(email, TEAM, AUD, time.time()))
             length = int(self.headers.get("content-length") or 0)
-            body = self.rfile.read(length).decode("utf-8") if length else ""
-            req = ApiRequest(self.command, url.path, dict(parse_qsl(url.query)), headers, body)
-            reply = asyncio.run(serve(req, db, access, keys, time.time()))
-            if isinstance(reply.body, bytes):
-                payload, content_type = reply.body, reply.headers.get("content-type", "application/octet-stream")
-            else:
+            raw = self.rfile.read(length) if length else b""
+            # An image upload is the file itself, as the Worker hands R2 the request's stream.
+            upload = is_upload(self.command, url.path)
+            body, stream = ("", raw or None) if upload else (raw.decode("utf-8"), None)
+            req = ApiRequest(self.command, url.path, dict(parse_qsl(url.query)), headers, body, stream)
+            reply = asyncio.run(serve(req, db, images, access, keys, time.time()))
+            if isinstance(reply.body, dict):
                 payload, content_type = json.dumps(reply.body).encode(), "application/json"
+            else:
+                payload, content_type = reply.body, reply.headers.get("content-type", "application/octet-stream")
             self.send_response(reply.status)
             self._cors()
             self.send_header("content-type", content_type)
             for name, value in reply.headers.items():
                 if name != "content-type":
                     self.send_header(name, value)
-            self.send_header("content-length", str(len(payload)))
+            if "content-length" not in reply.headers:
+                self.send_header("content-length", str(len(payload)))
             self.end_headers()
-            if self.command != "HEAD":
+            if self.command != "HEAD" and reply.status != 304:
                 self.wfile.write(payload)
 
         do_GET = do_HEAD = do_POST = do_PUT = do_DELETE = _serve
@@ -129,7 +138,7 @@ if __name__ == "__main__":
     email = os.environ.get("LOCAL_EMAIL", "you@localhost")
     handler = make_handler(
         build_db(os.environ.get("DB", ":memory:"), email), f"http://127.0.0.1:{port}", frontends,
-        email, os.environ.get("LOCAL_ACCESS") != "off",
+        email, os.environ.get("LOCAL_ACCESS") != "off", LocalBucket(os.environ.get("IMAGES_DIR") or None),
     )
     server = HTTPServer(("127.0.0.1", port), handler)
     print(f"graph-notes API on http://127.0.0.1:{port}/graph/api/graphs")

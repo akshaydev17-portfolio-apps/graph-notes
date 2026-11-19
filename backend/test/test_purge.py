@@ -176,7 +176,8 @@ class PurgeTest(unittest.TestCase):
         trash(self.db, BYSTANDER, at=NOW)
         self.db.log.clear()
         self.assertEqual(len(purged(self.db, NOW + 30 * DAY)), 2)
-        self.assertLessEqual(len(self.db.log), 3, "one statement per table")
+        # One per table: canvas_items, canvas_versions, pending_deletes (the folders), images, canvas_graphs.
+        self.assertLessEqual(len(self.db.log), 5, "one statement per table")
         for sql, params in self.db.log:
             self.assertLess(len(sql.encode()) + sum(len(str(p).encode()) for p in params), D1_STATEMENT_BYTES // 20, sql[:80])
 

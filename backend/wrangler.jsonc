@@ -35,5 +35,15 @@
 			// CI refuses to deploy while database_id still holds the setup placeholder (docs/deploy.md §B).
 			"database_id": "3a5a38a6-7030-40a0-98b1-1c0d9e5f93f7"
 		}
+	],
+	// Each graph's images, at <people.id>/<graph slug>/<file> (graph_notes/library.py). A private
+	// bucket: no public access, no r2.dev URL, no custom domain; only this Worker reads it, and
+	// every route checks D1 first. It exists: created on 2026-11-19 with
+	// `wrangler r2 bucket create graph-notes` (docs/deploy.md §B.2).
+	"r2_buckets": [
+		{
+			"binding": "IMAGES",
+			"bucket_name": "graph-notes"
+		}
 	]
 }

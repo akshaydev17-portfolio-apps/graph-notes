@@ -23,7 +23,7 @@ EMSA-PKCS1-v1_5 comparison, RFC 8017 §8.2.2), so tests, the local server and th
 Worker run the same code.
 
 Writes also need an ``Origin`` equal to the site's own, the ``X-Graph-Notes``
-header and a JSON body. Access's cookie would ride along on another site's form
+header and a JSON body (an ``image/*`` one on the image upload). Access's cookie would ride along on another site's form
 post; a custom header or a JSON content type forces a CORS preflight, which this
 API never answers, so no other site can send them.
 """
@@ -182,12 +182,20 @@ async def authenticate(headers: dict[str, str], access: AccessConfig, keys: KeyC
     return claims["email"].strip().lower()
 
 
-def write_problem(method: str, headers: dict[str, str], origins: frozenset[str]) -> str | None:
-    """Why a write must be refused as possibly cross-site, or None."""
+def write_problem(method: str, headers: dict[str, str], origins: frozenset[str], body: str = "json") -> str | None:
+    """Why a write must be refused as possibly cross-site, or None.
+
+    ``body`` is what a POST or PUT must send: ``"json"`` everywhere, ``"image"`` (an ``image/*``
+    content type) on the one route that takes a file, the image upload. The custom header
+    still forces a CORS preflight there, which this API never answers.
+    """
     if headers.get("origin") not in origins:
         return "writes must come from the graph-notes page itself (Origin)"
     if headers.get(WRITE_HEADER) != "1":
         return f"writes must carry the {WRITE_HEADER} header"
-    if method in ("POST", "PUT") and not headers.get("content-type", "").split(";")[0].strip() == "application/json":
+    sent = headers.get("content-type", "").split(";")[0].strip().lower()
+    if method in ("POST", "PUT") and body == "json" and sent != "application/json":
         return "writes must send application/json"
+    if method in ("POST", "PUT") and body == "image" and not sent.startswith("image/"):
+        return "an upload must send the file with its image type"
     return None
