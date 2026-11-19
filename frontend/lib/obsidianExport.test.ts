@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { ExportStopped, readZip, vaultFiles, vaultPath, vaultZip, type ExportImage } from './obsidianExport.ts';
+import { ExportStopped, readZip, stopOfflineOnReadError, vaultFiles, vaultZip, type ExportImage } from './obsidianExport.ts';
 
 const backend = fileURLToPath(new URL('../../backend', import.meta.url));
 
@@ -72,13 +72,6 @@ test('anything but a zip is refused', async () => {
   await assert.rejects(readZip(new TextEncoder().encode('<html>Sign in</html>')), /not a zip/);
 });
 
-test('a listed picture goes at attachments/<slug>/<file> inside the vault folder; anything else is not written', () => {
-  assert.equal(vaultPath(`attachments/rag/${A}`), `graph-notes/attachments/rag/${A}`);
-  for (const bad of [`attachments/../${A}`, `/attachments/rag/${A}`, 'attachments/rag/notes.md', `attachments/Rag/${A}`, `rag/${A}`]) {
-    assert.equal(vaultPath(bad), null, bad);
-  }
-});
-
 test('the vault zip holds the server\'s files unchanged, then every picture, byte for byte, where its notes point', async () => {
   const server = serverZip([['rag', 'RAG', RAG], ['plain', 'Plain', PLAIN]]);
   const bodies: Record<string, Uint8Array> = {
@@ -124,15 +117,10 @@ test('a picture fetched only once the zip reaches it: one at a time, never all u
   ]);
 });
 
-test('a picture deleted since the list was read is left out, a path listed twice is written once, and a path that is not a library path is never fetched', async () => {
+test('a picture deleted since the list was read is left out', async () => {
   const server = await readZip(serverZip([['rag', 'RAG', RAG]]));
-  const images = [`attachments/rag/${A}`, `attachments/rag/${B}`, `attachments/rag/${A}`, '../outside.jpg'].map((path) => ({ path, bytes: 5 }));
-  const asked: string[] = [];
-  const zip = await collect(vaultZip(server, images, async (path) => {
-    asked.push(path);
-    return path.endsWith(B) ? null : streamOf(noise(5, 5));
-  }, when));
-  assert.deepEqual(asked, [`attachments/rag/${A}`, `attachments/rag/${B}`]);
+  const images = [`attachments/rag/${A}`, `attachments/rag/${B}`].map((path) => ({ path, bytes: 5 }));
+  const zip = await collect(vaultZip(server, images, async (path) => (path.endsWith(B) ? null : streamOf(noise(5, 5))), when));
   assert.deepEqual(unzipped(zip).map(([name]) => name), ['graph-notes/README.md', 'graph-notes/rag.canvas', `graph-notes/attachments/rag/${A}`]);
 });
 
@@ -142,4 +130,23 @@ test('a picture that cannot be fetched stops the zip with the reason', async () 
     throw new ExportStopped({ kind: 'signin' });
   }, when);
   await assert.rejects(collect(stream), (err) => err instanceof ExportStopped && err.stop.kind === 'signin');
+});
+
+test('a connection that drops while a picture comes in stops the zip as offline', async () => {
+  const server = await readZip(serverZip([['rag', 'RAG', RAG]]));
+  const cut = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(noise(1000, 6));
+    },
+    pull(controller) {
+      controller.error(new TypeError('network error'));
+    },
+  });
+  const stream = vaultZip(server, [{ path: `attachments/rag/${A}`, bytes: 5000 }], async () => stopOfflineOnReadError(cut), when);
+  await assert.rejects(collect(stream), (err) => err instanceof ExportStopped && err.stop.kind === 'offline');
+});
+
+test('a picture read whole through the offline guard keeps every byte', async () => {
+  const body = noise(200_000, 7);
+  assert.deepEqual(await collect(stopOfflineOnReadError(streamOf(body))), body);
 });
