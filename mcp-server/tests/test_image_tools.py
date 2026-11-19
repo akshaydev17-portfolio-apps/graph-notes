@@ -95,6 +95,20 @@ def test_an_empty_note_takes_the_pictures_shape_and_a_note_with_text_keeps_its_s
         {k: v for k, v in app.edge.canvas("plan")["nodes"][1].items() if k in ("width", "height")}
 
 
+@pytest.mark.parametrize("orientation, drawn", [(6, (3024, 4032)), (8, (3024, 4032)), (3, (4032, 3024))])
+def test_an_empty_note_takes_the_shape_a_turned_photo_is_drawn_in(app, tmp_path, orientation, drawn):
+    app.call("create_graph", title="Plan")
+    added = app.call("add_notes", slug="plan", version=1, notes=[{"text": ""}, {"text": ""}])
+    first, second = (n["id"] for n in added["added"])
+    width = app.edge.canvas("plan")["nodes"][0]["width"]
+    photo = save(tmp_path, "phone.jpg", jpeg(4032, 3024, exif=tiff((ORIENTATION, orientation), (GPS, 1))))
+    done = app.call("attach_image", slug="plan", version=2, note_id=first, path=photo)
+    again = app.call("attach_image", slug="plan", version=done["version"], note_id=second, path=photo)
+    assert again["already_in_library"] is True
+    heights = {n["id"]: n["height"] for n in app.edge.canvas("plan")["nodes"]}
+    assert heights[first] == heights[second] == images.fitted_height(width, drawn)
+
+
 def test_the_same_picture_twice_is_one_library_entry(app, tmp_path):
     version, card = note(app)
     shot = save(tmp_path, "a.png", png(10, 10))

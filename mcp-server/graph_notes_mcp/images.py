@@ -17,19 +17,15 @@ import math
 import re
 
 from .canvas import join_tags, split_tags
+from .client import IMAGE_FILE, SLUG
 
-# What the library stores, by content type, and what each is called to a reader.
-TYPES = {"image/png": "PNG", "image/jpeg": "JPEG", "image/webp": "WebP", "image/gif": "GIF"}
 # Cloudflare refuses request bodies over 100 MB on this zone's plan (Free and Pro), with a 413.
 CLOUDFLARE_MAX_BYTES = 100_000_000
 # How tall an empty card grows to take an image's shape (the web app's MAX_FIT_HEIGHT).
 MAX_FIT_HEIGHT = 600
 
-_FILE = r"img_[0-9a-f]{16}\.(?:png|jpg|webp|gif)"
-FILE = re.compile(_FILE)
-_SLUG = r"[a-z0-9][a-z0-9-]{0,62}"
-PATH = re.compile(rf"attachments/({_SLUG})/({_FILE})")
-_PICTURE = re.compile(rf"!\[([^\]\n]*)\]\(\s*<?attachments/({_SLUG})/({_FILE})")
+PATH = re.compile(rf"attachments/({SLUG.pattern})/({IMAGE_FILE.pattern})")
+_PICTURE = re.compile(rf"!\[([^\]\n]*)\]\(\s*<?attachments/({SLUG.pattern})/({IMAGE_FILE.pattern})")
 
 
 def image_path(slug: str, file: str) -> str:
@@ -146,6 +142,15 @@ def fitted_height(width: int, size: tuple[int, int]) -> int:
     return min(MAX_FIT_HEIGHT, max(40, math.ceil(drawn + 2 * (8 + 2))))
 
 
+def drawn_size(data: bytes, content_type: str, size: tuple[int, int]) -> tuple[int, int]:
+    """A picture's ``size`` as its header gives it, turned the way a browser draws the file: a JPEG whose
+    EXIF orientation is a quarter turn (5 to 8) has its width and height swapped (the size the web app
+    shapes an empty card from)."""
+    if content_type == "image/jpeg" and (jpeg_orientation(data) or 1) >= 5:
+        return size[1], size[0]
+    return size
+
+
 # ── what a file is, from its first bytes ───────────────────────────────────
 
 def sniff(data: bytes) -> str | None:
@@ -205,12 +210,11 @@ def _orientation_segment(orientation: int) -> bytes:
     return bytes([0xFF, 0xE1, length >> 8, length & 0xFF]) + payload
 
 
-def _strip_jpeg(b: bytes) -> bytes:
-    """Drops APP1 (Exif, XMP), APP13 (IPTC) and comments, keeping an orientation-only Exif so photos stay
-    upright, and every other segment (the colour profile among them) and the image data as they are."""
-    kept = [b[:2]]
-    orientation: int | None = None
-    at, placed = 2, False
+def _jpeg_segments(b: bytes) -> tuple[list[tuple[int, bytes]], int]:
+    """``([(marker, segment)], start)``: a JPEG's segments before its image data, and where that data
+    starts."""
+    segments: list[tuple[int, bytes]] = []
+    at = 2
     while at + 4 <= len(b) and b[at] == 0xFF:
         marker = b[at + 1]
         if marker == 0xFF:
@@ -218,17 +222,32 @@ def _strip_jpeg(b: bytes) -> bytes:
             continue
         if marker in (0xDA, 0xD9):  # start of scan (or the end): the rest is image data
             break
-        length = (b[at + 2] << 8) | b[at + 3]
-        payload = b[at + 4:at + 2 + length]
-        if marker == 0xE1 and payload[:4] == b"Exif" and orientation is None:
-            orientation = exif_orientation(payload[6:])
-        if marker not in (0xE1, 0xED, 0xFE):
-            kept.append(b[at:at + 2 + length])
-            placed = placed or marker == 0xE0  # the Exif goes after JFIF's APP0
-        at += 2 + length
+        end = at + 2 + ((b[at + 2] << 8) | b[at + 3])
+        segments.append((marker, b[at:end]))
+        at = end
+    return segments, at
+
+
+def jpeg_orientation(b: bytes) -> int | None:
+    """The EXIF orientation (1..8) of a JPEG, from its first Exif segment that has one, or None."""
+    for marker, segment in _jpeg_segments(b)[0]:
+        if marker == 0xE1 and segment[4:8] == b"Exif":
+            orientation = exif_orientation(segment[10:])
+            if orientation:
+                return orientation
+    return None
+
+
+def _strip_jpeg(b: bytes) -> bytes:
+    """Drops APP1 (Exif, XMP), APP13 (IPTC) and comments, keeping an orientation-only Exif so photos stay
+    upright, and every other segment (the colour profile among them) and the image data as they are."""
+    segments, start = _jpeg_segments(b)
+    kept = [b[:2], *(segment for marker, segment in segments if marker not in (0xE1, 0xED, 0xFE))]
+    orientation = jpeg_orientation(b)
     if orientation and orientation != 1:
+        placed = any(marker == 0xE0 for marker, _ in segments)  # the Exif goes after JFIF's APP0
         kept.insert(2 if placed else 1, _orientation_segment(orientation))
-    return b"".join(kept) + b[at:]
+    return b"".join(kept) + b[start:]
 
 
 _PNG_DROPPED = {b"eXIf", b"tEXt", b"zTXt", b"iTXt", b"tIME"}

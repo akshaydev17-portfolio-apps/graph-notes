@@ -690,10 +690,13 @@ def build_server(api: Api) -> FastMCP:
         if note.get("type") != "text":
             card = "a group box" if note.get("type") == "group" else "a web-page or file card"
             raise ToolError(f"'{note_id}' is {card}, not a note: a picture goes in a note's text")
-        entry, added = client.upload_image(api, slug, client.Upload(kind, images.strip_metadata(data, kind), file.name))
+        kept = images.strip_metadata(data, kind)
+        entry, added = client.upload_image(api, slug, client.Upload(kind, kept, file.name))
         text = note.get("text") or ""
-        shaped = {"height": images.fitted_height(note["width"], (entry["width"], entry["height"]))} \
-            if images.is_empty_note(text) and entry.get("width") and entry.get("height") and note.get("width") else {}
+        shaped = {}
+        if images.is_empty_note(text) and entry.get("width") and entry.get("height") and note.get("width"):
+            size = images.drawn_size(kept, kind, (entry["width"], entry["height"]))
+            shaped = {"height": images.fitted_height(note["width"], size)}
         after = {**note, "text": images.insert_image_line(text, images.image_line(alt or entry["name"], entry["path"])), **shaped}
         doc = {**graph["canvas"], "nodes": [after if n is note else n for n in graph["canvas"]["nodes"]]}
         shown = {"path": entry["path"], "name": entry["name"], "note": note_id,
