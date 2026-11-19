@@ -279,6 +279,16 @@ before the Worker step. A database the v1 app never filled passes.
   groups expanding and its notes opening, and Edit greyed out. Then off Airplane Mode, edit
   the graph on the desktop, reopen: the graph refreshes; push a frontend change: "Update
   ready, tap to reload".
+  Pictures: put a picture on a card and open the graph online in the installed app until
+  "Saving images for offline" has gone. Turn on Airplane Mode, force-quit, reopen: the
+  picture still shows on the card (the service worker serves the saved copy). Then off
+  Airplane Mode, put another picture on a card from the desktop, open the graph online on
+  the phone so the card appears, and turn on Airplane Mode before "Saving images for
+  offline" has gone (a large picture gives time); force-quit, reopen: that card shows
+  "Not saved for offline yet". With the phone tethered to the
+  desktop (Safari → Develop, or `chrome://inspect`), note what
+  `await navigator.storage.estimate()` reports (quota and usage) and whether
+  `await navigator.storage.persisted()` is true once the app has asked to persist.
   A site-shell release (akshayDev17/site-themes) needs no reload prompt: the next
   online launch shows it, and the offline copy follows.
 - **Android (Chrome):** the same, via the Install prompt / ⋮ → Install app.
@@ -294,8 +304,8 @@ before the Worker step. A database the v1 app never filled passes.
   parameter (Cloudflare's "Log out as a user" docs) brings the reader back to
   `/graph/public`, the old address of the public graphs, with **Sign in** in its bar; after
   §A.7 it goes on to `/graph/`, which shows them signed out, and before it `/graph` asks for
-  the login again. Offline, the app now opens with "No saved copy yet": the saved graphs went
-  with the sign-out.
+  the login again. Offline, the app now opens with "No saved copy yet": the saved graphs and
+  their pictures went with the sign-out.
 
 ## F. Version history and recovery
 

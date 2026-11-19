@@ -28,9 +28,9 @@ A personal knowledge graph at **akshayprabhakant.com/graph**.
   Online, the app shows a saved copy only once the server confirms the same person is signed in;
   offline (or while the server cannot check sign-ins) it shows whatever this device last saved,
   whoever saved it, so the device's holder can read it.
-- **Sign out** (top bar, signed in): forgets this browser's saved copy of your graphs, ends the
-  Access session through Cloudflare's logout, and returns (its `returnTo`) to the public graphs,
-  whose **Sign in** leads back to your graphs.
+- **Sign out** (top bar, signed in): forgets this browser's saved copy of your graphs and their
+  pictures, ends the Access session through Cloudflare's logout, and returns (its `returnTo`) to the
+  public graphs, whose **Sign in** leads back to your graphs.
 - **Obsidian**: ⋯ → **Download for Obsidian** saves a zip of every graph as `.canvas` files (Advanced
   Canvas attributes kept), with each graph's pictures. Unzip it and open the folder as a vault to
   read it offline on the laptop; edits made there are not sent back.
@@ -133,8 +133,19 @@ selected note (**Add to note**, in Edit mode) or **Delete…** it.
   (HEIC is turned into JPEG where the browser can read it, as Safari can; SVG is refused, as it can
   carry scripts). Whether to add limits before a second user is
   [issue #34](https://github.com/akshayDev17/graph-notes/issues/34).
-
-Not yet: pictures in the installed app's offline copy. It comes in its own later change.
+- **Offline.** The installed app keeps a copy of every picture its saved graphs' current cards
+  show (your own graphs and others' public ones), so a graph read offline looks as it does online.
+  It is saved after each visit's graph list and each save, the graph on screen first, while the
+  status line says "Saving images for offline · 34 of 120". Library pictures on no card, and older
+  versions, are not saved. The copy keeps within a budget, the smaller of 1 GB and half the free
+  space the browser reports, the least recently viewed going first (never the graph on screen's);
+  a picture that still does not fit is skipped and the rest are saved (once the browser itself is
+  out of space, saving stops there). Whenever the budget leaves a picture out, skipped or evicted,
+  the status line warns "Offline copy full: 212 of 240 images saved". Offline, a picture not saved
+  yet shows "Not saved for offline yet", and the status line counts the graph's.
+  Delete image drops this device's copy at once; one deleted on another device goes the next time
+  this one is online. Moving a graph to the trash, deleting it forever, Sign out and another person
+  signing in on the browser drop copies too.
 
 ## Version history and recovery
 

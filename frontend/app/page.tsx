@@ -19,6 +19,10 @@
  * into this graph's library first. Delete image is the one irreversible step: it
  * needs saved changes, and the editor then takes the version it wrote.
  *
+ * Once the service worker is ready and a fresh list has confirmed the reader, the
+ * pictures the saved graphs' cards show are saved for offline too (lib/offlineImages.ts),
+ * after each list load and each save of the graph on screen; the status line counts them.
+ *
  * Signed out (the list's first answer is Access turning the reader away), it is the
  * public gallery instead (components/PublicGallery.tsx), with Sign in: once the owner
  * makes /graph open signed out, that is what a visitor without an account sees here
@@ -85,6 +89,16 @@ import {
   type GraphResponse,
 } from '@/lib/graphData';
 import { chooseGraph, withGraphParam } from '@/lib/graphSelection';
+import {
+  forgetAllOfflineImages,
+  forgetOfflineImagesOf,
+  forgetOfflineImage,
+  noteViewed,
+  offlineImagesNow,
+  syncOfflineImages,
+  unsavedIn,
+  type OfflineImages,
+} from '@/lib/offlineImages';
 import { applyUpdate, registerServiceWorker } from '@/lib/serviceWorker';
 import { rememberSignedIn, shouldTryRenewal, signOut, STORAGE_PREFIX } from '@/lib/signOut';
 
@@ -198,6 +212,9 @@ export default function Page() {
   const [signedOut, setSignedOut] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [graphToken, setGraphToken] = useState(0);
+  // The pictures' offline copy, as the status line counts it; and how many times the list's graphs were saved for offline.
+  const [offlineImages, setOfflineImages] = useState<OfflineImages | null>(null);
+  const [savedRounds, setSavedRounds] = useState(0);
   const online = useOnline();
   const shownSlug = useRef<string | null>(null);
   // The graph on screen, for work that finishes after the render it started in (the list load).
@@ -233,6 +250,7 @@ export default function Page() {
     if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
       navigator.serviceWorker.ready.then(() => setOfflineReady(true)).catch(() => {});
     }
+    setOfflineImages(offlineImagesNow());
   }, []);
 
   useEffect(() => {
@@ -260,7 +278,10 @@ export default function Page() {
         registerServiceWorker(setUpdate);
         setListed(true);
       }
-      if (anotherReader) forget();
+      if (anotherReader) {
+        forget();
+        await forgetAllOfflineImages();
+      }
       setReader(fresh.kind === 'ok' ? (fresh.data.me ?? null) : null);
       if (fresh.kind === 'ok') {
         rememberSignedIn();
@@ -279,7 +300,9 @@ export default function Page() {
         }
         // The chosen graph is fetched by its own load below; a second copy arriving late could
         // replace a newer saved one in the offline cache.
-        if (listToken === 0) void saveGraphsForOffline(graphs.map((g) => g.slug).filter((s) => s !== chosen));
+        if (listToken === 0) {
+          void saveGraphsForOffline(graphs.map((g) => g.slug).filter((s) => s !== chosen)).then(() => setSavedRounds((n) => n + 1));
+        } else setSavedRounds((n) => n + 1);
       } else {
         if (saved && listToken === 0) {
           const choice = chooseOnLoad(saved.graphs);
@@ -526,6 +549,7 @@ export default function Page() {
     if (!removed) return res.kind === 'error' || res.kind === 'conflict' ? res.message : 'Could not reach the server.';
     forget(gone.slug);
     await dropCachedGraph(gone.slug);
+    await forgetOfflineImagesOf(gone.slug);
     // This also replaces an Undo offer for the graph: there is nothing left to bring back.
     setNotice({ text: `Deleted “${gone.title}” forever.` });
     return null;
@@ -763,6 +787,7 @@ export default function Page() {
     if (!gone) return res.kind === 'error' ? res.message : res.kind === 'offline' ? 'Offline: try again when connected.' : 'Sign in again first.';
     setLibrary((l) => (l && l.slug === slug ? { slug, images: l.images.filter((i) => i.file !== image.file) } : l));
     setRemovedHere((all) => new Set([...all, `${slug}/${image.file}`]));
+    void forgetOfflineImage(ownImageUrl(slug, image.file, API_BASE));
     if (res.kind === 'ok' && res.data.removed_from.length) await reloadGraph();
     setNotice({ text: `Deleted “${image.name}” for good.` });
     return null;
@@ -847,6 +872,34 @@ export default function Page() {
   const failed = hereUploads.filter((u) => u.error && u.target.kind !== 'note');
   const previewDeleted =
     preview && images ? imagesIn((preview.canvas.nodes ?? []).map((n) => (typeof n.text === 'string' ? n.text : '')).join('\n')).filter((i) => i.slug === preview.slug && !byFile?.has(i.file)).length : 0;
+
+  // ── pictures for offline ─────────────────────────────────────────────────
+  // The graph on screen as the server last gave it (an unsaved edit is not saved for offline).
+  const screen = data && data.slug === slug ? data : null;
+  const screenGraph = useMemo(() => (screen ? { slug: screen.slug, mine: screen.mine !== false, canvas: screen.canvas } : null), [screen]);
+  const screenNow = useRef(screen);
+  screenNow.current = screen;
+  const listNow = useRef(list);
+  listNow.current = list;
+  const listSlugs = list.map((g) => g.slug).join(' ');
+  const screenVersion = screen ? `${screen.slug}@${versionNumber(screen.version)}` : '';
+  useEffect(() => {
+    if (screenGraph) noteViewed(screenGraph);
+    // Once per graph opened: what counts is when it was last on screen.
+  }, [screenGraph?.slug]);
+  // After the list's graphs are saved for offline, and after each save of the graph on screen; a moment
+  // later, so a burst of saves makes one sync. Only for a reader the server confirmed, online, with the
+  // service worker there to serve the copy.
+  useEffect(() => {
+    if (!reader || !online || !offlineReady || savedRounds === 0) return;
+    const timer = window.setTimeout(() => void syncOfflineImages(listNow.current.map((g) => g.slug), screenNow.current, libraryNow.current, setOfflineImages), 300);
+    return () => window.clearTimeout(timer);
+  }, [reader, online, offlineReady, savedRounds, listSlugs, screenVersion]);
+  const offlineNow = sync === 'offline' || !online;
+  const unsavedHere = useMemo(
+    () => (offlineNow && screenGraph && offlineImages ? unsavedIn(screenGraph, offlineImages.held, window.location.href, API_BASE) : 0),
+    [offlineNow, screenGraph, offlineImages],
+  );
 
   // Leaving while a picture is still on its way asks first, as unsaved edits do.
   useEffect(() => {
@@ -969,7 +1022,16 @@ export default function Page() {
           ))}
           {graph && !preview && offlineReady && <span className="badge ok">✓ Offline ready · graph from {date}</span>}
           {graph && !preview && !offlineReady && <span className="badge">Graph from {date}</span>}
-          {(sync === 'offline' || !online) && <span className="badge warn">Offline: showing the saved copy, read-only</span>}
+          {offlineNow && <span className="badge warn">Offline: showing the saved copy, read-only</span>}
+          {offlineNow && unsavedHere > 0 && !preview && (
+            <span className="badge">{unsavedHere === 1 ? '1 image' : `${unsavedHere} images`} not saved for offline yet</span>
+          )}
+          {!offlineNow && offlineImages?.saving && (
+            <span className="badge" role="status">Saving images for offline · {offlineImages.saved} of {offlineImages.wanted}</span>
+          )}
+          {offlineImages?.full && !offlineImages.saving && (
+            <span className="badge warn">Offline copy full: {offlineImages.saved} of {offlineImages.wanted} images saved</span>
+          )}
           {sync === 'signin' && (
             <a className="badge warn" href="/graph/signin">
               Sign in to refresh

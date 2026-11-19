@@ -180,6 +180,9 @@ export function VisibilityDialog({
   );
 }
 
+/** A device that is offline cannot hear of the delete until it next syncs (lib/offlineImages.ts). */
+const OTHER_DEVICES = 'Copies saved for offline on your other devices go the next time they are online.';
+
 /**
  * Delete image: the one way an image leaves a graph's library, and it cannot be undone. It names every
  * card that shows the image (they lose it, as one new version), so Cancel has the focus.
@@ -228,7 +231,7 @@ export function DeleteImageDialog({
               ))}
             </ul>
             <p className="muted small-print">
-              Older versions in History will show &ldquo;Image removed&rdquo;.{publicGraph ? ' It leaves the public page at once.' : ''}
+              Older versions in History will show &ldquo;Image removed&rdquo;.{publicGraph ? ' It leaves the public page at once.' : ''} {OTHER_DEVICES}
             </p>
           </>
         ) : (
@@ -236,7 +239,7 @@ export function DeleteImageDialog({
             <p>
               Delete it from <strong>{graphTitle}</strong> for good? It isn&rsquo;t on any card.
             </p>
-            <p className="muted small-print">Older versions in History that show it will show &ldquo;Image removed&rdquo;.</p>
+            <p className="muted small-print">Older versions in History that show it will show &ldquo;Image removed&rdquo;. {OTHER_DEVICES}</p>
           </>
         )}
         <p>
