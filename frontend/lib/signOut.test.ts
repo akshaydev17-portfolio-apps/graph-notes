@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 
 import { cacheGraph, fetchFresh, graphUrl, graphsUrl, loadGraphList, publicGraphsUrl, readCachedGraph, setSavingForOffline, type GraphResponse } from './graphData.ts';
+import { syncOfflineImages } from './offlineImages.ts';
 import { checkSession, clearPrivateData, opensSignedOut, rememberSignedIn, shouldTryRenewal, signOut, STORAGE_PREFIX } from './signOut.ts';
 
 const ORIGIN = 'https://example.test';
@@ -135,6 +136,36 @@ test('a graph download, or an editor save, finishing after Sign out began puts n
   assert.equal((await download).kind, 'ok', 'the download itself went through');
   await cacheGraph(graph('saved-late'));
 
+  assert.deepEqual(cachedUrls(), []);
+});
+
+test('the pictures saved for offline and their index go with Sign out, and a picture still downloading puts nothing back', async () => {
+  const shown = (file: string): GraphResponse => ({
+    ...graph('secret'),
+    canvas: { nodes: [{ id: 'a', type: 'text', text: `## A\n![photo](attachments/secret/${file})`, x: 0, y: 0, width: 260, height: 120 }], edges: [] },
+  });
+  let hold: Promise<void> = Promise.resolve();
+  const before = globalThis.fetch;
+  globalThis.fetch = (async (input: string) => {
+    if (!String(input).includes('/images/')) return before(input);
+    await hold;
+    return new Response('jpeg bytes', { status: 200, headers: { 'content-type': 'image/jpeg' } });
+  }) as typeof fetch;
+  await visitSignedIn();
+  await syncOfflineImages(['secret'], shown('img_7f3a91c0e1b2d4f5.jpg'), () => undefined);
+  assert.equal(caches.get('graph-images-v1')?.size, 1, 'the visit saved the picture for offline');
+  assert.ok(storage.has(`${STORAGE_PREFIX}offline-images`), 'with its index');
+
+  let release!: () => void;
+  hold = new Promise((resolve) => (release = resolve));
+  const late = syncOfflineImages(['secret'], shown('img_0123456789abcdef.png'), () => undefined);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  await signOut(() => undefined);
+  release();
+  await late;
+
+  assert.equal(caches.has('graph-images-v1'), false, 'no pictures copy');
+  assert.equal(storage.has(`${STORAGE_PREFIX}offline-images`), false, 'and no index');
   assert.deepEqual(cachedUrls(), []);
 });
 

@@ -29,6 +29,11 @@ export function setSavingForOffline(on: boolean): void {
   saving = on;
 }
 
+/** Whether anything may still be saved for offline: false once sign-out begins (the pictures' copy follows it too). */
+export function savingForOffline(): boolean {
+  return saving;
+}
+
 /** `GET /graph/api/graphs/<slug>`: the graph's summary and its raw canvas, which this app draws from. */
 export type GraphResponse = {
   slug: string;

@@ -315,3 +315,36 @@ test('the public page is network-only: it is never served from, nor stored as, t
   }
   assert.equal(await (await sw.caches.match('/graph/')).text(), before, 'the cached /graph/ is untouched');
 });
+
+const OWN_IMAGE = '/graph/api/graphs/rag/images/img_7f3a91c0e1b2d4f5.jpg';
+const PUBLIC_IMAGE = '/graph/api/public/graphs/theirs/images/img_0123456789abcdef.png';
+const picture = (body) => new Response(body, { headers: { 'content-type': 'image/jpeg' } });
+
+test('a picture comes from the network while it answers, a 404 included; its saved copy only when the network fails', async () => {
+  const sw = await installed();
+  const saved = await sw.caches.open('graph-images-v1');
+  await saved.put(new URL(OWN_IMAGE, ORIGIN).href, picture('saved own'));
+  await saved.put(new URL(PUBLIC_IMAGE, ORIGIN).href, picture('saved public'));
+  sw.net.routes[OWN_IMAGE] = () => picture('fresh own');
+
+  assert.equal(await (await sw.request(OWN_IMAGE)).text(), 'fresh own', 'online, the network answers');
+  assert.equal((await sw.request(PUBLIC_IMAGE)).status, 404, 'a 404 is the answer (deleted, or no longer public), not the saved copy');
+
+  sw.net.offline = true;
+  assert.equal(await (await sw.request(OWN_IMAGE)).text(), 'saved own', 'offline, the owner\'s route answers from the copy');
+  assert.equal(await (await sw.request(PUBLIC_IMAGE)).text(), 'saved public', 'and so does the public route');
+  assert.equal((await sw.request('/graph/api/graphs/rag/images/img_fedcba9876543210.webp')).type, 'error', 'a picture not saved is a network error, as offline');
+  assert.equal((await sw.request(`${OWN_IMAGE}?at=3`)).type, 'error', 'a history preview is never answered from the copy');
+
+  sw.net.offline = false;
+  sw.net.routes[OWN_IMAGE] = () => new Response('{"error":"cannot check sign-ins"}', { status: 503 });
+  assert.equal(await (await sw.request(OWN_IMAGE)).text(), 'saved own', 'a 503 (the server cannot check sign-ins) counts as offline');
+  assert.deepEqual([...sw.caches.stores.get('graph-images-v1').keys()].map((h) => new URL(h).pathname).sort(), [PUBLIC_IMAGE, OWN_IMAGE].sort(), 'the worker never writes the copy');
+});
+
+test('only the two picture GETs are answered by the worker; every other API route, the library list included, stays network-only', async () => {
+  const sw = await installed();
+  for (const path of ['/graph/api/graphs/rag/images', '/graph/api/graphs/rag/images/not-a-file.jpg', '/graph/api/graphs/rag/images/img_7f3a91c0e1b2d4f5.svg', '/graph/api/export/images']) {
+    assert.equal(await sw.request(path), null, path);
+  }
+});

@@ -4,8 +4,9 @@
  *
  * What this browser keeps of a signed-in reader is their offline copy (the
  * `graph-data-v1` cache from graphData.ts: their list, which names them, and
- * their graphs) and what the page remembers in local storage (`graph-notes:*`,
- * the last graph opened). All of it goes, first and whatever happens next, so
+ * their graphs; and `graph-images-v1` from offlineImages.ts, their graphs'
+ * pictures) and what the page remembers in local storage (`graph-notes:*`,
+ * the last graph opened, the pictures' index). All of it goes, first and whatever happens next, so
  * the next person on the browser cannot open those graphs offline. The service
  * worker's caches hold the app's own files, which anyone may load; any
  * /graph/api/ response one of them holds (none do today) goes too, apart from
@@ -35,8 +36,8 @@ import { API_BASE, classifyResponse, graphsUrl, setSavingForOffline } from './gr
 
 /** The page's own local-storage keys all start with this. */
 export const STORAGE_PREFIX = 'graph-notes:';
-/** graphData.ts's offline copy: every entry in it is the signed-in reader's. */
-const DATA_CACHE = 'graph-data-v1';
+/** graphData.ts's and offlineImages.ts's offline copies: every entry in them is the signed-in reader's. */
+const PRIVATE_CACHES = ['graph-data-v1', 'graph-images-v1'];
 const PRIVATE_API = /^\/graph\/api\/(?!public(?:\/|$))/;
 
 const LOGOUT_URL = `${API_BASE}/cdn-cgi/access/logout`;
@@ -46,7 +47,7 @@ const SIGNED_OUT_PATH = '/graph/public';
 const logoutUrl = (origin: string) => `${LOGOUT_URL}?returnTo=${encodeURIComponent(origin + SIGNED_OUT_PATH)}`;
 
 /**
- * Drops everything this browser holds of the signed-in reader: the offline copy,
+ * Drops everything this browser holds of the signed-in reader: the offline copies,
  * any private API response in another cache, and the page's local storage.
  * Needs no network, and never throws: storage that cannot be reached holds nothing to clear.
  */
@@ -60,9 +61,9 @@ export async function clearPrivateData(): Promise<void> {
   }
   if (typeof caches === 'undefined') return;
   try {
-    await caches.delete(DATA_CACHE);
+    await Promise.all(PRIVATE_CACHES.map((name) => caches.delete(name)));
     for (const name of await caches.keys()) {
-      if (name === DATA_CACHE) continue;
+      if (PRIVATE_CACHES.includes(name)) continue;
       const cache = await caches.open(name);
       const held = await cache.keys();
       await Promise.all(held.filter((req) => PRIVATE_API.test(new URL(req.url).pathname)).map((req) => cache.delete(req)));
