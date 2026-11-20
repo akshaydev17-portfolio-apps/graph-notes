@@ -569,10 +569,10 @@ textarea.input { resize: vertical; min-height: 120px; font-family: var(--font-mo
 .panel-head-actions { display: flex; align-items: center; gap: 2px; flex: none; }
 .wf-minimize { display: inline-flex; align-items: center; justify-content: center; align-self: stretch; }
 /* The minimized directions (FollowArrows): pills in the badges' look and height, in the accent as the Public
-   badge is; at the first or last step the arrow greys out. Out of flow over the canvas's top right, above its
-   panels, so showing them never resizes the status line or the canvas; placeArrows puts them level with the
-   status line where it has room for them. */
-.wf-mini { position: absolute; z-index: 11; top: 12px; right: 16px; display: inline-flex; align-items: center; gap: 6px; }
+   badge is; at the first or last step the arrow greys out. Out of flow over the canvas's top right, so showing
+   them never resizes the status line or the canvas; placeArrows puts them level with the status line where it
+   has room for them. Under the side panels (z-index 10): one opened over them hides them until it closes. */
+.wf-mini { position: absolute; z-index: 9; top: 12px; right: 16px; display: inline-flex; align-items: center; gap: 6px; }
 .wf-mini-button { display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 999px; background: none; }
 .wf-mini-pill { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: calc(1.45em + 8px);
   color: var(--accent); border-color: currentColor; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }

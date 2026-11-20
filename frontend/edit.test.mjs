@@ -2623,6 +2623,45 @@ test('on a 320px phone, a workflow tried from its editor minimizes to ‹ › be
   assert.deepEqual(errors, []);
 });
 
+test('minimized at 1440px, a side panel opened over the arrows covers them: History\'s and Images\' × take the click and close them, the step unchanged', async (t) => {
+  const { page, errors } = await openApp(t, { seed: W1_GRAPH, at: `/graph/?g=w1&w=${W1_ID}&step=2` });
+  const directions = page.getByRole('complementary', { name: 'Directions: W1 · axes' });
+  await directions.getByText('Step 2 of 5').waitFor();
+  await renameTo(page, 'W1 renamed');
+  await directions.getByRole('button', { name: 'Minimize directions' }).click();
+  const { mini } = miniOf(page);
+  await mini.waitFor();
+  const openFromMenu = async (name) => {
+    await page.getByRole('button', GRAPH_MENU).click();
+    await page.getByRole('menuitem', { name }).click();
+    return page.getByRole('complementary', { name });
+  };
+  /** Clicks the top of a panel's ×, where the arrows sit under it, and checks that it closed the panel and left the step. */
+  const closeOver = async (panel) => {
+    const close = await panel.getByRole('button', { name: 'Close' }).boundingBox();
+    const arrows = await mini.boundingBox();
+    const top = close.y + close.height * 0.25;
+    assert.ok(arrows.x < close.x + close.width && arrows.x + arrows.width > close.x && arrows.y <= top && arrows.y + arrows.height >= top,
+      `the arrows sit under the panel's × (${JSON.stringify({ arrows, close })})`);
+    await page.mouse.click(close.x + close.width / 2, top);
+    await panel.waitFor({ state: 'detached' });
+    assert.equal(followParams(page).step, '2', 'the click closed the panel and stepped nothing');
+    await mini.waitFor();
+  };
+
+  // Viewing an older version puts its banner above the canvas, so the arrows sit at the canvas's top right.
+  const history = await openFromMenu('History');
+  await history.locator('.version', { hasText: 'v3' }).waitFor();
+  await history.locator('.version', { hasText: 'v2' }).click();
+  await page.getByRole('button', { name: 'Back to current' }).waitFor();
+  await closeOver(await openFromMenu('Images'));
+  assert.ok(await mini.isVisible(), 'the arrows come back when the panel closes');
+  await closeOver(await openFromMenu('History'));
+  assert.equal(await page.getByRole('button', { name: 'Back to current' }).count(), 0, 'closing History leaves the version');
+  assert.ok(await mini.isVisible());
+  assert.deepEqual(errors, []);
+});
+
 test('a card\'s note sheet shows its Workflow tags apart from its clusters, and follows a workflow from that card\'s step', async (t) => {
   const canvas = structuredClone(W1_CANVAS);
   canvas.nodes.find((n) => n.id === cardId('P2')).workflowTags = ['draft', 'check-proof'];
