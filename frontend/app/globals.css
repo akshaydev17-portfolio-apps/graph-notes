@@ -564,6 +564,24 @@ textarea.input { resize: vertical; min-height: 120px; font-family: var(--font-mo
 .wf-nav .button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-height: 46px; padding: 6px 10px; border-radius: 10px; min-width: 0; }
 .wf-nav .button > span:first-child { font-weight: 600; }
 .wf-nav-hint { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-weight: 400; opacity: .85; }
+/* Minimize (beside ×) hides the panel, still mounted, and leaves ‹ step › at the end of the status line. */
+.panel[hidden] { display: none; }
+.panel-head-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.wf-minimize { display: inline-flex; align-items: center; justify-content: center; align-self: stretch; }
+/* The minimized directions (FollowArrows): pills in the badges' look and height, at the right of the status
+   line, in the accent as the Public badge is; at the first or last step the arrow greys out. Above the canvas,
+   so a phone's taller tap target is never under it. */
+.wf-mini { position: relative; z-index: 11; margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+.wf-mini-button { display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 999px; background: none; }
+.wf-mini-pill { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: calc(1.45em + 8px);
+  color: var(--accent); border-color: currentColor; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wf-mini-pill.arrow { min-width: 36px; }
+.badge.wf-mini-pill svg { margin: 0; vertical-align: 0; flex: none; }
+.wf-mini-button:hover:not(:disabled) .wf-mini-pill { background: color-mix(in srgb, var(--accent) 8%, var(--card)); }
+.wf-mini-button:disabled { cursor: not-allowed; }
+.wf-mini-button:disabled .wf-mini-pill { color: var(--muted); border-color: var(--border); opacity: .6; }
+.wf-mini-button:focus-visible { outline: none; }
+.wf-mini-button:focus-visible .wf-mini-pill { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* The route editor. */
 .wf-how { margin: 0 0 4px; padding: 6px 10px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 8%, var(--card)); color: var(--text-body, var(--text)); }
@@ -615,4 +633,9 @@ textarea.input { resize: vertical; min-height: 120px; font-family: var(--font-mo
   .wf-here { max-height: 120px; }
   .wf-nav .button { min-height: 50px; }
   .panel.wf-editor.compact { padding-top: 10px; }
+  /* 44px tap targets that take no more room than the badge or the title line they sit in. */
+  .wf-mini-button { min-width: 44px; min-height: 44px; margin: -9.3px 0; }
+  .wf-mini-pill.arrow { min-width: 44px; }
+  .wf-directions .panel-head-actions { margin: -10px -10px -10px 0; }
+  .wf-directions .panel-head-actions .icon-button { min-width: 44px; min-height: 44px; }
 }

@@ -24,7 +24,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { VisibilityIcon } from '@/components/EditToolbar';
 import { GraphView, type Selection } from '@/components/GraphView';
 import { ImageSource, NoteMarkdown } from '@/components/ImageViewer';
-import { Directions, NoteWorkflowRows, useFollow, WorkflowsChip, WorkflowsPanel } from '@/components/Workflows';
+import { Directions, FollowArrows, NoteWorkflowRows, useFollow, useMinimized, WorkflowsChip, WorkflowsPanel } from '@/components/Workflows';
 import { followLook, membership, routesOf, stepFits } from '@/lib/follow';
 import { clustersByNode, hiddenNodeIds, noteTitle, type GraphSummary } from '@/lib/graph';
 import { stepOf } from '@/lib/workflows';
@@ -149,6 +149,8 @@ export function PublicGallery() {
   const { follow, open: openFollow, close: closeFollow } = useFollow(slug, followable, drawn !== null);
   const followed = follow ? routes.get(follow.workflow) : undefined;
   const followView = followed?.followable && follow ? stepOf(followed, follow.step) : null;
+  const { minimized, minimize, expand } = useMinimized(followView && follow ? follow.workflow : null);
+  const stepTo = (i: number) => follow && followed && openFollow({ workflow: follow.workflow, step: Math.max(0, Math.min(i, followed.levels.length - 1)) });
   const followProp = useMemo(() => {
     if (!followed || !followView || !doc || !drawn) return null;
     const rectOf = (id: string) => (hidden.has(id) ? null : drawn.nodes.find((n) => n.id === id) ?? null);
@@ -218,6 +220,9 @@ export function PublicGallery() {
             <VisibilityIcon visibility="public" /> Public · view only
           </span>
           <span className="badge">Saved {formatDate(graph.data.version?.saved_at)}</span>
+          {minimized && followed && followView && drawn && (
+            <FollowArrows name={followed.workflow.name || 'Untitled workflow'} step={followView.index} count={followView.count} onStep={stepTo} onExpand={expand} />
+          )}
         </div>
       )}
 
@@ -290,11 +295,13 @@ export function PublicGallery() {
             workflows={drawn.workflows}
             routes={routes}
             nameOf={nameOf}
-            onStep={(i) => openFollow({ workflow: follow.workflow, step: Math.max(0, Math.min(i, followed.levels.length - 1)) })}
+            onStep={stepTo}
             onFollow={(id, step) => openFollow({ workflow: id, step: step ?? 0 })}
             onOpenNote={setOpenNote}
             back={{ label: 'All workflows', onClick: () => { closeFollow(); setPanelOpen(true); } }}
             onClose={closeFollow}
+            minimized={minimized}
+            onMinimize={minimize}
           />
         )}
       </div>

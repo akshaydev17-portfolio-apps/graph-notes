@@ -46,7 +46,7 @@ import { Inspector, type InspectorWorkflows, type NoteImages } from '@/component
 import { HistoryPanel, ImagesPanel, TrashPanel, when, type UploadRow } from '@/components/Panels';
 import { PublicGallery, signInUrl } from '@/components/PublicGallery';
 import { useEditor } from '@/components/useEditor';
-import { Directions, NoteWorkflowRows, useFollow, WorkflowEditor, WorkflowsChip, WorkflowsPanel } from '@/components/Workflows';
+import { Directions, FollowArrows, NoteWorkflowRows, useFollow, useMinimized, WorkflowEditor, WorkflowsChip, WorkflowsPanel } from '@/components/Workflows';
 import {
   copyImages,
   createGraph,
@@ -409,6 +409,8 @@ export default function Page() {
   const [followFrom, setFollowFrom] = useState<'list' | 'editor'>('list');
   const followed = follow ? routes.get(follow.workflow) : undefined;
   const followView = followed?.followable && follow ? stepOf(followed, follow.step) : null;
+  const { minimized, minimize, expand } = useMinimized(followView && follow ? follow.workflow : null);
+  const stepTo = (i: number) => follow && followed && openFollow({ workflow: follow.workflow, step: Math.max(0, Math.min(i, followed.levels.length - 1)) });
   const followProp = useMemo(() => {
     if (!followed || !followView || !routeDoc || !graph) return null;
     const rectOf = (id: string) => (hidden.has(id) ? null : graph.nodes.find((n) => n.id === id) ?? null);
@@ -1209,6 +1211,9 @@ export default function Page() {
               Update ready, tap to reload
             </button>
           )}
+          {minimized && followed && followView && workflows && (
+            <FollowArrows name={followed.workflow.name || 'Untitled workflow'} step={followView.index} count={followView.count} onStep={stepTo} onExpand={expand} />
+          )}
         </div>
 
         {status?.kind === 'conflict' && (
@@ -1348,7 +1353,7 @@ export default function Page() {
               workflows={workflows}
               routes={routes}
               nameOf={nameOf}
-              onStep={(i) => openFollow({ workflow: follow.workflow, step: Math.max(0, Math.min(i, followed.levels.length - 1)) })}
+              onStep={stepTo}
               onFollow={(id, step) => openFollow({ workflow: id, step: step ?? 0 })}
               onOpenNote={editing ? undefined : setOpenNote}
               back={
@@ -1357,6 +1362,8 @@ export default function Page() {
                   : { label: 'All workflows', onClick: () => { closeFollow(); setPanel('workflows'); } }
               }
               onClose={closeFollow}
+              minimized={minimized}
+              onMinimize={minimize}
             />
           )}
           {builtRoute && editor && !follow && (
