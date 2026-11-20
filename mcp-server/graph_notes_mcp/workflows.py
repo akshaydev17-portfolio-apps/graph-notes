@@ -15,8 +15,9 @@ derived: the cards on the route with no next step.
 References are read leniently: a step whose link is gone, a start card that was deleted
 or a prerequisite that no longer exists is a warning, never a refusal, so a save from a
 client that does not know workflows never breaks the graph. What is made here is checked
-strictly, and the edits that remove links or cards also remove the steps that used them
-(``pruned``), in the same version.
+strictly, except loops: until issue 46 is decided, a step that makes the route loop back is
+accepted with a warning that loops are not supported yet. The edits that remove links or
+cards also remove the steps that used them (``pruned``), in the same version.
 
 Follow walks a route one depth level per step: a card's step is one more than the
 longest way to it from the start, so a card comes after everything leading into it, and
@@ -57,7 +58,17 @@ def title(node: dict) -> str:
         shown = str(node.get({"link": "url", "file": "file", "group": "label"}.get(kind, "id")) or "").strip()
     if not shown:
         return f"(empty card {node['id']})"
-    return shown if len(shown) <= TITLE_LENGTH else shown[:TITLE_LENGTH - 1].rstrip() + "…"
+    return _short(shown)
+
+
+def _short(text: str) -> str:
+    return text if len(text) <= TITLE_LENGTH else text[:TITLE_LENGTH - 1].rstrip() + "…"
+
+
+def note(names: list[str], done: str) -> str:
+    """The short label History gives a version that changed these workflows: one by its name
+    ('W1 · axes updated'), more by their number ('2 workflows added')."""
+    return f"{_short(str(names[0]))} {done}" if len(names) == 1 else f"{len(names)} workflows {done}"
 
 
 def _walkable(edge: dict, start: str) -> bool:

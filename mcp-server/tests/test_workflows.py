@@ -388,6 +388,27 @@ def test_a_workflow_made_followed_changed_pruned_and_removed_through_the_tools(a
     assert len(app.edge.canvas("pca")["workflows"]) == 2
 
 
+def test_each_workflow_change_sends_history_a_short_note_saying_what_changed(app):
+    def sent_note() -> str | None:
+        body = [body for method, _, _, body in app.edge.requests if method == "PUT"][-1]
+        return json.loads(body).get("note")
+
+    two = app.call("add_workflows", slug="pca", version=1, workflows=[
+        {"name": "W1 · axes", "start": "p13", "steps": w1_steps()[:1]}, {"name": "W2 · scores", "start": "p4"}])
+    assert sent_note() == two["note"] == "2 workflows added"
+    w1, w2 = (a["id"] for a in two["added"])
+    app.call("update_workflows", slug="pca", version=2, workflows=[{"id": w1, "description": "What does PCA compute?"}])
+    assert sent_note() == "W1 · axes updated"
+    long = "W3 · " + "why " * 40
+    app.call("add_workflows", slug="pca", version=3, workflows=[{"name": long, "start": "p13"}])
+    assert sent_note().endswith("… added") and len(sent_note()) <= workflows.TITLE_LENGTH + len(" added")
+    app.call("remove_workflows", slug="pca", version=4, workflow_ids=[w2, w2])
+    assert sent_note() == "W2 · scores removed"
+    app.call("unlink_notes", slug="pca", version=5, link_ids=[link_id("p1", "p13")])
+    assert sent_note() is None
+    assert app.call("read_graph", slug="pca")["version"] == 6
+
+
 def test_a_workflow_change_from_an_old_version_saves_nothing_and_shows_the_workflows(app):
     app.call("add_workflows", slug="pca", version=1, workflows=[{"name": "W", "start": "p13", "steps": w1_steps()[:1]}])
     with pytest.raises(ToolError, match="Nothing was saved") as refused:

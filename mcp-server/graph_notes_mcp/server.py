@@ -350,9 +350,11 @@ def build_server(api: Api) -> FastMCP:
         return graph
 
     def edit(slug: str, version: int, change: Callable[[dict], tuple[dict, dict]]) -> dict:
-        """Applies ``change`` (canvas -> (canvas, what to report)) to version ``version`` of my graph and saves it."""
+        """Applies ``change`` (canvas -> (canvas, what to report)) to version ``version`` of my graph and saves it,
+        labelled in History by the report's ``note`` when it has one."""
         after, report = change(editable(slug, version)["canvas"])
-        return {**saved(slug, version, lambda: client.save_graph(api, slug, version, canvas=after)), **report}
+        return {**saved(slug, version, lambda: client.save_graph(api, slug, version, canvas=after,
+                                                                 note=report.get("note"))), **report}
 
     def copy_in(slug: str, wanted: dict[str, list[str]]) -> tuple[dict[str, str], list[tuple[str, str]]]:
         """Copies ``wanted`` (``{source slug: [files]}``) into my graph ``slug``'s library, as the web app's
@@ -737,7 +739,7 @@ def build_server(api: Api) -> FastMCP:
         workflow's id (with your key), its cards, steps and ends. Never encode a workflow in clusters."""
         def change(doc: dict) -> tuple[dict, dict]:
             after, added = flows.add(doc, [w.model_dump() for w in workflows])
-            return after, {"added": added}
+            return after, {"added": added, "note": flows.note([w["name"] for w in added], "added")}
         return edit(slug, version, change)
 
     @tool(REPLACES)
@@ -749,7 +751,7 @@ def build_server(api: Api) -> FastMCP:
         content the person made: do it only when they ask."""
         def change(doc: dict) -> tuple[dict, dict]:
             after, updated = flows.update(doc, [w.model_dump() for w in workflows])
-            return after, {"updated": updated}
+            return after, {"updated": updated, "note": flows.note([w["name"] for w in updated], "updated")}
         return edit(slug, version, change)
 
     @tool(REPLACES)
@@ -758,7 +760,8 @@ def build_server(api: Api) -> FastMCP:
         after' lists. Their cards and links stay. Only when the person asks; restore_version undoes it."""
         def change(doc: dict) -> tuple[dict, dict]:
             after, notices = flows.remove(doc, workflow_ids)
-            return after, with_notices({"removed": workflow_ids}, notices)
+            names = [flows.find(doc, i).get("name") for i in dict.fromkeys(workflow_ids)]
+            return after, with_notices({"removed": workflow_ids, "note": flows.note(names, "removed")}, notices)
         return edit(slug, version, change)
 
     # ── images ─────────────────────────────────────────────────────────────
