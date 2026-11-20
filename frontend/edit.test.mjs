@@ -71,8 +71,10 @@ async function start(t, command, args, options, ready) {
  *  session instead, as /graph is once the owner's Access change lets it open signed out
  *  (Access turns the private API away; the pages and the public API answer). `someoneElse`
  *  also starts a second API as that person, over the same database and image bucket
- *  (`otherApi`), as a second signed-in user sees the same Worker. */
-async function openApp(t, { phone = false, cameFrom = null, publish = [], signedOut = false, someoneElse = null } = {}) {
+ *  (`otherApi`), as a second signed-in user sees the same Worker. `seed` makes more graphs first,
+ *  `{slug: {title, canvas, public?}}`, each saved once (version 2, or 3 once made public); `at`
+ *  is the address the tab opens. */
+async function openApp(t, { phone = false, cameFrom = null, publish = [], signedOut = false, someoneElse = null, seed = {}, at = '/graph/?g=example' } = {}) {
   const [port, inspector, apiPort] = [await freePort(), await freePort(), await freePort()];
   const base = `http://127.0.0.1:${port}`;
   const api = `http://127.0.0.1:${apiPort}`;
@@ -105,6 +107,13 @@ async function openApp(t, { phone = false, cameFrom = null, publish = [], signed
   // `requests` is every API call the page made; a test sets `net.instead` to answer some itself.
   const requests = [];
   const net = { instead: signedOut ? signedOutApi : null, offline: false };
+  const write = (method, path, body) =>
+    fetch(`${api}/graph/api${path}`, { method, headers: { origin: base, 'x-graph-notes': '1', 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  for (const [slug, g] of Object.entries(seed)) {
+    assert.equal((await write('POST', '/graphs', { slug, title: g.title })).status, 201, `made ${slug}`);
+    assert.equal((await write('PUT', `/graphs/${slug}`, { base: 1, canvas: g.canvas })).status, 200, `saved ${slug}`);
+    if (g.public) assert.equal((await write('POST', `/graphs/${slug}/visibility`, { base: 2, visibility: 'public' })).status, 200, `made ${slug} public`);
+  }
   for (const slug of publish) {
     const res = await fetch(`${api}/graph/api/graphs/${slug}/visibility`, {
       method: 'POST',
@@ -129,7 +138,7 @@ async function openApp(t, { phone = false, cameFrom = null, publish = [], signed
   page.on('pageerror', (err) => errors.push(String(err)));
   // A page of this site the tab showed before the app, one entry back in its history.
   if (cameFrom) await page.goto(base + cameFrom);
-  await page.goto(`${base}/graph/?g=example`);
+  await page.goto(base + at);
   await page.waitForSelector('.react-flow__node');
   const stored = async (slug) => (await fetch(`${api}/graph/api/graphs/${slug}`)).json();
   /** A save from another device: straight to the API, as the same owner. */
@@ -2247,5 +2256,302 @@ test('another reader on this browser drops the pictures\' copy; theirs is saved 
   await page.getByText('Public · view only').waitFor();
   const publicRoute = `/graph/api/public/graphs/example/images/${one.file}`;
   assert.deepEqual(await eventually(() => savedPictures(page), (s) => s.length === 1 && s[0] === publicRoute), [publicRoute], 'the owner\'s copy went; the reader\'s is their own');
+  assert.deepEqual(errors, []);
+});
+
+// ── Workflows ────────────────────────────────────────────────────────────────────────────────────
+// test-fixtures/w1.canvas has the shape of classical-ml's W1 (its cards' places and its 13 links, with
+// plain text): one step is one depth level, [P13] [P4 P5 L10] [P3 L6] [L12 P2 L5] [L3 S1], and P5 → L3
+// skips levels. W2 starts at P2 and comes after W1. X1 is off the route, linked from P13.
+
+const W1_CANVAS = JSON.parse(readFileSync(join(frontend, 'test-fixtures/w1.canvas'), 'utf8'));
+const W1_ID = W1_CANVAS.workflows[0].id;
+const W1_GRAPH = { w1: { title: 'W1 shape', canvas: W1_CANVAS } };
+const cardId = (code, canvas = W1_CANVAS) => canvas.nodes.find((n) => n.text.startsWith(`## ${code} ·`)).id;
+const linkId = (from, to, canvas = W1_CANVAS) => canvas.edges.find((e) => e.fromNode === cardId(from, canvas) && e.toNode === cardId(to, canvas)).id;
+/** Each card's code and its role in the followed step (`current`, `from`, `next`, `next-far`…, `route`, `off`), or null. */
+const rolesOf = (page) =>
+  page.locator('.react-flow__node-note').evaluateAll((ns) =>
+    Object.fromEntries(ns.map((n) => [n.querySelector('h2')?.textContent.split(' ·')[0], ([...n.classList].find((c) => c.startsWith('wf-')) ?? '').slice(3) || null])));
+const withRole = (roles, role) => Object.keys(roles).filter((code) => roles[code] === role).sort();
+const followParams = (page) => {
+  const url = new URL(page.url());
+  return { g: url.searchParams.get('g'), w: url.searchParams.get('w'), step: url.searchParams.get('step') };
+};
+const undoButton = (page) => page.locator('.edit-toolbar').getByRole('button', { name: 'Undo', exact: true });
+const redoButton = (page) => page.locator('.edit-toolbar').getByRole('button', { name: 'Redo', exact: true });
+/** A workflow's row in the Workflows panel, by its name. */
+const rowOf = (page, name) => page.locator('.wf-row', { has: page.locator('.wf-name', { hasText: name }) });
+const storedWorkflows = (stored, slug = 'w1') => stored(slug).then((g) => g.canvas.workflows ?? []);
+
+test('following a workflow walks one depth level per step with Next, Previous and the arrow keys; the step is in the URL and Back closes the directions', async (t) => {
+  const { page, errors } = await openApp(t, { seed: W1_GRAPH, at: '/graph/?g=w1' });
+  await page.getByRole('button', { name: 'Workflows (2)' }).click();
+  await rowOf(page, 'W1 · axes').getByRole('button', { name: 'Follow' }).click();
+  const directions = page.getByRole('complementary', { name: 'Directions: W1 · axes' });
+  await directions.getByText('Step 1 of 5').waitFor();
+  assert.deepEqual(followParams(page), { g: 'w1', w: W1_ID, step: '1' });
+  let roles = await rolesOf(page);
+  assert.deepEqual(withRole(roles, 'current'), ['P13']);
+  assert.deepEqual(withRole(roles, 'next'), ['L10', 'P4', 'P5']);
+  assert.equal(roles.X1, 'off', 'a card off the route fades');
+  assert.equal(await page.locator(`.react-flow__node[data-id="${cardId('P13')}"] .wf-pill`).textContent(), 'you are here');
+
+  await page.keyboard.press('ArrowRight');
+  await directions.getByText('Step 2 of 5').waitFor();
+  assert.equal(followParams(page).step, '2');
+  roles = await rolesOf(page);
+  assert.deepEqual(withRole(roles, 'current'), ['L10', 'P4', 'P5'], 'a split shows all its branches at once');
+  assert.deepEqual(withRole(roles, 'from'), ['P13']);
+  assert.deepEqual(withRole(roles, 'next'), ['L6', 'P3']);
+  assert.deepEqual(withRole(roles, 'next-far'), ['L3'], 'P5 → L3 skips levels: L3 is told apart');
+  assert.equal(await page.locator(`.react-flow__node[data-id="${cardId('L3')}"] .wf-pill`).textContent(), 'later · step 5');
+  assert.match(await directions.locator('.wf-card-pill.next.far').textContent(), /L3 · card L3.*later · step 5/);
+  const links = await page.locator('.react-flow__edge').evaluateAll((es) => Object.fromEntries(es.map((e) => [e.dataset.id, [...e.classList].find((c) => c.startsWith('wf-'))])));
+  assert.equal(links[linkId('P13', 'P4')], 'wf-in');
+  assert.equal(links[linkId('P4', 'P3')], 'wf-out');
+  assert.equal(links[linkId('P5', 'L3')], 'wf-out-far');
+
+  await directions.getByRole('button', { name: /^Next ›/ }).click();
+  await directions.getByText('Step 3 of 5').waitFor();
+  assert.deepEqual(withRole(await rolesOf(page), 'current'), ['L6', 'P3']);
+  await directions.getByRole('button', { name: /^‹ Previous/ }).click();
+  await directions.getByText('Step 2 of 5').waitFor();
+  await page.keyboard.press('ArrowLeft');
+  await directions.getByText('Step 1 of 5').waitFor();
+  await page.keyboard.press('ArrowLeft');
+  assert.equal(followParams(page).step, '1', 'nothing before the first step');
+
+  // A route card jumps to its step; the step list does too.
+  await directions.locator('.wf-step-list li').nth(4).getByRole('button').click();
+  await directions.getByText('Step 5 of 5').waitFor();
+  assert.deepEqual(withRole(await rolesOf(page), 'current'), ['L3', 'S1']);
+  assert.deepEqual(withRole(await rolesOf(page), 'from-far'), ['P5']);
+  await directions.getByText('Done with W1 · axes.').waitFor();
+  await directions.getByRole('button', { name: 'W2 · scores' }).waitFor();
+
+  await page.goBack();
+  await directions.waitFor({ state: 'detached' });
+  assert.deepEqual(followParams(page), { g: 'w1', w: null, step: null }, 'Back closes the directions and stays on the graph');
+  assert.deepEqual(withRole(await rolesOf(page), 'current'), []);
+  assert.ok((await page.locator('.react-flow__node').count()) > 0);
+  assert.deepEqual(errors, []);
+});
+
+test('a card\'s note sheet shows its Workflow tags apart from its clusters, and follows a workflow from that card\'s step', async (t) => {
+  const canvas = structuredClone(W1_CANVAS);
+  canvas.nodes.find((n) => n.id === cardId('P2')).workflowTags = ['draft', 'check-proof'];
+  const { page, errors } = await openApp(t, { seed: { w1: { title: 'W1 shape', canvas } }, at: '/graph/?g=w1' });
+  assert.equal(await page.getByRole('button', { name: /^Clusters/ }).textContent(), 'Clusters (0)', 'Workflow tags are never clusters');
+  await page.locator(`.react-flow__node[data-id="${cardId('P2')}"]`).click();
+  const sheet = page.getByRole('dialog', { name: 'Note' });
+  assert.deepEqual(await sheet.locator('.note-wf .wtag').allTextContents(), ['draft', 'check-proof']);
+  assert.equal(await sheet.locator('.tags .tag').count(), 0, 'not among the cluster chips');
+  const rows = await sheet.locator('.wf-in-chip').allTextContents();
+  assert.deepEqual(rows.map((r) => r.trim()), ['W1 · axes · step 4 · Follow from here', 'W2 · scores · start · Follow from here']);
+  await sheet.getByRole('button', { name: /W1 · axes · step 4/ }).click();
+  await page.getByRole('complementary', { name: 'Directions: W1 · axes' }).getByText('Step 4 of 5').waitFor();
+  assert.equal(await sheet.count(), 0);
+  // P2 starts W2: the directions offer it.
+  await page.getByRole('button', { name: 'Follow W2 · scores ›' }).click();
+  await page.getByRole('complementary', { name: 'Directions: W2 · scores' }).getByText('Step 1 of 2').waitFor();
+  assert.equal(followParams(page).w, W1_CANVAS.workflows[1].id);
+  assert.deepEqual(errors, []);
+});
+
+test('signed out, a public graph\'s workflows are followed read-only from a shared step; Back closes them, and Sign in comes back to the same step', async (t) => {
+  const { page, errors, net } = await openApp(t, { signedOut: true, seed: { w1: { ...W1_GRAPH.w1, public: true } }, at: `/graph/?g=w1&w=${W1_ID}&step=5` });
+  const directions = page.getByRole('complementary', { name: 'Directions: W1 · axes' });
+  await directions.getByText('Step 5 of 5').waitFor();
+  assert.deepEqual(withRole(await rolesOf(page), 'current'), ['L3', 'S1']);
+  assert.equal(await page.getByRole('link', { name: 'Sign in' }).getAttribute('href'), `/graph/signin?g=w1&w=${W1_ID}&step=5`);
+  await page.keyboard.press('ArrowLeft');
+  await directions.getByText('Step 4 of 5').waitFor();
+  assert.equal(await page.getByRole('link', { name: 'Sign in' }).getAttribute('href'), `/graph/signin?g=w1&w=${W1_ID}&step=4`);
+
+  await page.goBack();
+  await directions.waitFor({ state: 'detached' });
+  assert.deepEqual(followParams(page), { g: 'w1', w: null, step: null });
+  assert.equal(await page.getByRole('combobox', { name: 'Public graph' }).inputValue(), 'w1', 'still on the graph');
+  await page.getByRole('button', { name: 'Workflows (2)' }).click();
+  const panel = page.getByRole('complementary', { name: 'Workflows' });
+  assert.equal(await panel.getByRole('button', { name: /Edit|New workflow/ }).count(), 0, 'read-only: no Edit, no New');
+  await rowOf(page, 'W1 · axes').getByRole('button', { name: 'Follow' }).click();
+  await page.keyboard.press('ArrowRight');
+  await directions.getByText('Step 2 of 5').waitFor();
+
+  net.instead = null; // through Access's login
+  await page.getByRole('link', { name: 'Sign in' }).click();
+  await page.waitForURL(new RegExp(`/graph/\\?g=w1&w=${W1_ID}&step=2$`));
+  await page.getByRole('button', { name: 'Sign out' }).waitFor();
+  await directions.getByText('Step 2 of 5').waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('in Edit mode a new workflow is named, started at a clicked card and built from its dashed links, each click one undo step, and saved', async (t) => {
+  const { page, errors, stored } = await openApp(t, { seed: W1_GRAPH, at: '/graph/?g=w1' });
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await page.getByRole('button', { name: 'Workflows (2)' }).click();
+  await page.getByRole('button', { name: '＋ New workflow' }).click();
+  const editor = page.getByRole('complementary', { name: /^Editing / });
+  await editor.getByRole('heading', { name: 'New workflow' }).waitFor();
+  await page.keyboard.type('W3 · from P4');
+  await editor.getByText('Click a card on the canvas to start from it.').first().waitFor();
+  assert.equal(await page.locator('.route-mark').count(), 0, 'no link to add before there is a start');
+  await page.locator(`.react-flow__node[data-id="${cardId('P4')}"]`).click({ position: { x: 12, y: 12 } });
+  await editor.locator('.wf-start-card', { hasText: 'P4 · card P4' }).waitFor();
+  assert.equal(await page.locator('.react-flow__node.selected').count(), 0, 'picking the start selects nothing');
+
+  const add = (from, to) => page.locator(`.route-mark.add[data-link="${linkId(from, to)}"]`);
+  const remove = (from, to) => page.locator(`.route-mark.remove[data-link="${linkId(from, to)}"]`);
+  await add('P4', 'P3').click();
+  await remove('P4', 'P3').waitFor();
+  await add('P4', 'L6').click();
+  await editor.getByText('Steps · 2').waitFor();
+  await add('P3', 'L12').click(); // offered once P3 is on the route
+  await editor.getByText('Steps · 3').waitFor();
+  assert.equal(await page.locator(`.route-mark.add[data-link="${linkId('P13', 'P4')}"]`).count(), 0, 'a link leading into the route is not offered');
+  await remove('P4', 'P3').click();
+  await editor.getByText('Steps · 2').waitFor();
+  await editor.getByText(/1 step can't be reached from the start: P3 · card P3 → L12 · card L12/).waitFor();
+  await undoButton(page).click();
+  await editor.getByText('Steps · 3').waitFor();
+  await undoButton(page).click();
+  await editor.getByText('Steps · 2').waitFor();
+  await redoButton(page).click();
+  await editor.getByText('Steps · 3').waitFor();
+
+  const saved = await eventually(() => storedWorkflows(stored), (ws) => ws.length === 3 && ws[2].steps.length === 3);
+  assert.deepEqual(saved[2], {
+    id: saved[2].id,
+    name: 'W3 · from P4',
+    start: cardId('P4'),
+    steps: [
+      { link: linkId('P4', 'P3'), from: cardId('P4') },
+      { link: linkId('P4', 'L6'), from: cardId('P4') },
+      { link: linkId('P3', 'L12'), from: cardId('P3') },
+    ],
+  });
+  assert.match(saved[2].id, /^[0-9a-f]{16}$/);
+
+  // Try it follows the unsaved route; its back link returns to editing.
+  await editor.getByRole('button', { name: 'Try it' }).click();
+  const directions = page.getByRole('complementary', { name: 'Directions: W3 · from P4' });
+  await directions.getByText('Step 1 of 3').waitFor();
+  await directions.getByRole('button', { name: '‹ Back to editing' }).click();
+  await editor.waitFor();
+
+  // Delete workflow is an ordinary edit: Undo brings it back.
+  await editor.getByRole('button', { name: 'Delete workflow' }).click();
+  await page.getByRole('complementary', { name: 'Workflows' }).waitFor();
+  await page.getByRole('button', { name: 'Workflows (2)' }).waitFor();
+  await undoButton(page).click();
+  await page.getByRole('button', { name: 'Workflows (3)' }).waitFor();
+  assert.equal((await eventually(() => storedWorkflows(stored), (ws) => ws.length === 3)).length, 3);
+  assert.deepEqual(errors, []);
+});
+
+test('deleting a link takes its steps out of every workflow in the same edit, Undo brings both back, and Restore brings back a version\'s workflows', async (t) => {
+  const { page, errors, stored } = await openApp(t, { seed: W1_GRAPH, at: '/graph/?g=w1' });
+  const p2s1 = linkId('P2', 'S1');
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  const at = await pointOn(page, { edge: p2s1 });
+  await page.mouse.click(at.x, at.y);
+  const inspector = page.getByRole('complementary', { name: 'Edit selection' });
+  assert.deepEqual(await inspector.locator('[aria-label="Workflows"] .wf-in-chip').allTextContents(), ['W1 · axes', 'W2 · scores'], 'the inspector says which workflows walk it');
+  await page.keyboard.press('Delete');
+  let ws = await eventually(() => storedWorkflows(stored), (w) => w[0].steps.length === 12);
+  assert.deepEqual([ws[0].steps.length, ws[1].steps.length, ws[1].start], [12, 0, cardId('P2')]);
+  await undoButton(page).click();
+  ws = await eventually(() => storedWorkflows(stored), (w) => w[0].steps.length === 13);
+  assert.deepEqual([ws[0].steps.length, ws[1].steps.length], [13, 1], 'one Undo brings the link and both steps back');
+
+  // A deleted start card leaves the workflow asking for a new one.
+  await page.locator(`.react-flow__node[data-id="${cardId('P2')}"]`).click();
+  await page.keyboard.press('Delete');
+  ws = await eventually(() => storedWorkflows(stored), (w) => w[1].start === null);
+  assert.deepEqual(ws[1].steps, []);
+  await page.getByRole('button', { name: 'Workflows (2)' }).click();
+  await rowOf(page, 'W2 · scores').getByText('Needs a start card').waitFor();
+  assert.equal(await rowOf(page, 'W2 · scores').getByRole('button', { name: 'Follow' }).isDisabled(), true);
+
+  // History: the seeded version (2) still has both workflows whole.
+  await page.getByRole('button', { name: 'Done' }).first().click();
+  await page.getByRole('button', GRAPH_MENU).click();
+  await page.getByRole('menuitem', { name: 'History' }).click();
+  await page.locator('.versions .version', { hasText: 'v2' }).click();
+  await page.getByRole('button', { name: 'Restore this version' }).click();
+  await noticeOf(page).getByText(/Restored version 2 as version \d+\./).waitFor();
+  ws = await eventually(() => storedWorkflows(stored), (w) => w[1].start !== null);
+  assert.deepEqual(ws, W1_CANVAS.workflows);
+  assert.deepEqual(errors, []);
+});
+
+test('a card\'s Workflow tags are its own field beside Clusters: stored apart from its text, never a cluster', async (t) => {
+  const { page, errors, stored } = await openApp(t, { seed: W1_GRAPH, at: '/graph/?g=w1' });
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await page.locator(`.react-flow__node[data-id="${cardId('P13')}"]`).click({ position: { x: 12, y: 12 } });
+  const inspector = page.getByRole('complementary', { name: 'Edit selection' });
+  assert.deepEqual(await inspector.locator('[aria-label="Workflows"] .wf-in-chip').allTextContents(), ['W1 · axes · start']);
+  const input = inspector.getByRole('textbox', { name: 'Add a workflow tag' });
+  await input.fill('Check Proof');
+  await input.press('Enter');
+  await input.fill('draft');
+  await input.press('Enter');
+  const node = await eventually(
+    () => stored('w1').then((g) => g.canvas.nodes.find((n) => n.id === cardId('P13'))),
+    (n) => n.workflowTags?.length === 2,
+  );
+  assert.deepEqual(node.workflowTags, ['check-proof', 'draft']);
+  assert.equal(node.text, W1_CANVAS.nodes.find((n) => n.id === cardId('P13')).text, 'never written into the text');
+  assert.equal(await page.getByRole('button', { name: /^Clusters/ }).textContent(), 'Clusters (0)');
+  await inspector.getByRole('button', { name: 'Remove workflow tag check-proof' }).click();
+  await eventually(() => stored('w1').then((g) => g.canvas.nodes.find((n) => n.id === cardId('P13'))), (n) => n.workflowTags?.length === 1);
+  assert.deepEqual(errors, []);
+});
+
+test('a route that loops back is flagged and cannot be followed, and a shared link to it opens nothing', async (t) => {
+  const canvas = structuredClone(W1_CANVAS);
+  canvas.edges.push({ id: 'b0000000000000aa', fromNode: cardId('L3'), toNode: cardId('P13') });
+  canvas.workflows[0].steps.push({ link: 'b0000000000000aa', from: cardId('L3') });
+  const { page, errors } = await openApp(t, { seed: { w1: { title: 'W1 shape', canvas } }, at: `/graph/?g=w1&w=${W1_ID}&step=2` });
+  await page.getByRole('button', { name: 'Workflows (2)' }).waitFor();
+  assert.equal(await page.getByRole('complementary', { name: /^Directions/ }).count(), 0);
+  await page.waitForFunction(() => !new URLSearchParams(location.search).has('w'));
+  await page.getByRole('button', { name: 'Workflows (2)' }).click();
+  const follow = rowOf(page, 'W1 · axes').getByRole('button', { name: 'Follow' });
+  assert.equal(await follow.isDisabled(), true);
+  assert.equal(await follow.getAttribute('title'), 'Loops back: not supported yet');
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await rowOf(page, 'W1 · axes').getByRole('button', { name: 'Edit' }).click();
+  await page.locator('.wf-lint', { hasText: 'Loops back: L3 · card L3 → P13 · card P13. Loops are not supported yet' }).waitFor();
+  await page.locator('.wf-tree li.lost', { hasText: 'loops back' }).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('on phones from 320px to 640px wide the directions are a bottom sheet with Previous and Next along its foot, and the page never scrolls sideways', async (t) => {
+  const { page, errors } = await openApp(t, { phone: 390, seed: W1_GRAPH, at: '/graph/?g=w1' });
+  const chip = page.getByRole('button', { name: 'Workflows (2)' });
+  assert.equal(await chip.innerText(), '2', 'icon and count only');
+  assert.equal(await page.getByRole('button', { name: /^Clusters/ }).innerText(), 'Clusters', 'Clusters drops its count');
+  await chip.tap();
+  await rowOf(page, 'W1 · axes').getByRole('button', { name: 'Follow' }).tap();
+  const directions = page.getByRole('complementary', { name: 'Directions: W1 · axes' });
+  await directions.getByText('Step 1 of 5').waitFor();
+  await directions.getByRole('button', { name: /^Next ›/ }).tap();
+  await directions.getByText('Step 2 of 5').waitFor();
+  for (const width of [320, 360, 390, 430, 640]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.waitForTimeout(100);
+    const fit = await page.evaluate(() => {
+      const sheet = document.querySelector('.wf-directions').getBoundingClientRect();
+      const next = document.querySelector('.wf-nav-next').getBoundingClientRect();
+      return { sheetBottom: Math.round(sheet.bottom), sheetLeft: sheet.left, sheetRight: sheet.right, nextBottom: next.bottom, height: innerHeight, page: document.documentElement.scrollWidth, viewport: innerWidth };
+    });
+    assert.equal(fit.sheetBottom, fit.height, `at ${width}px the directions sit on the bottom edge`);
+    assert.ok(fit.sheetLeft === 0 && fit.sheetRight === fit.viewport, `at ${width}px the sheet spans the screen`);
+    assert.ok(fit.nextBottom <= fit.height, `at ${width}px Next is on screen`);
+    assert.ok(fit.page <= fit.viewport, `at ${width}px the page (${fit.page}px) does not scroll sideways`);
+  }
   assert.deepEqual(errors, []);
 });

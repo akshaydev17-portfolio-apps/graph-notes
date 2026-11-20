@@ -425,6 +425,17 @@ export default function Page() {
     if (!builtRoute || !routeDoc) return null;
     return routeLook(builtRoute, candidates(builtRoute, routeDoc), routeDoc, picking || !builtRoute.start);
   }, [builtRoute, routeDoc, picking]);
+  // The view goes to a followed step, or to the route being built when its editor opens or it gets a start.
+  const builtStart = builtRoute?.start ?? null;
+  const fitProp = useMemo(() => {
+    if (followProp) return { key: followProp.key, rects: followProp.rects };
+    if (!builtRoute || !builtStart || !graph) return null;
+    const rectsOf = (ids: Iterable<string>) => [...ids].flatMap((id) => graph.nodes.filter((n) => n.id === id && !hidden.has(id)));
+    // The route, with the cards its dashed links lead to, as many as stay readable.
+    const leadsTo = routeDoc ? [...candidates(builtRoute, routeDoc)].map(([link]) => routeDoc.edges?.find((e) => e.id === link)).flatMap((e) => (e ? [e.fromNode, e.toNode] : [])) : [];
+    return { key: `edit:${builtRoute.workflow.id}:${builtStart}`, rects: { current: rectsOf(builtRoute.levelOf.keys()), others: rectsOf(new Set(leadsTo)) } };
+    // The route's cards are read when the key changes, not on every step added.
+  }, [followProp, builtRoute?.workflow.id, builtStart]);
   const startFollowing = (id: string, step = 0, from: 'list' | 'editor' = 'list') => {
     setPanel(null);
     setWfEditing(null);
@@ -501,6 +512,7 @@ export default function Page() {
       if (builtRoute && (picking || !builtRoute.start)) {
         edit((doc) => setStart(doc, builtRoute.workflow.id, id));
         setPicking(false);
+        setSelection(NO_SELECTION);
         return;
       }
       if (!followed || !followView) return;
@@ -1246,6 +1258,7 @@ export default function Page() {
                   target.note ? uploadToNote(target.note, files, null) : void addFiles(files, { kind: 'new', at: target.at })
                 }
                 follow={followProp}
+                fit={fitProp}
                 routeEdit={routeEditProp}
                 onRouteCard={onRouteCard}
                 onRouteLink={onRouteLink}
@@ -1333,7 +1346,7 @@ export default function Page() {
               nameOf={nameOf}
               onStep={(i) => openFollow({ workflow: follow.workflow, step: Math.max(0, Math.min(i, followed.levels.length - 1)) })}
               onFollow={(id, step) => openFollow({ workflow: id, step: step ?? 0 })}
-              onOpenNote={setOpenNote}
+              onOpenNote={editing ? undefined : setOpenNote}
               back={
                 followFrom === 'editor' && editing
                   ? { label: 'Back to editing', onClick: () => editWorkflow(follow.workflow) }

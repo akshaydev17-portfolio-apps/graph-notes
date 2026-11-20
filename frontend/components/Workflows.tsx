@@ -13,7 +13,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 
-import { directionsText, followIn, stepKind, withFollow, type FollowState } from '@/lib/follow';
+import { directionsText, followIn, shortName, stepKind, withFollow, type FollowState } from '@/lib/follow';
 import { afterWarning, stepOf, type Route, type Workflow } from '@/lib/workflows';
 import type { Patch } from '@/lib/canvas';
 
@@ -230,7 +230,8 @@ export function Directions(props: {
   nameOf: (id: string) => string;
   onStep: (index: number) => void;
   onFollow: (id: string, step?: number) => void;
-  onOpenNote: (id: string) => void;
+  /** Opens a card's note sheet; left out in Edit mode, where the sheet does not show. */
+  onOpenNote?: (id: string) => void;
   back: { label: string; onClick: () => void } | null;
   onClose: () => void;
 }) {
@@ -300,7 +301,7 @@ export function Directions(props: {
           {view.current.map((card) => (
             <li key={card}>
               <span className="wf-here-name">{nameOf(card)}</span>
-              <button className="link" onClick={() => props.onOpenNote(card)}>Open note</button>
+              {props.onOpenNote && <button className="link" onClick={() => props.onOpenNote!(card)}>Open note</button>}
             </li>
           ))}
         </ul>
@@ -566,8 +567,8 @@ export function WorkflowEditor(props: {
         <ul className="wf-tree">
           {steps.map((s) => (
             <li key={s.index} className={s.state !== 'ok' ? 'lost' : undefined} style={{ paddingLeft: `${Math.min(route.levelOf.get(s.from) ?? 0, 6) * 10}px` }}>
-              <span className="wf-tree-step">
-                {nameOf(s.from)} → {s.to ? nameOf(s.to) : '?'}
+              <span className="wf-tree-step" title={`${nameOf(s.from)} → ${s.to ? nameOf(s.to) : '?'}`}>
+                {shortName(nameOf(s.from), 22)} → {s.to ? shortName(nameOf(s.to), 22) : '?'}
                 {s.state !== 'ok' && <span className="wf-tree-state"> · {STATE_NOTE[s.state]}</span>}
               </span>
               <button className="icon-text" aria-label={`Take out ${nameOf(s.from)} → ${s.to ? nameOf(s.to) : 'a deleted link'}`} onClick={() => props.onRemoveStepAt(s.index)}>×</button>

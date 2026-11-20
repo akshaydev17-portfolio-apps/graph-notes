@@ -523,8 +523,10 @@ export function GraphView(props: {
   onAddNote: (at: { x: number; y: number }) => void;
   /** Files dropped while editing: on a note (`note`), or on the empty canvas at `at` (flow units). */
   onDropFiles?: (files: File[], target: { note: string | null; at: { x: number; y: number } }) => void;
-  /** Following a workflow: how each card and link looks at the step, and the cards to fit when `key` changes. */
-  follow?: { look: FollowLook; key: string; rects: StepFit } | null;
+  /** Following a workflow: how each card and link looks at the step. */
+  follow?: { look: FollowLook } | null;
+  /** Where to move the view each time `key` changes: a followed step's cards, or the route being built. */
+  fit?: { key: string; rects: StepFit } | null;
   /** Building a workflow (Edit mode): its steps, the links that could be added, and whether a click picks the start card. */
   routeEdit?: RouteLook | null;
   /** A card clicked while following (or picking a workflow's start). */
@@ -549,7 +551,7 @@ export function GraphView(props: {
   const lit = useMemo<ReadonlySet<string>>(() => new Set(focus?.ends), [focus]);
   const pin = useCallback((link: string) => setPinned({ slug: graph.slug, link }), [graph.slug]);
   // Next and Previous return to the step from a clicked link.
-  const followKey = props.follow?.key;
+  const followKey = props.follow ? props.fit?.key : undefined;
   useEffect(() => setPinned(null), [followKey]);
   // The toggle's click does not reach onNodeClick, but it is a click elsewhere all the same.
   const toggleGroup = useCallback(
@@ -591,15 +593,19 @@ export function GraphView(props: {
   // cards deselected, then the relationship selected), so each builds on the one before.
   const selectionNow = useRef(selection);
   selectionNow.current = selection;
+  // Building a route, a click on a link adds or removes a step and a click on a card may pick the start:
+  // neither selects what was clicked (nor pans to it).
+  const building = routeEdit ? (routeEdit.picking ? 'picking' : 'links') : null;
   const select = useCallback(
     (kind: keyof Selection, changes: { id: string; selected: boolean }[]) => {
       if (!editing || changes.length === 0) return;
+      if ((building === 'links' && kind === 'edges') || (building === 'picking' && kind === 'nodes')) return;
       const next = selectionAfter(selectionNow.current, kind, changes);
       if (sameSelection(next, selectionNow.current)) return;
       selectionNow.current = next;
       onSelect(next);
     },
-    [editing, onSelect],
+    [editing, onSelect, building],
   );
 
   // Moves and measured sizes are React Flow's to keep. Removals are not applied here: React Flow
@@ -754,7 +760,7 @@ export function GraphView(props: {
       proOptions={{ hideAttribution: true }}
     >
       <FocusCluster graph={graph} focus={props.focusCluster} hidden={hidden} />
-      <FollowFit fit={props.follow ?? null} />
+      <FollowFit fit={props.fit ?? null} />
       {(followLook || routeEdit) && <ZoomVariable />}
       <KeepSelectionInView graph={graph} editing={editing} selection={selection} />
       <Background gap={24} />

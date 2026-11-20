@@ -129,25 +129,23 @@ export function shortName(name: string, max = 30): string {
   return `${(space > max / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:·=-]+$/, '')}…`;
 }
 
-/** The step's one or two lines of directions. */
+/** The step's one or two lines of directions. Past three cards, a sentence points at the lists below it instead of naming them all. */
 export function directionsText(view: StepView, fullName: (id: string) => string, workflowName: string): string {
   const nameOf = (id: string) => shortName(fullName(id));
+  const many = (ids: string[], under: string) => (ids.length > 3 ? `the ${ids.length} cards under ${under}` : list(ids.map(nameOf)));
   const here = view.current.map(nameOf);
   const parts: string[] = [];
-  const near = view.next.filter((c) => c.near).map((c) => nameOf(c.card));
+  const near = view.next.filter((c) => c.near).map((c) => c.card);
   const far = view.next.filter((c) => !c.near);
   if (view.index === 0) parts.push(here.length === 1 ? 'Start here.' : `Start here, at ${list(here)}.`);
-  else {
-    const from = view.from.map((c) => nameOf(c.card));
-    parts.push(`You reach ${here.length === 1 ? here[0] : `these ${here.length} cards`} from ${list(from)}.`);
-  }
-  if (near.length) parts.push(`${near.length === 1 ? 'Next comes' : `${near.length} ways on: next come`} ${list(near)}.`);
+  else parts.push(`You reach ${here.length === 1 ? here[0] : `these ${here.length} cards`} from ${many(view.from.map((c) => c.card), 'Came from')}.`);
+  if (near.length) parts.push(`${near.length === 1 ? 'Next comes' : `${near.length} ways on: next come`} ${many(near, 'Next')}.`);
   if (far.length) {
-    const byStep = far.map((c) => `${nameOf(c.card)} (step ${c.level + 1})`);
+    const byStep = far.length > 3 ? [`${far.length} cards marked "later"`] : far.map((c) => `${nameOf(c.card)} (step ${c.level + 1})`);
     parts.push(`${list(byStep)} ${far.length === 1 ? 'comes' : 'come'} later, once everything leading ${far.length === 1 ? 'into it has' : 'into them has'} had its step.`);
   }
   if (view.index === view.count - 1) parts.push(`The end of ${workflowName}.`);
-  else if (view.ends.length) parts.push(`${list(view.ends.map(nameOf))} ${view.ends.length === 1 ? 'is an end' : 'are ends'}: nothing follows ${view.ends.length === 1 ? 'it' : 'them'} in ${workflowName}.`);
+  else if (view.ends.length) parts.push(`${many(view.ends, 'You are here')} ${view.ends.length === 1 ? 'is an end' : 'are ends'}: nothing follows ${view.ends.length === 1 ? 'it' : 'them'} in ${workflowName}.`);
   return parts.join(' ');
 }
 

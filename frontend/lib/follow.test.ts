@@ -83,6 +83,8 @@ test('the directions say where you are, where you came from, and what comes next
   assert.match(second, /L10 is an end: nothing follows it in W1\./);
   assert.match(directionsText(stepOf(route, 0), code, 'W1'), /^Start here\. 3 ways on/);
   assert.match(directionsText(stepOf(route, 4), code, 'W1'), /The end of W1\.$/);
+  const wide = { index: 2, count: 4, current: ['a'], from: ['b', 'c', 'd', 'e'].map((card) => ({ card, level: 1, near: true })), next: [], linksIn: [], linksOut: [], ends: [] };
+  assert.equal(directionsText(wide, (id) => id.toUpperCase(), 'W'), 'You reach A from the 4 cards under Came from.', 'past three cards, the list below names them');
   assert.equal(stepKind(stepOf(route, 0)), 'start');
   assert.equal(stepKind(stepOf(route, 1)), '3 cards');
   assert.equal(stepKind(stepOf(route, 4)), 'the end · 2 cards');

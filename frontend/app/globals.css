@@ -476,6 +476,8 @@ textarea.input { resize: vertical; min-height: 120px; font-family: var(--font-mo
 .route-mark.problem { border-color: var(--warn); color: var(--warn); font-size: 13px; }
 .route-mark:hover { filter: brightness(1.08); }
 @media (hover: none) { .route-mark { width: 28px; height: 28px; } }
+/* Building a route, the marks lie over the cards too: a link may pass behind a card at its middle. */
+.react-flow.route-building .react-flow__edgelabel-renderer { z-index: 1100; }
 .react-flow.picking .react-flow__node-note { cursor: crosshair; }
 .react-flow.picking .react-flow__node-note:hover > .note { outline: 2px dashed var(--accent); outline-offset: 3px; }
 

@@ -274,6 +274,7 @@ export function PublicGallery() {
               onDelete={nothing}
               onAddNote={nothing}
               follow={followProp}
+              fit={followProp}
               onRouteCard={onRouteCard}
             />
           </ReactFlowProvider>
