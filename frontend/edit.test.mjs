@@ -856,6 +856,20 @@ test('on phones from 320px to 640px wide, the edit toolbar fits the canvas, and 
   assert.deepEqual(errors, []);
 });
 
+test('on a phone the overview map is hidden and the zoom controls stay; on a desktop the overview map shows', async (t) => {
+  const { page, errors } = await openApp(t, { phone: true });
+  const shown = () => page.evaluate(() => Object.fromEntries(['.react-flow__minimap', '.react-flow__controls'].map((sel) => {
+    const el = document.querySelector(sel);
+    const box = el?.getBoundingClientRect();
+    return [sel, !!el && getComputedStyle(el).display !== 'none' && box.width > 0 && box.height > 0];
+  })));
+  assert.deepEqual(await shown(), { '.react-flow__minimap': false, '.react-flow__controls': true }, 'at 390x844');
+  for (const name of ['Zoom In', 'Zoom Out', 'Fit View']) assert.ok(await page.getByRole('button', { name }).isVisible(), `${name} shows on a phone`);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  assert.deepEqual(await shown(), { '.react-flow__minimap': true, '.react-flow__controls': true }, 'at 1440x900');
+  assert.deepEqual(errors, []);
+});
+
 /** Access's answer to a signed-out request: a redirect to its login. */
 const toLogin = (route) => route.fulfill({ status: 302, headers: { location: 'https://team.cloudflareaccess.invalid/cdn-cgi/access/login' } });
 const signedOutApi = async (route, call) => !call.includes('/graph/api/public/') && (await toLogin(route), true);

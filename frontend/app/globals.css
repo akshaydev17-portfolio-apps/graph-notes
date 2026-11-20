@@ -387,6 +387,9 @@ textarea.input { resize: vertical; min-height: 120px; font-family: var(--font-mo
   .edit-toolbar { max-width: calc(100% - 24px); overflow-x: auto; scrollbar-width: none; }
   .tool { padding: 6px 8px; }
   .tool .tool-word { display: none; }
+  /* No overview map: on a phone it covers about a quarter of the canvas, with cards showing through it.
+     The zoom controls stay. */
+  .react-flow__minimap { display: none; }
 }
 /* Narrow phones: the graph picker gets the first row to itself, so its title stays readable
    beside Edit, the menu, Clusters and site-shell's theme picker on the row below. */
