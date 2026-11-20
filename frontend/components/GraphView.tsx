@@ -21,6 +21,14 @@
  * (lib/graph.ts linkFocus).
  * Hovering emphasises nothing: in a dense graph the pointer crosses lines all the time.
  *
+ * Following a workflow (`follow`, lib/follow.ts) reuses that look in fixed colours: the step's links
+ * in orange (in) and pink (out), the current card(s) ringed in the accent, the card(s) come from glowing
+ * orange and the next card(s) pink, each with a word ("you are here", "from", "next", or "later · step
+ * N" for a card a link reaches steps ahead); route cards carry their step number and the rest fade. A
+ * click on a link still emphasises it as above until the step changes; a click on a route card asks to
+ * go to its step (`onRouteCard`). Building a workflow in Edit mode (`routeEdit`), its steps are solid
+ * with a −, the links that could be added dashed with a ＋, and a click on either goes to `onRouteLink`.
+ *
  * A card draws its note's pictures as the note sheet does (ImageViewer.tsx CARD_MARKDOWN), fitted to
  * its width and cut off at its height. Editing, a file dragged over a note lights that note up ("Drop to
  * add to this note"); over the empty canvas, "Drop to make a new note". The drop goes to the page
@@ -43,7 +51,9 @@ import {
   getBezierPath,
   getSmoothStepPath,
   getStraightPath,
+  useNodesInitialized,
   useReactFlow,
+  useStore,
   type Connection,
   type Edge,
   type EdgeChange,
@@ -61,6 +71,7 @@ import remarkGfm from 'remark-gfm';
 import { CARD_MARKDOWN } from '@/components/ImageViewer';
 
 import { insideGroup, type CanvasDoc } from '@/lib/canvas';
+import { stepViewport, type FollowLook, type RouteLook, type StepFit, type Visible } from '@/lib/follow';
 import { mergeNodes, sameSelection, selectionAfter, type Selection } from '@/lib/flow';
 import {
   COLLAPSED_HEIGHT,
@@ -89,7 +100,9 @@ export type CardState = { name: string; progress?: number; preview?: string; err
 export const CardStates = createContext<ReadonlyMap<string, CardState>>(new Map());
 
 type Resized = (id: string, rect: Required<Rect>) => void;
-type NoteData = { node: GraphNode; editing: boolean; onResized: Resized; dropTarget?: boolean };
+/** What a workflow puts on a card: its step number and a word ("you are here", "next", "start"…), each optional. */
+type CardMark = { step: number | null; pill: string | null; role: string };
+type NoteData = { node: GraphNode; editing: boolean; onResized: Resized; dropTarget?: boolean; mark?: CardMark };
 type GroupData = NoteData & { collapsed: boolean; onToggle: (id: string) => void };
 
 const MIN_SIZE = 40;
@@ -160,7 +173,11 @@ function NoteNode({ id, data, selected }: NodeProps<Node<NoteData>>) {
       <p className="note-ref">{noteTitle(n)}</p>
     );
   const empty = n.type === 'text' && !(n.text ?? '').trim();
+  const mark = data.mark;
   return (
+    <>
+    {mark?.step != null && <span className={`wf-step ${mark.role}`} aria-hidden="true">{mark.step}</span>}
+    {mark?.pill && <span className={`wf-pill ${mark.role}`}>{mark.pill}</span>}
     <div
       className={`note${data.dropTarget ? ' drop-target' : ''}`}
       style={{
@@ -188,6 +205,7 @@ function NoteNode({ id, data, selected }: NodeProps<Node<NoteData>>) {
       {state && <CardPicture state={state} empty={empty} />}
       {data.dropTarget && <span className="drop-label">Drop to add to this note</span>}
     </div>
+    </>
   );
 }
 
@@ -218,6 +236,8 @@ const nodeTypes = { note: NoteNode, canvasGroup: GroupNode };
 type LinkData = {
   path: ReturnType<typeof edgeType>;
   look: 'focused' | 'faded' | undefined;
+  /** Building a workflow: ＋ adds the link as a step, − takes the step out, ! a step with a problem. */
+  mark?: { sign: '＋' | '−' | '!'; title: string };
 };
 const LINK_PATHS = { default: getBezierPath, straight: getStraightPath, smoothstep: getSmoothStepPath };
 
@@ -230,9 +250,25 @@ const LINK_PATHS = { default: getBezierPath, straight: getStraightPath, smoothst
  */
 function LinkEdge({ id, data, label, selected, style, markerStart, markerEnd, interactionWidth, ...at }: EdgeProps<Edge<LinkData>>) {
   const [path, labelX, labelY] = LINK_PATHS[data!.path](at);
+  const mark = data!.mark;
   return (
     <>
       <BaseEdge id={id} path={path} style={style} markerStart={markerStart} markerEnd={markerEnd} interactionWidth={interactionWidth} />
+      {mark && (
+        <EdgeLabelRenderer>
+          <span
+            className={`route-mark nopan ${mark.sign === '＋' ? 'add' : mark.sign === '−' ? 'remove' : 'problem'}`}
+            data-link={id}
+            role="button"
+            aria-label={mark.title}
+            title={mark.title}
+            // Over the line's middle, or just above its label when it has one.
+            style={{ transform: `translate(${labelX}px, ${labelY - (label ? 22 : 0)}px) translate(-50%, -50%) scale(var(--wf-grow))` }}
+          >
+            {mark.sign}
+          </span>
+        </EdgeLabelRenderer>
+      )}
       {label ? (
         <EdgeLabelRenderer>
           <div
@@ -272,11 +308,14 @@ function flowNodes(
   onToggle: (id: string) => void,
   onResized: Resized,
   dropTarget: string | null,
+  follow: FollowLook | null,
+  route: RouteLook | null,
 ): Node[] {
   return graph.nodes.map((n) => {
     const isGroup = n.type === 'group';
     const closed = isGroup && collapsed.has(n.id);
     const height = closed ? COLLAPSED_HEIGHT : n.height;
+    const mark = cardMark(n.id, isGroup, follow, route);
     return {
       id: n.id,
       type: isGroup ? 'canvasGroup' : 'note',
@@ -288,11 +327,37 @@ function flowNodes(
       zIndex: isGroup ? -1 : 1,
       selectable: editing || !isGroup,
       selected: editing && selected.has(n.id),
-      className: lit.has(n.id) ? 'lit' : undefined,
-      data: isGroup ? { node: n, editing, collapsed: closed, onToggle, onResized } : { node: n, editing, onResized, dropTarget: dropTarget === n.id },
+      // A clicked link's emphasis wins over a workflow's look (until the step changes).
+      className: [lit.has(n.id) && 'lit', !lit.size && mark && `wf-${mark.role}`].filter(Boolean).join(' ') || undefined,
+      data: isGroup
+        ? { node: n, editing, collapsed: closed, onToggle, onResized }
+        : { node: n, editing, onResized, dropTarget: dropTarget === n.id, mark: lit.size ? undefined : mark ?? undefined },
     };
   });
 }
+
+/** How a workflow marks a card: following (its role at the step), or building one (start, on the route, off it). */
+function cardMark(id: string, isGroup: boolean, follow: FollowLook | null, route: RouteLook | null): CardMark | null {
+  if (follow) {
+    if (isGroup) return { step: null, pill: null, role: 'off' };
+    const look = follow.cards.get(id);
+    return look ? { step: look.step, pill: look.pill, role: look.role } : null;
+  }
+  if (route) {
+    if (route.picking) return null;
+    if (isGroup) return { step: null, pill: null, role: 'off' };
+    const role = route.cards.get(id);
+    return role ? { step: null, pill: role === 'start' ? 'start' : null, role: role === 'start' ? 'current' : role } : null;
+  }
+  return null;
+}
+
+const FOLLOW_COLOURS: Record<string, string> = { in: 'var(--wf-prev)', 'in-far': 'var(--wf-prev)', out: 'var(--wf-next)', 'out-far': 'var(--wf-next)' };
+const ROUTE_MARKS = {
+  step: { sign: '−', title: 'Take this step out of the workflow' },
+  candidate: { sign: '＋', title: 'Add this link as a step' },
+  problem: { sign: '!', title: 'A step with a problem: take it out' },
+} as const;
 
 /** A relationship is hidden with either of its cards (inside a collapsed group), in the same render. */
 function flowEdges(
@@ -300,6 +365,8 @@ function flowEdges(
   selected: Set<string>,
   hidden: Set<string>,
   focus: LinkFocus | null,
+  follow: FollowLook | null,
+  route: RouteLook | null,
 ): Edge<LinkData>[] {
   const byId = new Map(graph.nodes.map((n) => [n.id, n]));
   return graph.edges.flatMap((e): Edge<LinkData>[] => {
@@ -308,9 +375,18 @@ function flowEdges(
     if (!from || !to) return [];
     const [autoFrom, autoTo] = facingSides(from, to);
     const focused = focus?.link === e.id;
-    const color = canvasColor(e.color, focused ? 'var(--accent)' : 'var(--edge)');
+    // A clicked link's emphasis wins over a workflow's look until the step changes.
+    const wf = focus ? null : follow ? follow.links.get(e.id) ?? 'off' : null;
+    const rt = focus || follow ? null : route ? route.links.get(e.id) ?? 'off' : null;
+    const strong = wf ? FOLLOW_COLOURS[wf] : rt === 'step' || rt === 'candidate' ? 'var(--accent)' : rt === 'problem' ? 'var(--warn)' : null;
+    const color = strong ?? canvasColor(e.color, focused ? 'var(--accent)' : 'var(--edge)');
     const marker = { type: MarkerType.ArrowClosed, color, width: 18, height: 18 };
     const isSelected = selected.has(e.id);
+    const faded = focus ? !focused : wf === 'off' || rt === 'off';
+    const far = wf === 'in-far' || wf === 'out-far';
+    const dash = far ? '7 5' : rt === 'candidate' || rt === 'problem' ? '6 5' : edgeDash(e.style);
+    const width = isSelected || focused || (wf && FOLLOW_COLOURS[wf]) ? 3.5 : rt === 'step' ? 3 : rt === 'candidate' ? 2.5 : 2;
+    const look = focus ? (focused ? 'focused' : 'faded') : faded ? 'faded' : undefined;
     return [{
       id: e.id,
       source: e.from,
@@ -318,15 +394,15 @@ function flowEdges(
       sourceHandle: e.from_side ?? autoFrom,
       targetHandle: e.to_side ?? autoTo,
       type: 'link',
-      data: { path: edgeType(e.style), look: focus ? (focused ? 'focused' : 'faded') : undefined },
+      data: { path: edgeType(e.style), look, mark: rt && rt !== 'off' && !route?.picking ? ROUTE_MARKS[rt] : undefined },
       label: e.label ?? undefined,
       hidden: hidden.has(e.from) || hidden.has(e.to),
       selected: isSelected,
       markerEnd: e.to_end === 'arrow' ? marker : undefined,
       markerStart: e.from_end === 'arrow' ? marker : undefined,
-      className: focus ? (focused ? 'focused' : 'faded') : undefined,
+      className: [look, wf && `wf-${wf}`, rt && `route-${rt}`].filter(Boolean).join(' ') || undefined,
       interactionWidth: LINK_HIT_WIDTH,
-      style: { stroke: color, strokeWidth: isSelected || focused ? 3.5 : 2, strokeDasharray: edgeDash(e.style) },
+      style: { stroke: color, strokeWidth: width, strokeDasharray: dash },
     }];
   });
 }
@@ -341,6 +417,44 @@ function FocusCluster({ graph, focus, hidden }: { graph: Graph; focus: { name: s
     if (box) flow.fitBounds(box, { duration: 400 });
     // Only a new focus request moves the view, not every edit of the graph.
   }, [focus, flow]);
+  return null;
+}
+
+/** The part of the canvas a side panel (desktop) or a bottom sheet (phone) leaves visible, in pane pixels. */
+function visibleBesidePanel(pane: DOMRect): Visible {
+  if (window.matchMedia('(max-width: 640px)').matches) return { left: 0, top: 0, right: pane.width, bottom: pane.height * 0.4 };
+  return { left: 0, top: 0, right: Math.max(pane.width - 344, pane.width / 2), bottom: pane.height };
+}
+
+/**
+ * The zoom as a CSS variable on the canvas (`--flow-zoom`), so a workflow's step numbers, words and
+ * ＋/− marks can stay a readable size when the view zooms out to show a wide step (globals.css).
+ */
+function ZoomVariable() {
+  const zoom = useStore((s) => s.transform[2]);
+  const dom = useStore((s) => s.domNode);
+  useEffect(() => {
+    dom?.style.setProperty('--flow-zoom', String(zoom));
+  }, [zoom, dom]);
+  return null;
+}
+
+/** Moves the view to a followed step's cards whenever the step (`fit.key`) changes. */
+function FollowFit({ fit }: { fit: { key: string; rects: StepFit } | null }) {
+  const flow = useReactFlow();
+  // Not before React Flow has measured the cards: its own first fit of the whole graph would undo this one.
+  const ready = useNodesInitialized();
+  const fitted = useRef<string | null>(null);
+  useEffect(() => {
+    const pane = document.querySelector('.react-flow')?.getBoundingClientRect();
+    if (!fit) fitted.current = null;
+    if (!fit || !pane || !ready || fitted.current === fit.key) return;
+    fitted.current = fit.key;
+    const viewport = stepViewport(fit.rects, visibleBesidePanel(pane));
+    // A frame later, so the first fit of a graph that has just loaded is done first.
+    if (viewport) requestAnimationFrame(() => void flow.setViewport(viewport, { duration: 400 }));
+    // Only a new step moves the view, not every edit of the graph.
+  }, [fit?.key, ready, flow]);
   return null;
 }
 
@@ -409,8 +523,18 @@ export function GraphView(props: {
   onAddNote: (at: { x: number; y: number }) => void;
   /** Files dropped while editing: on a note (`note`), or on the empty canvas at `at` (flow units). */
   onDropFiles?: (files: File[], target: { note: string | null; at: { x: number; y: number } }) => void;
+  /** Following a workflow: how each card and link looks at the step, and the cards to fit when `key` changes. */
+  follow?: { look: FollowLook; key: string; rects: StepFit } | null;
+  /** Building a workflow (Edit mode): its steps, the links that could be added, and whether a click picks the start card. */
+  routeEdit?: RouteLook | null;
+  /** A card clicked while following (or picking a workflow's start). */
+  onRouteCard?: (id: string) => void;
+  /** A link clicked while building a workflow. */
+  onRouteLink?: (id: string) => void;
 }) {
   const { graph, doc, collapsed, hidden, onToggleGroup, editing, selection, onPlace, onSelect, onDropFiles } = props;
+  const followLook = props.follow?.look ?? null;
+  const routeEdit = props.routeEdit ?? null;
   const flow = useReactFlow();
   const selectedNodes = useMemo(() => new Set(selection.nodes), [selection.nodes]);
   const selectedEdges = useMemo(() => new Set(selection.edges), [selection.edges]);
@@ -424,6 +548,9 @@ export function GraphView(props: {
   );
   const lit = useMemo<ReadonlySet<string>>(() => new Set(focus?.ends), [focus]);
   const pin = useCallback((link: string) => setPinned({ slug: graph.slug, link }), [graph.slug]);
+  // Next and Previous return to the step from a clicked link.
+  const followKey = props.follow?.key;
+  useEffect(() => setPinned(null), [followKey]);
   // The toggle's click does not reach onNodeClick, but it is a click elsewhere all the same.
   const toggleGroup = useCallback(
     (id: string) => {
@@ -436,8 +563,8 @@ export function GraphView(props: {
   // Where a dragged file would land: a note's id, '' for the empty canvas, null when nothing is dragged.
   const [dropAt, setDropAt] = useState<string | null>(null);
   const built = useMemo(
-    () => flowNodes(graph, collapsed, hidden, editing, selectedNodes, lit, toggleGroup, onResized, dropAt || null),
-    [graph, collapsed, hidden, editing, selectedNodes, lit, toggleGroup, onResized, dropAt],
+    () => flowNodes(graph, collapsed, hidden, editing, selectedNodes, lit, toggleGroup, onResized, dropAt || null, followLook, routeEdit),
+    [graph, collapsed, hidden, editing, selectedNodes, lit, toggleGroup, onResized, dropAt, followLook, routeEdit],
   );
   // One source of truth per field (lib/flow.ts). The document and the selection are the page's;
   // React Flow's nodes add only what React Flow owns: the size it measured, and a drag or resize
@@ -452,8 +579,8 @@ export function GraphView(props: {
   }
   // Relationships have nothing of React Flow's to keep: they come straight from the document.
   const edges = useMemo<Edge[]>(
-    () => flowEdges(graph, editing ? selectedEdges : new Set(), hidden, focus),
-    [graph, editing, selectedEdges, hidden, focus],
+    () => flowEdges(graph, editing ? selectedEdges : new Set(), hidden, focus, followLook, routeEdit),
+    [graph, editing, selectedEdges, hidden, focus, followLook, routeEdit],
   );
 
   const carry = useRef<Carry | null>(null);
@@ -581,7 +708,7 @@ export function GraphView(props: {
 
   return (
     <ReactFlow
-      className={editing ? 'editing' : undefined}
+      className={[editing && 'editing', followLook && 'following', routeEdit && 'route-building', routeEdit?.picking && 'picking'].filter(Boolean).join(' ') || undefined}
       // The ring on the emphasised relationship's label takes its colour.
       style={{ '--link-focus': canvasColor(focus?.color ?? null, 'var(--accent)') } as CSSProperties}
       nodes={nodes}
@@ -610,11 +737,15 @@ export function GraphView(props: {
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
-      onEdgeClick={(_, edge) => pin(edge.id)}
+      onEdgeClick={(_, edge) => {
+        if (routeEdit && !routeEdit.picking && props.onRouteLink) props.onRouteLink(edge.id);
+        else pin(edge.id);
+      }}
       onPaneClick={() => setPinned(null)}
       onNodeClick={(_, node) => {
         setPinned(null);
-        if (!editing && node.type === 'note') props.onOpenNote(node.id);
+        if (node.type === 'note' && ((followLook && !editing) || routeEdit?.picking) && props.onRouteCard) props.onRouteCard(node.id);
+        else if (!editing && node.type === 'note') props.onOpenNote(node.id);
       }}
       fitView
       fitViewOptions={{ maxZoom: 1 }}
@@ -623,6 +754,8 @@ export function GraphView(props: {
       proOptions={{ hideAttribution: true }}
     >
       <FocusCluster graph={graph} focus={props.focusCluster} hidden={hidden} />
+      <FollowFit fit={props.follow ?? null} />
+      {(followLook || routeEdit) && <ZoomVariable />}
       <KeepSelectionInView graph={graph} editing={editing} selection={selection} />
       <Background gap={24} />
       <Controls showInteractive={false} />

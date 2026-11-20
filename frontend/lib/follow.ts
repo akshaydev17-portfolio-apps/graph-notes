@@ -72,11 +72,11 @@ export type Visible = { left: number; top: number; right: number; bottom: number
 export type Viewport = { x: number; y: number; zoom: number };
 
 /** Below this zoom a card's text is too small to read; the view shows fewer cards rather than go below it. */
-export const READABLE_ZOOM = 0.45;
+export const READABLE_ZOOM = 0.5;
 const PAD = 32;
 
 const zoomFor = (box: Rect, view: Visible) =>
-  Math.min((view.right - view.left - 2 * PAD) / Math.max(box.width, 1), (view.bottom - view.top - 2 * PAD) / Math.max(box.height, 1), 1);
+  Math.min((view.right - view.left - 2 * PAD) / Math.max(box.width, 1), (view.bottom - view.top - 2 * PAD) / Math.max(box.height, 1));
 
 function bounds(rects: Rect[]): Rect {
   const x0 = Math.min(...rects.map((r) => r.x));
@@ -84,39 +84,54 @@ function bounds(rects: Rect[]): Rect {
   return { x: x0, y: y0, width: Math.max(...rects.map((r) => r.x + r.width)) - x0, height: Math.max(...rects.map((r) => r.y + r.height)) - y0 };
 }
 
+/** What a step's view is made of: its current cards, and the other lit cards in the order they are worth showing. */
+export type StepFit = { current: Rect[]; others: Rect[] };
+
 /**
- * Where the view goes for a step: every lit card if they fit at a readable zoom; else the current
- * cards with the next and come-from cards one step away; else the current cards; else the current
- * cards' middle at the readable zoom. Each list of rects is tried in turn; empty lists are skipped.
+ * Where the view goes for a step: every current card, always (the step is about them), with as many of
+ * the other lit cards as still fit at a readable zoom, nearest first (those a step away before those a
+ * link reaches further). When the current cards alone need a smaller zoom, others are added only while
+ * they hardly shrink it. Never enlarged past `maxZoom`.
  */
-export function stepViewport(tries: Rect[][], view: Visible, maxZoom = 1): Viewport | null {
-  const lists = tries.filter((t) => t.length);
-  if (!lists.length) return null;
-  let box = bounds(lists[0]);
-  let zoom = Math.min(zoomFor(box, view), maxZoom);
-  for (const list of lists) {
-    box = bounds(list);
-    zoom = Math.min(zoomFor(box, view), maxZoom);
-    if (zoom >= READABLE_ZOOM) break;
+export function stepViewport(fit: StepFit, view: Visible, maxZoom = 1): Viewport | null {
+  if (!fit.current.length) return null;
+  let shown = [...fit.current];
+  let box = bounds(shown);
+  const middle = (r: Rect) => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
+  const at = middle(box);
+  const distance = (r: Rect) => Math.hypot(middle(r).x - at.x, middle(r).y - at.y);
+  const floor = Math.min(READABLE_ZOOM, zoomFor(box, view) * 0.9);
+  for (const r of fit.others.map((r, i) => ({ r, i })).sort((a, b) => distance(a.r) - distance(b.r) || a.i - b.i).map((x) => x.r)) {
+    const wider = bounds([...shown, r]);
+    if (zoomFor(wider, view) < floor) continue;
+    shown = [...shown, r];
+    box = wider;
   }
-  zoom = Math.max(zoom, Math.min(READABLE_ZOOM, maxZoom));
-  const cx = box.x + box.width / 2;
-  const cy = box.y + box.height / 2;
-  return { x: (view.left + view.right) / 2 - cx * zoom, y: (view.top + view.bottom) / 2 - cy * zoom, zoom };
+  const zoom = Math.min(zoomFor(box, view), maxZoom);
+  const c = middle(box);
+  return { x: (view.left + view.right) / 2 - c.x * zoom, y: (view.top + view.bottom) / 2 - c.y * zoom, zoom };
 }
 
-/** The rect lists `stepViewport` tries for a step: all lit, then current with the near ones, then current. */
-export function stepFits(view: StepView, rectOf: (id: string) => Rect | null): Rect[][] {
+/** A step's fit: the current cards, then the cards a step away, then those further. */
+export function stepFits(view: StepView, rectOf: (id: string) => Rect | null): StepFit {
   const rects = (ids: string[]) => ids.map(rectOf).filter((r): r is Rect => r !== null);
-  const near = [...view.from, ...view.next].filter((c) => c.near).map((c) => c.card);
-  const all = [...view.from, ...view.next].map((c) => c.card);
-  return [rects([...view.current, ...all]), rects([...view.current, ...near]), rects(view.current)];
+  const lit = [...view.from, ...view.next];
+  return { current: rects(view.current), others: rects([...lit.filter((c) => c.near), ...lit.filter((c) => !c.near)].map((c) => c.card)) };
 }
 
 const list = (names: string[]) => (names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 
+/** A card's name as a sentence carries it: at most `max` characters, cut at a word. */
+export function shortName(name: string, max = 30): string {
+  if (name.length <= max) return name;
+  const cut = name.slice(0, max);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > max / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:·=-]+$/, '')}…`;
+}
+
 /** The step's one or two lines of directions. */
-export function directionsText(view: StepView, nameOf: (id: string) => string, workflowName: string): string {
+export function directionsText(view: StepView, fullName: (id: string) => string, workflowName: string): string {
+  const nameOf = (id: string) => shortName(fullName(id));
   const here = view.current.map(nameOf);
   const parts: string[] = [];
   const near = view.next.filter((c) => c.near).map((c) => nameOf(c.card));

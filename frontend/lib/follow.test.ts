@@ -12,6 +12,7 @@ import {
   membership,
   routeLook,
   routesOf,
+  shortName,
   stepFits,
   stepKind,
   stepViewport,
@@ -55,21 +56,23 @@ test('building a route: its steps solid, the links that could be added dashed, p
   assert.equal(look.cards.get(idOf('X1')), 'off');
 });
 
-test('the view fits every lit card when they are readable together, else fewer, never below the readable zoom', () => {
+test('the view fits the current cards with as many lit cards as stay readable, nearest first, never below the readable zoom', () => {
   const view = { left: 0, top: 0, right: 1000, bottom: 800 };
-  const near = [{ x: 0, y: 0, width: 200, height: 100 }, { x: 300, y: 0, width: 200, height: 100 }];
-  const fits = stepViewport([near], view)!;
-  assert.equal(fits.zoom, 1, 'never enlarged past 1');
-  const far = [{ x: 0, y: 0, width: 200, height: 100 }, { x: 8000, y: 6000, width: 200, height: 100 }];
-  const current = [{ x: 0, y: 0, width: 200, height: 100 }];
-  const fewer = stepViewport([far, current], view)!;
-  assert.equal(fewer.zoom, 1, 'the far card is dropped, not the zoom');
-  assert.deepEqual([fewer.x, fewer.y], [400, 350], 'the current card in the middle of what the panel leaves');
-  const wide = stepViewport([[{ x: 0, y: 0, width: 9000, height: 100 }]], view)!;
-  assert.equal(wide.zoom, READABLE_ZOOM);
-  assert.equal(stepViewport([[], []], view), null);
-  const fitsW1 = stepFits(stepOf(route, 1), (id) => (DOC.nodes ?? []).find((n) => n.id === id) ?? null);
-  assert.deepEqual(fitsW1.map((l) => l.length), [7, 6, 3]);
+  const card = (x: number, y: number) => ({ x, y, width: 200, height: 100 });
+  const close = stepViewport({ current: [card(0, 0)], others: [card(300, 0)] }, view)!;
+  assert.equal(close.zoom, 1, 'never enlarged past 1');
+  const some = stepViewport({ current: [card(0, 0)], others: [card(8000, 6000), card(0, 300), card(400, 0)] }, view)!;
+  assert.equal(some.zoom, 1, 'the far card is left out; the two near ones fit at full size');
+  assert.deepEqual([some.x, some.y], [500 - 300, 400 - 200], 'centred on what is shown, in what the panel leaves');
+  const wide = stepViewport({ current: [card(0, 0), card(4000, 0)], others: [card(2000, 40), card(9000, 0)] }, view)!;
+  assert.ok(wide.zoom < READABLE_ZOOM, 'current cards far apart: all of them, below the readable zoom');
+  assert.equal(wide.zoom, (1000 - 64) / 4200, 'the card between them is added, the far one is not');
+  assert.ok(stepViewport({ current: [card(0, 0)], others: [] }, view)!.zoom >= READABLE_ZOOM);
+  assert.equal(stepViewport({ current: [], others: [card(0, 0)] }, view), null);
+  const fitW1 = stepFits(stepOf(route, 1), (id) => (DOC.nodes ?? []).find((n) => n.id === id) ?? null);
+  assert.deepEqual([fitW1.current.length, fitW1.others.length], [3, 4]);
+  const l3 = (DOC.nodes ?? []).find((n) => n.id === idOf('L3'))!;
+  assert.equal(fitW1.others[3], l3, 'the card a link reaches further is offered last');
 });
 
 test('the directions say where you are, where you came from, and what comes next and later', () => {
@@ -83,6 +86,12 @@ test('the directions say where you are, where you came from, and what comes next
   assert.equal(stepKind(stepOf(route, 0)), 'start');
   assert.equal(stepKind(stepOf(route, 1)), '3 cards');
   assert.equal(stepKind(stepOf(route, 4)), 'the end · 2 cards');
+});
+
+test('a long card name is cut at a word in the directions', () => {
+  assert.equal(shortName('P13 · PCA = centre, rotate onto the eigenvectors of S'), 'P13 · PCA = centre, rotate…');
+  assert.equal(shortName('Short'), 'Short');
+  assert.equal(shortName('x'.repeat(40)), `${'x'.repeat(30)}…`);
 });
 
 test('the follow state lives in the URL as w and a 1-based step, every other parameter kept', () => {

@@ -405,3 +405,206 @@ textarea.input { resize: vertical; min-height: 120px; font-family: var(--font-mo
   .tool.icon { padding: 6px 5px; }
   .tool-sep { margin: 4px 1px; }
 }
+
+/* ── Workflows (components/Workflows.tsx, lib/follow.ts) ─────────────────────────────────────────
+   Following one: the current card(s) in the accent, the card(s) come from in orange and the next
+   card(s) in pink, each also named by a word pill (orange and pink differ by hue, not lightness, so
+   the word carries it for every reader). Graphics colours pass 3:1 against the canvas; the pills'
+   fills carry their text at 4.5:1. The app's own names, not shared theme tokens; the dark values
+   follow the theme's color-scheme (light-dark()), with the light ones where that is unsupported. */
+:root {
+  --wf-prev: #EA580C; --wf-next: #D61F8C;
+  --wf-prev-ink: #C2410C; --wf-next-ink: #BE185D;
+  --wf-prev-fill: #C2410C; --wf-next-fill: #BE185D; --wf-on-fill: #FFFFFF;
+}
+@supports (color: light-dark(#000, #fff)) {
+  :root {
+    --wf-prev: light-dark(#EA580C, #FB923C); --wf-next: light-dark(#D61F8C, #F472B6);
+    --wf-prev-ink: light-dark(#C2410C, #FDBA74); --wf-next-ink: light-dark(#BE185D, #F9A8D4);
+    --wf-prev-fill: light-dark(#C2410C, #FB923C); --wf-next-fill: light-dark(#BE185D, #F472B6); --wf-on-fill: light-dark(#FFFFFF, #0F1220);
+  }
+}
+
+/* The canvas at a step: the lit cards ring and glow (the link-click glow, in fixed colours); a card a
+   link reaches steps ahead, or come from steps back, rings dashed and glows less. */
+.react-flow__node.wf-current > .note {
+  box-shadow: 0 0 0 2.5px var(--accent), 0 0 12px 3px color-mix(in srgb, var(--accent) 55%, transparent),
+    0 0 30px 8px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+.react-flow__node.wf-from > .note {
+  box-shadow: 0 0 0 2px var(--wf-prev), 0 0 10px 2px color-mix(in srgb, var(--wf-prev) 60%, transparent),
+    0 0 26px 6px color-mix(in srgb, var(--wf-prev) 30%, transparent);
+}
+.react-flow__node.wf-next > .note {
+  box-shadow: 0 0 0 2px var(--wf-next), 0 0 10px 2px color-mix(in srgb, var(--wf-next) 60%, transparent),
+    0 0 26px 6px color-mix(in srgb, var(--wf-next) 30%, transparent);
+}
+.react-flow__node.wf-from-far > .note { outline: 2px dashed var(--wf-prev); outline-offset: 3px;
+  box-shadow: 0 0 14px 2px color-mix(in srgb, var(--wf-prev) 28%, transparent); }
+.react-flow__node.wf-next-far > .note { outline: 2px dashed var(--wf-next); outline-offset: 3px;
+  box-shadow: 0 0 14px 2px color-mix(in srgb, var(--wf-next) 28%, transparent); }
+.react-flow__node.wf-off { opacity: .33; transition: opacity .15s; }
+.react-flow.route-building .react-flow__node.wf-off { opacity: .45; }
+.react-flow.following .react-flow__edge.faded, .react-flow.route-building .react-flow__edge.faded { opacity: .16; }
+
+/* A route card's step number (top left) and a lit card's word (top right), over the card's edge. */
+.wf-step, .wf-pill { position: absolute; z-index: 2; pointer-events: none; white-space: nowrap; border-radius: 999px;
+  font: 700 11px/1 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+/* Never smaller on screen than at 75% zoom (--flow-zoom, set by GraphView), up to 2.6 times their size. */
+.wf-step, .wf-pill, .route-mark { --wf-grow: clamp(1, calc(.75 / var(--flow-zoom, 1)), 2.6); }
+.wf-step { transform: scale(var(--wf-grow)); transform-origin: 10px 10px; }
+.wf-pill { transform: scale(var(--wf-grow)); transform-origin: right center; }
+.wf-step { top: -10px; left: -10px; min-width: 21px; height: 21px; padding: 0 5px; display: grid; place-items: center;
+  background: var(--card); color: var(--text); border: 1.5px solid var(--card-line); }
+.wf-step.current { background: var(--accent); border-color: var(--accent); color: var(--card); }
+.wf-step.from, .wf-step.from-far { border-color: var(--wf-prev); color: var(--wf-prev-ink); }
+.wf-step.next, .wf-step.next-far { border-color: var(--wf-next); color: var(--wf-next-ink); }
+.wf-pill { top: -10px; right: 10px; padding: 4px 8px; letter-spacing: .01em; box-shadow: var(--shadow-rest); }
+.wf-pill.current { background: var(--accent); color: var(--card); }
+.wf-pill.from { background: var(--wf-prev-fill); color: var(--wf-on-fill); }
+.wf-pill.next { background: var(--wf-next-fill); color: var(--wf-on-fill); }
+.wf-pill.from-far, .wf-pill.next-far { padding: 3px 7px; background: var(--card); border: 1.5px dashed; }
+.wf-pill.from-far { border-color: var(--wf-prev); color: var(--wf-prev-ink); }
+.wf-pill.next-far { border-color: var(--wf-next); color: var(--wf-next-ink); }
+
+/* Building a route: ＋ on each link that could be added, − on each step, ! on a step with a problem. */
+.route-mark { position: absolute; left: 0; top: 0; width: 22px; height: 22px; display: grid; place-items: center; padding-bottom: 1px;
+  border-radius: 999px; border: 1.5px solid var(--accent); background: var(--card); color: var(--accent);
+  font: 700 15px/1 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; cursor: pointer; pointer-events: all;
+  box-shadow: var(--shadow-rest); }
+.route-mark.remove { background: var(--accent); color: var(--card); }
+.route-mark.problem { border-color: var(--warn); color: var(--warn); font-size: 13px; }
+.route-mark:hover { filter: brightness(1.08); }
+@media (hover: none) { .route-mark { width: 28px; height: 28px; } }
+.react-flow.picking .react-flow__node-note { cursor: crosshair; }
+.react-flow.picking .react-flow__node-note:hover > .note { outline: 2px dashed var(--accent); outline-offset: 3px; }
+
+/* The chip: "Workflows (n)", on a phone its icon and count (and Clusters drops its count). */
+.wf-icon { flex: none; vertical-align: -3px; margin-right: 5px; }
+.wf-chip.on, .clusters-chip.on { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--card)); font-weight: 600; }
+.wf-count-phone { display: none; }
+
+/* The Workflows panel. */
+.wf-intro { margin: 0 0 8px; }
+.wf-new { width: 100%; margin: 2px 0 6px; }
+.wf-list { list-style: none; margin: 0; padding: 0; }
+.wf-row { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-top: 1px solid var(--border); }
+.wf-row-what { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.wf-name { font-size: 15px; }
+.wf-question { font-size: 13.5px; color: var(--text-body, var(--text)); }
+.wf-warn { color: var(--warn); }
+.wf-from-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf-row-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex: none; }
+.wf-follow { display: inline-flex; align-items: center; padding: 5px 12px; border-radius: 999px; }
+.wf-follow .wf-icon { margin-right: 6px; }
+.wf-edit-actions { display: flex; gap: 2px; align-items: center; }
+.wf-edit-actions .button { font-size: 13px; padding: 4px 10px; }
+.icon-text { border: 0; background: none; color: var(--muted); padding: 4px 6px; border-radius: 6px; font-size: 14px; line-height: 1; }
+.icon-text:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+.icon-text:disabled { opacity: .35; cursor: not-allowed; }
+.wf-back { display: block; margin: 0 0 6px; font-size: 13px; text-align: left; }
+
+/* The directions: the head and the Previous / Next buttons stay; what lies between scrolls. */
+.panel.wf-directions { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 12px; width: min(336px, calc(100vw - 24px)); }
+.wf-question-line { margin: 2px 0 0; font-size: 13.5px; color: var(--text-body, var(--text)); }
+.wf-after { color: var(--muted); }
+.wf-after .link { font-size: inherit; }
+.wf-scroll { flex: 1; min-height: 0; overflow: auto; margin: 8px -16px 0; padding: 0 16px 4px; }
+.wf-step-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin: 4px 0 6px; font-size: 12px; }
+.wf-step-count { font-weight: 700; color: var(--accent); text-transform: uppercase; letter-spacing: .05em; }
+.wf-here { list-style: none; margin: 0; padding: 4px 12px; border: 2px solid var(--accent); border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 6%, var(--card)); max-height: 188px; overflow: auto; }
+.wf-here li { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 5px 0; }
+.wf-here li + li { border-top: 1px solid color-mix(in srgb, var(--accent) 22%, transparent); }
+.wf-here-name { font-weight: 600; font-size: 14px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf-here .link { flex: none; font-size: 13px; }
+.wf-says { margin: 10px 0; font-size: 13.5px; line-height: 1.45; color: var(--text-body, var(--text)); }
+.wf-lit { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 12px; align-items: start; margin: 0 0 8px; }
+.wf-lit-label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; padding-top: 3px; white-space: nowrap; }
+.wf-lit-label i { width: 9px; height: 9px; border-radius: 50%; }
+.wf-lit-label.from { color: var(--wf-prev-ink); }
+.wf-lit-label.from i { background: var(--wf-prev); }
+.wf-lit-label.next { color: var(--wf-next-ink); }
+.wf-lit-label.next i { background: var(--wf-next); }
+.wf-lit-cards { display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; font-size: 13px; padding-top: 2px; }
+.wf-card-pill { display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; padding: 2px 9px; border-radius: 999px; font-size: 12.5px;
+  border: 1.5px solid; background: var(--card); text-align: left; }
+.wf-card-pill-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf-card-pill-step { flex: none; font-size: 11px; font-weight: 600; }
+.wf-card-pill.from { border-color: var(--wf-prev); color: var(--wf-prev-ink); background: color-mix(in srgb, var(--wf-prev) 7%, var(--card)); }
+.wf-card-pill.next { border-color: var(--wf-next); color: var(--wf-next-ink); background: color-mix(in srgb, var(--wf-next) 7%, var(--card)); }
+.wf-card-pill.far { border-style: dashed; background: var(--card); }
+.wf-card-pill:hover { filter: brightness(.97); }
+.wf-far-note { margin: -2px 0 8px; }
+.wf-offer { margin: 8px 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2, var(--bg)); font-size: 13px; }
+.wf-offer .link { font-size: inherit; font-weight: 600; }
+.wf-offer.done { border-color: color-mix(in srgb, var(--ok) 50%, var(--border)); }
+.wf-after-chip { margin: 3px 2px 0 0; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--accent); background: var(--card); color: var(--accent); font-size: 12.5px; }
+.wf-steps { margin-top: 10px; border-top: 1px solid var(--border); padding-top: 6px; }
+.wf-steps-toggle { border: 0; background: none; padding: 4px 0; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.wf-step-list { list-style: none; margin: 2px 0 0; padding: 0; }
+.wf-step-list button { display: grid; grid-template-columns: 1.6em minmax(0, 1fr); gap: 6px; width: 100%; text-align: left; border: 0; background: none;
+  padding: 5px 6px; border-radius: 6px; font-size: 13px; }
+.wf-step-list button:hover { background: var(--surface-2); }
+.wf-step-list li.current button { background: color-mix(in srgb, var(--accent) 11%, transparent); }
+.wf-step-n { color: var(--muted); font-family: var(--font-mono); font-size: 12px; text-align: right; padding-top: 1px; }
+.wf-step-list li.current .wf-step-n { color: var(--accent); font-weight: 700; }
+.wf-step-cards { display: flex; flex-wrap: wrap; gap: 2px 0; min-width: 0; }
+.wf-step-card { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf-step-card:not(:last-child)::after { content: '·'; margin: 0 6px; color: var(--muted); }
+.wf-nav { flex: none; display: grid; grid-template-columns: 1fr 1.4fr; gap: 8px; padding-top: 10px; margin-top: 2px; border-top: 1px solid var(--border); }
+.wf-nav .button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-height: 46px; padding: 6px 10px; border-radius: 10px; min-width: 0; }
+.wf-nav .button > span:first-child { font-weight: 600; }
+.wf-nav-hint { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-weight: 400; opacity: .85; }
+
+/* The route editor. */
+.wf-how { margin: 0 0 4px; padding: 6px 10px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 8%, var(--card)); color: var(--text-body, var(--text)); }
+.wf-start { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.wf-start-card { padding: 3px 10px; border-radius: 999px; border: 2px solid var(--accent); font-size: 13px; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf-picking { color: var(--accent); font-weight: 600; }
+.wf-after-edit { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.wf-after-edit .tag { display: inline-flex; align-items: center; gap: 2px; }
+.wf-after-edit .tag button { border: 0; background: none; color: var(--muted); padding: 0 0 0 2px; line-height: 1; }
+.wf-after-add { width: auto; flex: 1; min-width: 120px; font-size: 13px; padding: 4px 6px; }
+.wf-lint { margin: 10px 0 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--warn); color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 8%, var(--card)); font-size: 13px; line-height: 1.4; }
+.wf-tree { list-style: none; margin: 0; padding: 0; }
+.wf-tree li { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 3px 0; font-size: 13px; border-bottom: 1px dashed var(--border); }
+.wf-tree li.lost { color: var(--warn); }
+.wf-tree-step { min-width: 0; overflow-wrap: anywhere; }
+.wf-tree-state { font-weight: 600; }
+.wf-ends { font-size: 13px; }
+.wf-editor-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.wf-editor-actions .button { display: inline-flex; align-items: center; }
+.wf-editor-actions .button.primary { margin-left: auto; }
+.wf-bar { margin: 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf-bar-hint { margin: 2px 0 0; }
+.wf-bar-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
+
+/* Workflow tags: dashed chips, never "#", so they are never read as clusters; and where a card stands in workflows. */
+.wtag { display: inline-flex; align-items: center; gap: 2px; padding: 1px 8px; border-radius: 999px; border: 1px dashed var(--accent);
+  color: var(--accent); background: transparent; font-size: 12px; }
+.wtag button { border: 0; background: none; color: var(--accent); padding: 0 0 0 3px; line-height: 1; }
+.wf-in-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.wf-in-chip { display: inline-flex; align-items: center; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--accent);
+  background: var(--card); color: var(--accent); font-size: 12.5px; text-align: left; }
+.wf-in-chip:disabled { opacity: .5; cursor: not-allowed; }
+.wf-in-chip .wf-icon { margin-right: 5px; }
+.note-wf { display: grid; gap: 8px; margin-top: 10px; }
+.note-wf-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0; }
+.note-wf-label { font-size: 12px; font-weight: 600; color: var(--muted); margin-right: 2px; }
+
+@media (max-width: 640px) {
+  .wf-chip .chip-word, .wf-chip .wf-count, .clusters-chip .chip-count { display: none; }
+  .wf-chip .wf-count-phone { display: inline; }
+  .wf-chip .wf-icon { margin-right: 4px; }
+  /* The directions as a bottom sheet, about half the canvas, Previous / Next along its foot; the step
+     list opens it further. */
+  .panel.wf-directions { max-height: 58%; width: auto; padding-top: 10px; }
+  .panel.wf-directions:has(.wf-steps-toggle[aria-expanded="true"]) { max-height: 74%; }
+  .wf-directions .panel-head h2 { font-size: 15px; }
+  .wf-back { margin-bottom: 2px; }
+  .wf-here { max-height: 120px; }
+  .wf-nav .button { min-height: 50px; }
+  .panel.wf-editor.compact { padding-top: 10px; }
+}
