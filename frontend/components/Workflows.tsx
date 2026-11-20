@@ -42,13 +42,18 @@ export function useFollow(slug: string | null, workflows: Workflow[] | null) {
   const [follow, setFollow] = useState<FollowState | null>(null);
   const pending = useRef<{ slug: string | null; follow: FollowState } | null>(null);
   const shownFor = useRef<string | null>(null);
+  const returnTo = useRef<string | null>(null);
 
   useEffect(() => {
     const wanted = followIn(window.location.search);
     if (wanted) pending.current = { slug: new URLSearchParams(window.location.search).get('g'), follow: wanted };
     const back = () => {
-      const now = followIn(window.location.search);
-      setFollow(now);
+      if (returnTo.current !== null) {
+        window.history.replaceState(window.history.state, '', returnTo.current);
+        returnTo.current = null;
+      }
+      shownFor.current = new URLSearchParams(window.location.search).get('g') ?? shownFor.current;
+      setFollow(followIn(window.location.search));
     };
     window.addEventListener('popstate', back);
     return () => window.removeEventListener('popstate', back);
@@ -69,16 +74,6 @@ export function useFollow(slug: string | null, workflows: Workflow[] | null) {
     setFollow(want.follow);
   }, [slug, workflows]);
 
-  // Another graph: the directions close.
-  useEffect(() => {
-    if (!slug) return;
-    if (shownFor.current && shownFor.current !== slug) {
-      setFollow(null);
-      if (followIn(window.location.search)) window.history.replaceState(window.history.state, '', withFollow(window.location.href, null));
-    }
-    shownFor.current = slug;
-  }, [slug]);
-
   const open = useCallback((state: FollowState) => {
     const href = withFollow(window.location.href, state);
     if (followIn(window.location.search)) window.history.replaceState(window.history.state, '', href);
@@ -87,12 +82,20 @@ export function useFollow(slug: string | null, workflows: Workflow[] | null) {
   }, []);
 
   const close = useCallback(() => {
-    if ((window.history.state as Record<string, unknown> | null)?.[ENTRY] && followIn(window.location.search)) window.history.back();
-    else {
-      window.history.replaceState(window.history.state, '', withFollow(window.location.href, null));
-      setFollow(null);
-    }
+    const href = withFollow(window.location.href, null);
+    setFollow(null);
+    if (!followIn(window.location.search)) return;
+    if ((window.history.state as Record<string, unknown> | null)?.[ENTRY]) {
+      returnTo.current = href;
+      window.history.back();
+    } else window.history.replaceState(window.history.state, '', href);
   }, []);
+
+  // Another graph, or none: the directions close.
+  useEffect(() => {
+    if (shownFor.current && shownFor.current !== slug) close();
+    shownFor.current = slug;
+  }, [slug, close]);
 
   return { follow, open, close };
 }
@@ -285,7 +288,11 @@ export function Directions(props: {
               {before.map((a, i) => (
                 <span key={a}>
                   {i > 0 && ', '}
-                  <button className="link" onClick={() => props.onFollow(a)}>{nameOfWorkflow(workflows, a)}</button>
+                  {props.routes.get(a)?.followable ? (
+                    <button className="link" onClick={() => props.onFollow(a)}>{nameOfWorkflow(workflows, a)}</button>
+                  ) : (
+                    nameOfWorkflow(workflows, a)
+                  )}
                 </span>
               ))}
             </span>
@@ -486,6 +493,7 @@ export function WorkflowEditor(props: {
   const { workflow: w, route, workflows, nameOf } = props;
   const phone = usePhone();
   const [compact, setCompact] = useState(!props.isNew);
+  const [blankName, setBlankName] = useState<string | null>(null);
   const warnings = [...route.warnings, afterWarning(w, workflows)].filter((x): x is NonNullable<typeof x> => x !== null);
   const steps = [...route.steps].sort(
     (a, b) => (route.levelOf.get(a.from) ?? 999) - (route.levelOf.get(b.from) ?? 999) || a.index - b.index,
@@ -519,11 +527,19 @@ export function WorkflowEditor(props: {
         <span className="field-label">Name</span>
         <input
           className="input"
-          value={w.name}
+          value={blankName ?? w.name}
           autoFocus={props.isNew}
           onFocus={(e) => props.isNew && e.currentTarget.select()}
-          onChange={(e) => props.onPatch({ name: e.target.value }, `wf-name:${w.id}`)}
-          onBlur={(e) => !e.target.value.trim() && props.onPatch({ name: 'Untitled workflow' })}
+          onChange={(e) => {
+            const name = e.target.value;
+            setBlankName(name.trim() ? null : name);
+            if (name.trim()) props.onPatch({ name }, `wf-name:${w.id}`);
+          }}
+          onBlur={() => {
+            if (blankName === null) return;
+            setBlankName(null);
+            props.onPatch({ name: 'Untitled workflow' }, `wf-name:${w.id}`);
+          }}
         />
       </label>
       <label className="field">

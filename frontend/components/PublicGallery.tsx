@@ -120,7 +120,7 @@ export function PublicGallery() {
     setSlug(next);
   };
 
-  const drawn = useMemo(() => (graph.kind === 'ok' ? toGraph(graph.data) : null), [graph]);
+  const drawn = useMemo(() => (slug && graph.kind === 'ok' && graph.data.slug === slug ? toGraph(graph.data) : null), [graph, slug]);
   const hidden = useMemo(() => (drawn ? hiddenNodeIds(drawn.nodes, collapsed) : new Set<string>()), [drawn, collapsed]);
   const memberships = useMemo(() => clustersByNode(drawn?.clusters ?? []), [drawn]);
   const toggleGroup = useCallback(
@@ -145,7 +145,7 @@ export function PublicGallery() {
   const doc = graph.kind === 'ok' ? graph.data.canvas : null;
   const routes = useMemo(() => (drawn && doc ? routesOf(drawn.workflows, doc, nameOf) : new Map()), [drawn, doc, nameOf]);
   const inWorkflows = useMemo(() => membership(drawn?.workflows ?? [], routes), [drawn, routes]);
-  const { follow, open: openFollow, close: closeFollow } = useFollow(slug, drawn && drawn.slug === slug ? drawn.workflows : null);
+  const { follow, open: openFollow, close: closeFollow } = useFollow(slug, drawn?.workflows ?? null);
   const followed = follow ? routes.get(follow.workflow) : undefined;
   const followView = followed?.followable && follow ? stepOf(followed, follow.step) : null;
   const followProp = useMemo(() => {

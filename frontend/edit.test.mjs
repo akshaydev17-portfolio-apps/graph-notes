@@ -2544,6 +2544,67 @@ test('a route that loops back is flagged and cannot be followed, and a shared li
   assert.deepEqual(errors, []);
 });
 
+test('a prerequisite that cannot be followed yet is named in the directions, not offered as a link that would close them', async (t) => {
+  const canvas = structuredClone(W1_CANVAS);
+  canvas.workflows.push({ id: 'f00000000000a003', name: 'W0 · not started', start: null, steps: [] });
+  canvas.workflows[1].after = [W1_ID, 'f00000000000a003'];
+  const { page, errors } = await openApp(t, { seed: { w1: { title: 'W1 shape', canvas } }, at: `/graph/?g=w1&w=${canvas.workflows[1].id}&step=1` });
+  const directions = page.getByRole('complementary', { name: 'Directions: W2 · scores' });
+  await directions.getByText('Step 1 of 2').waitFor();
+  assert.equal((await directions.locator('.wf-after').textContent()).trim(), '· after W1 · axes, W0 · not started');
+  assert.deepEqual(await directions.locator('.wf-after button').allTextContents(), ['W1 · axes']);
+  assert.deepEqual(errors, []);
+});
+
+test('switching graphs while following closes the directions and leaves no history entry naming the graph before', async (t) => {
+  const { page, errors } = await openApp(t, { cameFrom: '/graph/?from=before', seed: W1_GRAPH, at: '/graph/?g=w1' });
+  await page.getByRole('button', { name: 'Workflows (2)' }).click();
+  await rowOf(page, 'W1 · axes').getByRole('button', { name: 'Follow' }).click();
+  const directions = page.getByRole('complementary', { name: 'Directions: W1 · axes' });
+  await directions.getByText('Step 1 of 5').waitFor();
+  await pickerOf(page).selectOption('example');
+  await directions.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => new URLSearchParams(location.search).get('g') === 'example' && !history.state?.graphNotesFollow);
+  assert.deepEqual(followParams(page), { g: 'example', w: null, step: null });
+  await page.goBack();
+  await page.waitForURL(/\/graph\/\?from=before$/);
+  assert.deepEqual(errors, []);
+});
+
+test('signed out, All public graphs closes the directions and the list offers no Workflows; Back returns to the step', async (t) => {
+  const { page, errors } = await openApp(t, { signedOut: true, seed: { w1: { ...W1_GRAPH.w1, public: true } }, at: `/graph/?g=w1&w=${W1_ID}&step=2` });
+  const directions = page.getByRole('complementary', { name: 'Directions: W1 · axes' });
+  await directions.getByText('Step 2 of 5').waitFor();
+  await page.getByRole('button', { name: 'All public graphs' }).click();
+  await page.locator('.public-card').first().waitFor();
+  assert.equal(await directions.count(), 0, 'the directions close with their graph');
+  assert.equal(await page.getByRole('button', { name: /^Workflows/ }).count(), 0, 'no Workflows chip for a graph not shown');
+  assert.deepEqual(followParams(page), { g: null, w: null, step: null });
+  await page.goBack();
+  await directions.getByText('Step 2 of 5').waitFor();
+  assert.deepEqual(followParams(page), { g: 'w1', w: W1_ID, step: '2' });
+  assert.deepEqual(errors, []);
+});
+
+test('a workflow name emptied in the editor is never saved blank: saving goes on, and leaving the field blank names it Untitled workflow', async (t) => {
+  const { page, errors, stored } = await openApp(t, { seed: W1_GRAPH, at: '/graph/?g=w1' });
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await page.getByRole('button', { name: 'Workflows (2)' }).click();
+  await rowOf(page, 'W1 · axes').getByRole('button', { name: 'Edit' }).click();
+  const name = page.getByRole('complementary', { name: /^Editing / }).getByRole('textbox', { name: 'Name', exact: true });
+  await name.fill('');
+  await page.waitForTimeout(1500); // past the autosave's wait
+  await name.fill('W1 renamed');
+  let ws = await eventually(() => storedWorkflows(stored), (w) => w[0].name === 'W1 renamed');
+  assert.equal(ws[0].name, 'W1 renamed', 'the emptied name was never sent, so saving went on');
+  await name.fill('   ');
+  await name.blur();
+  assert.equal(await name.inputValue(), 'Untitled workflow');
+  ws = await eventually(() => storedWorkflows(stored), (w) => w[0].name === 'Untitled workflow');
+  assert.equal(ws[0].name, 'Untitled workflow');
+  assert.deepEqual(errors, []);
+});
+
 test('on phones from 320px to 640px wide the directions are a bottom sheet with Previous and Next along its foot, and the page never scrolls sideways', async (t) => {
   const { page, errors } = await openApp(t, { phone: 390, seed: W1_GRAPH, at: '/graph/?g=w1' });
   const chip = page.getByRole('button', { name: 'Workflows (2)' });
