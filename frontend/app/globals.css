@@ -70,7 +70,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .badge.warn { color: var(--warn); border-color: currentColor; }
 .badge.update { color: var(--card); background: var(--accent); border-color: var(--accent); }
 .badge .link { font-size: inherit; text-decoration: underline; }
-.badge svg { vertical-align: -2px; margin-right: 2px; }
+/* The icon reaches 13px above the baseline, past the top of a 12px line in many fonts (Arial and Liberation Sans
+   among them); its negative top margin keeps it from making the badge taller than one without, in every font,
+   and leaves it where it is drawn. */
+.badge svg { vertical-align: -2px; margin: -6px 2px 0 0; }
 .badge.public { color: var(--accent); border-color: currentColor; font-weight: 600; }
 a.badge.public:hover { background: color-mix(in srgb, var(--accent) 8%, var(--card)); }
 .badge a { color: inherit; }
