@@ -2591,6 +2591,69 @@ test('Forward onto the directions left from another graph opens nothing and leav
   assert.deepEqual(errors, []);
 });
 
+test('Forward onto the directions left from another graph never opens them on a copy with the same workflow ids', async (t) => {
+  const { page, errors } = await openApp(t, { seed: { ...W1_GRAPH, 'w1-copy': { title: 'W1 copy', canvas: W1_CANVAS } }, at: '/graph/?g=w1' });
+  await page.getByRole('button', { name: 'Workflows (2)' }).click();
+  await rowOf(page, 'W1 · axes').getByRole('button', { name: 'Follow' }).click();
+  const directions = page.getByRole('complementary', { name: 'Directions: W1 · axes' });
+  await directions.getByText('Step 1 of 5').waitFor();
+  await directions.getByRole('button', { name: 'Close' }).click();
+  await directions.waitFor({ state: 'detached' });
+  await pickerOf(page).selectOption('w1-copy');
+  await page.waitForFunction(() => new URLSearchParams(location.search).get('g') === 'w1-copy');
+  await page.getByRole('button', { name: 'Workflows (2)' }).waitFor();
+  await page.goForward();
+  await page.waitForFunction(() => !new URLSearchParams(location.search).has('w'));
+  await page.waitForTimeout(300);
+  assert.deepEqual(followParams(page), { g: 'w1-copy', w: null, step: null });
+  assert.equal(await pickerOf(page).inputValue(), 'w1-copy');
+  assert.equal(await directions.count(), 0, 'the copy\'s workflow of the same id does not open from the other graph\'s entry');
+  assert.deepEqual(errors, []);
+});
+
+test('a reload while following keeps the step in its one history entry: Back closes the directions, and the next Back leaves the app', async (t) => {
+  const { page, errors } = await openApp(t, { cameFrom: '/graph/?from=before', seed: W1_GRAPH, at: '/graph/?g=w1' });
+  await page.getByRole('button', { name: 'Workflows (2)' }).click();
+  await rowOf(page, 'W1 · axes').getByRole('button', { name: 'Follow' }).click();
+  const directions = page.getByRole('complementary', { name: 'Directions: W1 · axes' });
+  await directions.getByText('Step 1 of 5').waitFor();
+  await page.keyboard.press('ArrowRight');
+  await directions.getByText('Step 2 of 5').waitFor();
+  const entries = await page.evaluate(() => history.length);
+  await page.reload();
+  await directions.getByText('Step 2 of 5').waitFor();
+  assert.equal(await page.evaluate(() => history.length), entries, 'the reload added no history entry');
+  assert.deepEqual(followParams(page), { g: 'w1', w: W1_ID, step: '2' });
+
+  await page.goBack();
+  await page.waitForFunction(() => !new URLSearchParams(location.search).has('w'));
+  await page.locator('.react-flow__node').first().waitFor();
+  assert.equal(await directions.count(), 0);
+  assert.deepEqual(followParams(page), { g: 'w1', w: null, step: null }, 'Back closes the directions and stays on the graph');
+  assert.equal(await pickerOf(page).inputValue(), 'w1');
+  await page.goBack();
+  await page.waitForURL(/\/graph\/\?from=before$/);
+  assert.deepEqual(errors, []);
+});
+
+test('a shared step of a graph that is not there opens no directions and leaves no w or step in the address', async (t) => {
+  const { page, errors } = await openApp(t, { seed: W1_GRAPH, at: `/graph/?g=gone&w=${W1_ID}&step=2` });
+  await page.waitForFunction(() => {
+    const params = new URLSearchParams(location.search);
+    return params.get('g') !== 'gone' && !params.has('w') && !params.has('step');
+  });
+  assert.equal(await page.getByRole('complementary', { name: /^Directions/ }).count(), 0);
+  await pickerOf(page).selectOption('w1');
+  await page.getByRole('button', { name: 'Workflows (2)' }).click();
+  await rowOf(page, 'W1 · axes').getByRole('button', { name: 'Follow' }).click();
+  const directions = page.getByRole('complementary', { name: 'Directions: W1 · axes' });
+  await directions.getByText('Step 1 of 5').waitFor();
+  await page.goBack();
+  await directions.waitFor({ state: 'detached' });
+  assert.deepEqual(followParams(page), { g: 'w1', w: null, step: null }, 'Back closes the directions and stays on the graph');
+  assert.deepEqual(errors, []);
+});
+
 test('signed out, All public graphs closes the directions and the list offers no Workflows; Back returns to the step', async (t) => {
   const { page, errors } = await openApp(t, { signedOut: true, seed: { w1: { ...W1_GRAPH.w1, public: true } }, at: `/graph/?g=w1&w=${W1_ID}&step=2` });
   const directions = page.getByRole('complementary', { name: 'Directions: W1 · axes' });

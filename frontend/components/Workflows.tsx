@@ -11,7 +11,7 @@
  * directions pushes one history entry, so Back closes them; each step replaces it. It is never saved
  * or undone.
  */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { directionsText, followIn, shortCard, stepKind, withFollow, type FollowState } from '@/lib/follow';
 import { afterWarning, stepOf, type Route, type Workflow } from '@/lib/workflows';
@@ -40,72 +40,88 @@ function addressOf(slug: string | null, follow: FollowState | null): string {
   return withFollow(url.href, follow);
 }
 
+/** The directions' own history entry: the graph and workflow it was opened for, and the page load that pushed it. */
+type FollowEntry = { slug: string | null; workflow: string; page: string };
+const PAGE = Math.random().toString(36).slice(2);
+const entryNow = () => ((window.history.state as Record<string, unknown> | null)?.[ENTRY] as FollowEntry | undefined) ?? null;
+function stateWith(entry: FollowEntry | null): Record<string, unknown> {
+  const rest = Object.fromEntries(Object.entries((window.history.state as Record<string, unknown> | null) ?? {}).filter(([key]) => key !== ENTRY));
+  return entry ? { ...rest, [ENTRY]: entry } : rest;
+}
+
 /**
- * Which workflow is followed, and at which step, kept in the URL. A shared link (`?g=…&w=…&step=…`)
- * opens the directions once that graph's workflows are there, with an entry of its own so Back closes
- * them and stays on the graph.
+ * Which workflow is followed, and at which step, read from the URL whenever its `g` is the graph on
+ * screen. A shared link (`?g=…&w=…&step=…`) opens the directions once that graph's workflows are there,
+ * with an entry of its own so Back closes them and stays on the graph; a reload reuses that entry.
  */
 export function useFollow(slug: string | null, workflows: Workflow[] | null) {
-  const [follow, setFollow] = useState<FollowState | null>(null);
-  const pending = useRef<{ slug: string | null; follow: FollowState } | null>(null);
-  const shownFor = useRef<string | null>(null);
+  const [at, setAt] = useState<{ search: string } | null>(null);
+  const opening = useRef<{ slug: string | null; follow: FollowState } | null>(null);
   const returnTo = useRef<string | null>(null);
   const slugNow = useRef(slug);
   slugNow.current = slug;
 
+  const write = useCallback((href: string, entry: FollowEntry | null, push: boolean) => {
+    if (push) window.history.pushState(stateWith(entry), '', href);
+    else window.history.replaceState(stateWith(entry), '', href);
+    setAt({ search: window.location.search });
+  }, []);
+
   useEffect(() => {
     const wanted = followIn(window.location.search);
-    if (wanted) pending.current = { slug: new URLSearchParams(window.location.search).get('g'), follow: wanted };
+    if (wanted) opening.current = { slug: new URLSearchParams(window.location.search).get('g'), follow: wanted };
+    setAt({ search: window.location.search });
     const back = () => {
       if (returnTo.current !== null) {
         window.history.replaceState(window.history.state, '', returnTo.current);
         returnTo.current = null;
       }
-      shownFor.current = new URLSearchParams(window.location.search).get('g') ?? shownFor.current;
-      setFollow(followIn(window.location.search));
+      opening.current = null;
+      setAt({ search: window.location.search });
     };
     window.addEventListener('popstate', back);
     return () => window.removeEventListener('popstate', back);
   }, []);
 
-  // A shared link's follow state, once its graph and workflows have loaded.
+  // The address the page opened with, once its graph and workflows are there.
   useEffect(() => {
-    const want = pending.current;
-    if (!want || !slug || !workflows || (want.slug && want.slug !== slug)) return;
-    pending.current = null;
-    shownFor.current = slug;
-    if (!workflows.some((w) => w.id === want.follow.workflow)) {
-      window.history.replaceState(window.history.state, '', withFollow(window.location.href, null));
-      return;
+    const want = opening.current;
+    if (!want || !slug || !workflows) return;
+    opening.current = null;
+    const entry = entryNow();
+    if ((want.slug ?? slug) !== slug || !workflows.some((w) => w.id === want.follow.workflow)) write(addressOf(slug, null), null, false);
+    else if (entry?.slug !== slug || entry.workflow !== want.follow.workflow) {
+      write(addressOf(slug, null), null, false);
+      write(addressOf(slug, want.follow), { slug, workflow: want.follow.workflow, page: PAGE }, true);
     }
-    window.history.replaceState(window.history.state, '', withFollow(window.location.href, null));
-    window.history.pushState({ ...((window.history.state as object | null) ?? {}), [ENTRY]: true }, '', withFollow(window.location.href, want.follow));
-    setFollow(want.follow);
-  }, [slug, workflows]);
+  }, [slug, workflows, write]);
 
   const open = useCallback((state: FollowState) => {
-    const href = addressOf(slugNow.current, state);
-    if (followIn(window.location.search)) window.history.replaceState(window.history.state, '', href);
-    else window.history.pushState({ ...((window.history.state as object | null) ?? {}), [ENTRY]: true }, '', href);
-    setFollow(state);
-  }, []);
+    const entry = entryNow();
+    write(addressOf(slugNow.current, state), { slug: slugNow.current, workflow: state.workflow, page: entry?.page ?? PAGE }, entry === null);
+  }, [write]);
 
   const close = useCallback(() => {
+    if (returnTo.current !== null) return;
     const href = addressOf(slugNow.current, null);
-    setFollow(null);
-    if (!followIn(window.location.search)) return;
-    if ((window.history.state as Record<string, unknown> | null)?.[ENTRY]) {
+    const entry = entryNow();
+    if (entry?.page === PAGE) {
       returnTo.current = href;
+      setAt({ search: new URL(href, window.location.href).search });
       window.history.back();
-    } else window.history.replaceState(window.history.state, '', href);
-  }, []);
+    } else if (entry || followIn(window.location.search)) write(href, null, false);
+  }, [write]);
 
-  // Another graph, or none: the directions close.
+  // Directions of another graph (the graph changed, or Back or Forward reached another graph's entry) close.
   useEffect(() => {
-    if (shownFor.current && shownFor.current !== slug) close();
-    shownFor.current = slug;
-  }, [slug, close]);
+    const entry = entryNow();
+    if (slug && entry && entry.slug !== slug) close();
+  }, [slug, at, close]);
 
+  const search = at?.search ?? null;
+  const wanted = useMemo(() => (search === null ? null : followIn(search)), [search]);
+  const named = search === null ? null : new URLSearchParams(search).get('g');
+  const follow = wanted && slug && (named ?? slug) === slug && entryNow()?.slug === slug ? wanted : null;
   return { follow, open, close };
 }
 
