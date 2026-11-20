@@ -106,8 +106,8 @@ the Obsidian download all carry workflows with the rest of the graph.
   canvas shows the graph, on a phone as on a desktop. ‹ and › (and ← →) step as Previous and Next do;
   the step between them ("2/5") opens the directions again. The framing and zoom are unchanged: each
   step is framed as it is with the directions open, and minimizing or expanding never resizes the
-  canvas or moves the view, so a pinch-zoom or pan is kept. Minimizing changes neither the address nor the history, so Back still closes Follow; Follow
-  opens in full each time, and after a reload.
+  canvas or moves the view, so a pinch-zoom or pan is kept. Minimizing changes neither the address
+  nor the history, so Back still closes Follow; Follow opens in full each time, and after a reload.
 - **The step is in the address** (`?g=<slug>&w=<workflow>&step=<n>`), so a step can be shared.
   Opening the directions adds one entry to the tab's history, so Back closes them and stays on the
   graph; it is never saved or undone. Signed out, a public graph's workflows can be followed the
