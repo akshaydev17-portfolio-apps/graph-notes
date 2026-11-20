@@ -33,6 +33,13 @@ export function usePhone(): boolean {
   return phone;
 }
 
+/** This page's address for graph `slug` (its `g`, when it has one), with `follow` set or (null) taken out. */
+function addressOf(slug: string | null, follow: FollowState | null): string {
+  const url = new URL(window.location.href);
+  if (slug && url.searchParams.has('g')) url.searchParams.set('g', slug);
+  return withFollow(url.href, follow);
+}
+
 /**
  * Which workflow is followed, and at which step, kept in the URL. A shared link (`?g=…&w=…&step=…`)
  * opens the directions once that graph's workflows are there, with an entry of its own so Back closes
@@ -43,6 +50,8 @@ export function useFollow(slug: string | null, workflows: Workflow[] | null) {
   const pending = useRef<{ slug: string | null; follow: FollowState } | null>(null);
   const shownFor = useRef<string | null>(null);
   const returnTo = useRef<string | null>(null);
+  const slugNow = useRef(slug);
+  slugNow.current = slug;
 
   useEffect(() => {
     const wanted = followIn(window.location.search);
@@ -75,14 +84,14 @@ export function useFollow(slug: string | null, workflows: Workflow[] | null) {
   }, [slug, workflows]);
 
   const open = useCallback((state: FollowState) => {
-    const href = withFollow(window.location.href, state);
+    const href = addressOf(slugNow.current, state);
     if (followIn(window.location.search)) window.history.replaceState(window.history.state, '', href);
     else window.history.pushState({ ...((window.history.state as object | null) ?? {}), [ENTRY]: true }, '', href);
     setFollow(state);
   }, []);
 
   const close = useCallback(() => {
-    const href = withFollow(window.location.href, null);
+    const href = addressOf(slugNow.current, null);
     setFollow(null);
     if (!followIn(window.location.search)) return;
     if ((window.history.state as Record<string, unknown> | null)?.[ENTRY]) {

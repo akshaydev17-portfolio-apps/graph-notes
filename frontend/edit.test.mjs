@@ -2571,6 +2571,26 @@ test('switching graphs while following closes the directions and leaves no histo
   assert.deepEqual(errors, []);
 });
 
+test('Forward onto the directions left from another graph opens nothing and leaves the address naming the graph on screen', async (t) => {
+  const { page, errors } = await openApp(t, { seed: W1_GRAPH, at: '/graph/?g=w1' });
+  await page.getByRole('button', { name: 'Workflows (2)' }).click();
+  await rowOf(page, 'W1 · axes').getByRole('button', { name: 'Follow' }).click();
+  const directions = page.getByRole('complementary', { name: 'Directions: W1 · axes' });
+  await directions.getByText('Step 1 of 5').waitFor();
+  await directions.getByRole('button', { name: 'Close' }).click();
+  await directions.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => !new URLSearchParams(location.search).has('w'));
+  await pickerOf(page).selectOption('example');
+  await page.waitForFunction(() => new URLSearchParams(location.search).get('g') === 'example');
+  await page.goForward();
+  await page.waitForFunction(() => !new URLSearchParams(location.search).has('w'));
+  await page.waitForTimeout(300);
+  assert.deepEqual(followParams(page), { g: 'example', w: null, step: null });
+  assert.equal(await pickerOf(page).inputValue(), 'example');
+  assert.equal(await page.getByRole('complementary', { name: /^Directions/ }).count(), 0);
+  assert.deepEqual(errors, []);
+});
+
 test('signed out, All public graphs closes the directions and the list offers no Workflows; Back returns to the step', async (t) => {
   const { page, errors } = await openApp(t, { signedOut: true, seed: { w1: { ...W1_GRAPH.w1, public: true } }, at: `/graph/?g=w1&w=${W1_ID}&step=2` });
   const directions = page.getByRole('complementary', { name: 'Directions: W1 · axes' });
