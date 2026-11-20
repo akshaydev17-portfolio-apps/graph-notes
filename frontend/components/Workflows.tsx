@@ -9,9 +9,10 @@
  * The route rules are lib/workflows.ts; what the canvas and the directions show at a step is
  * lib/follow.ts. Which workflow and step are open lives in the URL (`w`, `step`): opening the
  * directions pushes one history entry, so Back closes them; each step replaces it. It is never saved
- * or undone.
+ * or undone. Minimized, the directions shrink to ‹ step › at the end of the status line (FollowArrows):
+ * that is page state only, never in the URL or history, and Follow opens in full again each time.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { directionsText, followIn, shortCard, stepKind, withFollow, type FollowState } from '@/lib/follow';
 import { afterWarning, stepOf, type Route, type Workflow } from '@/lib/workflows';
@@ -157,7 +158,7 @@ export function WorkflowsChip({ count, open, onClick }: { count: number; open: b
   );
 }
 
-function PanelHead({ title, onClose, back }: { title: ReactNode; onClose: () => void; back?: { label: string; onClick: () => void } | null }) {
+function PanelHead({ title, onClose, back, onMinimize }: { title: ReactNode; onClose: () => void; back?: { label: string; onClick: () => void } | null; onMinimize?: () => void }) {
   return (
     <>
       {back && (
@@ -167,7 +168,16 @@ function PanelHead({ title, onClose, back }: { title: ReactNode; onClose: () => 
       )}
       <header className="panel-head">
         <h2>{title}</h2>
-        <button className="icon-button" onClick={onClose} aria-label="Close">×</button>
+        <span className="panel-head-actions">
+          {onMinimize && (
+            <button className="icon-button wf-minimize" onClick={onMinimize} aria-label="Minimize directions" title="Minimize: keep only ‹ › at the top right">
+              <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                <path d="M2.5 10.5h9" />
+              </svg>
+            </button>
+          )}
+          <button className="icon-button" onClick={onClose} aria-label="Close">×</button>
+        </span>
       </header>
     </>
   );
@@ -271,6 +281,9 @@ export function Directions(props: {
   onOpenNote?: (id: string) => void;
   back: { label: string; onClick: () => void } | null;
   onClose: () => void;
+  /** Minimized, the panel stays mounted but hidden (its ← → keys and step list kept) while FollowArrows shows. */
+  minimized?: boolean;
+  onMinimize?: () => void;
 }) {
   const { route, workflows, nameOf } = props;
   const view = stepOf(route, props.step);
@@ -311,8 +324,8 @@ export function Directions(props: {
   const nextNear = view.next.filter((c) => c.near);
 
   return (
-    <aside className="panel wf-directions" aria-label={`Directions: ${w.name}`}>
-      <PanelHead title={w.name || 'Untitled workflow'} onClose={props.onClose} back={props.back} />
+    <aside className="panel wf-directions" aria-label={`Directions: ${w.name}`} hidden={props.minimized}>
+      <PanelHead title={w.name || 'Untitled workflow'} onClose={props.onClose} back={props.back} onMinimize={props.onMinimize} />
       {(w.description || before.length > 0) && (
         <p className="wf-question-line">
           {w.description}
@@ -421,6 +434,92 @@ export function Directions(props: {
         </button>
       </div>
     </aside>
+  );
+}
+
+/**
+ * Whether the directions of `workflow` (null: none followed) are minimized. Page state only: never in
+ * the URL or history, so minimizing and expanding change neither `w`, `step` nor Back. Stepping keeps
+ * it; closing Follow, or following another workflow, opens the full directions again.
+ */
+export function useMinimized(workflow: string | null) {
+  const [minimizedFor, setMinimizedFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (minimizedFor !== null && minimizedFor !== workflow) setMinimizedFor(null);
+  }, [workflow, minimizedFor]);
+  const minimize = useCallback(() => setMinimizedFor(workflow), [workflow]);
+  const expand = useCallback(() => setMinimizedFor(null), []);
+  return { minimized: workflow !== null && minimizedFor === workflow, minimize, expand };
+}
+
+function Chevron({ to }: { to: 'left' | 'right' }) {
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d={to === 'left' ? 'M7.5 2.5 4 6l3.5 3.5' : 'M4.5 2.5 8 6 4.5 9.5'} />
+    </svg>
+  );
+}
+
+/** The space kept between the minimized arrows and a badge or the edit toolbar, as between two badges. */
+const ARROWS_GAP = 6;
+
+/**
+ * Places the minimized arrows, which sit out of flow in the canvas, so that neither the status line nor the
+ * canvas changes size and the view never moves: level with the status line's last row, at its right end,
+ * when the line is just above the canvas and that row leaves them room; otherwise at the canvas's top right,
+ * just below the status line (or below the edit toolbar where that reaches under them). Their tap targets
+ * (44px on a phone) never cover a badge or the toolbar.
+ */
+function placeArrows(group: HTMLElement) {
+  const canvas = group.closest('.canvas');
+  if (!canvas) return;
+  const before = canvas.previousElementSibling;
+  const status = before?.classList.contains('status') ? before : null;
+  const frame = canvas.getBoundingClientRect();
+  const { width, height } = group.getBoundingClientRect();
+  const reach = Math.max(height, ...[...group.children].map((b) => b.getBoundingClientRect().height));
+  const end = status ? status.getBoundingClientRect().right - parseFloat(getComputedStyle(status).paddingRight) : frame.right - 16;
+  const toolbar = canvas.querySelector('.edit-toolbar')?.getBoundingClientRect();
+  const taken = [...(status?.children ?? [])].map((b) => b.getBoundingClientRect()).concat(toolbar ?? []);
+  const clearAt = (mid: number) =>
+    taken.every((r) => r.right + ARROWS_GAP <= end - width || r.left >= end || r.bottom + ARROWS_GAP <= mid - reach / 2 || r.top >= mid + reach / 2);
+  const last = status?.lastElementChild?.getBoundingClientRect();
+  const levels = [last && last.top + last.height / 2, frame.top + 12 + height / 2, toolbar && toolbar.bottom + ARROWS_GAP + reach / 2];
+  const mid = levels.find((m) => m !== undefined && clearAt(m)) ?? frame.top + 12 + height / 2;
+  group.style.top = `${mid - height / 2 - frame.top}px`;
+  group.style.right = `${frame.right - end}px`;
+}
+
+/**
+ * The minimized directions: ‹ and › pills over the top right of the canvas, in the look of Public and
+ * Offline ready, stepping as Previous and Next do; the step between them ("2/5") opens the full directions
+ * again. The hidden Directions panel keeps the ← → keys. Each pill is a 44px target on a phone, drawn
+ * badge-sized.
+ */
+export function FollowArrows({ name, step, count, onStep, onExpand }: { name: string; step: number; count: number; onStep: (index: number) => void; onExpand: () => void }) {
+  const group = useRef<HTMLSpanElement>(null);
+  const expandButton = useRef<HTMLButtonElement>(null);
+  // Minimizing hides the button that had the focus: the focus moves here rather than to the page.
+  useEffect(() => expandButton.current?.focus({ preventScroll: true }), []);
+  // After every render of the page, which draws the status line's badges and the edit toolbar, and on a resize.
+  useLayoutEffect(() => {
+    const place = () => group.current && placeArrows(group.current);
+    place();
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  });
+  return (
+    <span ref={group} className="wf-mini" role="group" aria-label={`Following ${name}`}>
+      <button className="wf-mini-button" onClick={() => onStep(step - 1)} disabled={step === 0} aria-label="Previous step">
+        <span className="badge wf-mini-pill arrow"><Chevron to="left" /></span>
+      </button>
+      <button ref={expandButton} className="wf-mini-button" onClick={onExpand} aria-label="Show directions" title={`Step ${step + 1} of ${count}: show the directions`}>
+        <span className="badge wf-mini-pill step"><WorkflowsIcon />{step + 1}/{count}</span>
+      </button>
+      <button className="wf-mini-button" onClick={() => onStep(step + 1)} disabled={step === count - 1} aria-label="Next step">
+        <span className="badge wf-mini-pill arrow"><Chevron to="right" /></span>
+      </button>
+    </span>
   );
 }
 

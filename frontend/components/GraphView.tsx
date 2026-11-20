@@ -71,7 +71,7 @@ import remarkGfm from 'remark-gfm';
 import { CARD_MARKDOWN } from '@/components/ImageViewer';
 
 import { insideGroup, type CanvasDoc } from '@/lib/canvas';
-import { stepViewport, type FollowLook, type RouteLook, type StepFit, type Visible } from '@/lib/follow';
+import { stepViewport, visibleArea, type FollowLook, type RouteLook, type StepFit } from '@/lib/follow';
 import { mergeNodes, sameSelection, selectionAfter, type Selection } from '@/lib/flow';
 import {
   COLLAPSED_HEIGHT,
@@ -420,12 +420,6 @@ function FocusCluster({ graph, focus, hidden }: { graph: Graph; focus: { name: s
   return null;
 }
 
-/** The part of the canvas a side panel (desktop) or a bottom sheet (phone) leaves visible, in pane pixels. */
-function visibleBesidePanel(pane: DOMRect): Visible {
-  if (window.matchMedia('(max-width: 640px)').matches) return { left: 0, top: 0, right: pane.width, bottom: pane.height * 0.4 };
-  return { left: 0, top: 0, right: Math.max(pane.width - 344, pane.width / 2), bottom: pane.height };
-}
-
 /**
  * The zoom as a CSS variable on the canvas (`--flow-zoom`), so a workflow's step numbers, words and
  * ＋/− marks can stay a readable size when the view zooms out to show a wide step (globals.css).
@@ -450,7 +444,7 @@ function FollowFit({ fit }: { fit: { key: string; rects: StepFit } | null }) {
     if (!fit) fitted.current = null;
     if (!fit || !pane || !ready || fitted.current === fit.key) return;
     fitted.current = fit.key;
-    const viewport = stepViewport(fit.rects, visibleBesidePanel(pane));
+    const viewport = stepViewport(fit.rects, visibleArea(pane.width, pane.height, window.matchMedia('(max-width: 640px)').matches));
     // A frame later, so the first fit of a graph that has just loaded is done first.
     if (viewport) requestAnimationFrame(() => void flow.setViewport(viewport, { duration: 400 }));
     // Only a new step moves the view, not every edit of the graph.

@@ -16,6 +16,7 @@ import {
   stepFits,
   stepKind,
   stepViewport,
+  visibleArea,
   withFollow,
 } from './follow.ts';
 import { candidates, routeOf, stepOf, workflowsOf } from './workflows.ts';
@@ -73,6 +74,12 @@ test('the view fits the current cards with as many lit cards as stay readable, n
   assert.deepEqual([fitW1.current.length, fitW1.others.length], [3, 4]);
   const l3 = (DOC.nodes ?? []).find((n) => n.id === idOf('L3'))!;
   assert.equal(fitW1.others[3], l3, 'the card a link reaches further is offered last');
+});
+
+test('a step is framed beside the directions: left of the right panel, above the bottom sheet', () => {
+  assert.deepEqual(visibleArea(1440, 800, false), { left: 0, top: 0, right: 1096, bottom: 800 }, 'the panel covers the right 344px');
+  assert.deepEqual(visibleArea(500, 800, false), { left: 0, top: 0, right: 250, bottom: 800 }, 'never more than half');
+  assert.deepEqual(visibleArea(390, 600, true), { left: 0, top: 0, right: 390, bottom: 240 }, 'the sheet covers the bottom 60%');
 });
 
 test('the directions are short lines with card codes: where it starts or comes from, next, later and at which step, and the ends', () => {

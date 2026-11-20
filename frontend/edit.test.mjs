@@ -2314,8 +2314,9 @@ test('following a workflow walks one depth level per step with Next, Previous an
     if (zoom) {
       await page.locator('.react-flow__controls-zoomout').click();
       await page.locator('.react-flow__controls-zoomout').click();
-      await page.waitForTimeout(400);
     }
+    // Measured once the view stops: it glides to each new step, and a card read mid-glide is not where its pill was read.
+    await settledView(page);
     for (const code of ['P4', 'L3', 'P13']) {
       const card = page.locator(`.react-flow__node[data-id="${cardId(code)}"]`);
       const [note, pill, step] = await Promise.all(['.note', '.wf-pill', '.wf-step'].map((sel) => card.locator(sel).boundingBox()));
@@ -2350,6 +2351,315 @@ test('following a workflow walks one depth level per step with Next, Previous an
   assert.deepEqual(followParams(page), { g: 'w1', w: null, step: null }, 'Back closes the directions and stays on the graph');
   assert.deepEqual(withRole(await rolesOf(page), 'current'), []);
   assert.ok((await page.locator('.react-flow__node').count()) > 0);
+  assert.deepEqual(errors, []);
+});
+
+/** The minimized directions over the canvas: its three buttons. */
+const miniOf = (page) => {
+  const mini = page.locator('.canvas > .wf-mini');
+  return {
+    mini,
+    prev: mini.getByRole('button', { name: 'Previous step' }),
+    next: mini.getByRole('button', { name: 'Next step' }),
+    expand: mini.getByRole('button', { name: 'Show directions' }),
+  };
+};
+/** What minimizing and expanding must leave alone: the address, the history's length and the directions' entry. */
+const historyOf = (page) => page.evaluate(() => ({ href: location.href, length: history.length, entry: JSON.stringify(history.state?.graphNotesFollow ?? null) }));
+/** What minimizing and expanding must leave alone on screen: the status line, the canvas, React Flow's pane and the current cards. */
+const screenOf = (page) => page.evaluate(() => {
+  const box = (el) => {
+    const r = el.getBoundingClientRect();
+    return { left: r.left, top: r.top, width: r.width, height: r.height };
+  };
+  return {
+    status: box(document.querySelector('.status')),
+    canvas: box(document.querySelector('.canvas')),
+    pane: box(document.querySelector('.react-flow')),
+    cards: [...document.querySelectorAll('.react-flow__node.wf-current')].map(box),
+  };
+});
+
+/**
+ * The arrows sit out of the status line, over the canvas, ending at the status line's right; badge-high, their
+ * tap targets clear of every badge; level with the status line's last row (`level: 'status'`) or just below it
+ * at the canvas's top right (`level: 'below'`), whichever it has room for when `level` is not given; and
+ * nothing scrolls sideways.
+ */
+async function assertArrowsPlaced(page, { phone, level }) {
+  const { prev, next, expand } = miniOf(page);
+  const layout = await page.evaluate(() => {
+    const box = (el) => {
+      const r = el.getBoundingClientRect();
+      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
+    };
+    const status = document.querySelector('.status');
+    const mini = document.querySelector('.wf-mini');
+    return {
+      inStatus: status.contains(mini),
+      status: box(status),
+      padRight: parseFloat(getComputedStyle(status).paddingRight),
+      badges: [...status.querySelectorAll(':scope > .badge')].map(box),
+      group: box(mini),
+      pills: [...mini.querySelectorAll('.wf-mini-pill')].map(box),
+      targets: [...mini.querySelectorAll('button')].map(box),
+      canvas: box(document.querySelector('.canvas')),
+      scrollWidth: document.documentElement.scrollWidth,
+      width: innerWidth,
+    };
+  });
+  assert.equal(layout.inStatus, false, 'the arrows are not in the status line');
+  assert.ok(layout.badges.length > 0, 'the status line has its badges');
+  assert.ok(Math.abs(layout.status.right - layout.padRight - layout.group.right) <= 1, `the arrows end at the status line's right (${JSON.stringify({ group: layout.group, status: layout.status })})`);
+  for (const b of layout.badges) {
+    for (const p of [...layout.pills, ...layout.targets]) {
+      const apart = p.right <= b.left || p.left >= b.right || p.bottom <= b.top || p.top >= b.bottom;
+      assert.ok(apart, `an arrow covers a badge (${JSON.stringify({ p, b })})`);
+    }
+  }
+  const badgeHeight = layout.badges[0].height;
+  for (const p of layout.pills) assert.ok(Math.abs(p.height - badgeHeight) <= 0.5, `the pills are as high as the badges (${p.height} vs ${badgeHeight})`);
+  const last = layout.badges[layout.badges.length - 1];
+  if (level === 'status') {
+    for (const p of layout.pills) assert.ok(Math.abs(p.top - last.top) <= 1, `level with the status line's last row (${JSON.stringify({ p, last })})`);
+  } else if (level === 'below') {
+    for (const p of layout.targets) assert.ok(p.top >= layout.canvas.top - 0.5, `below the status line, in the canvas (${JSON.stringify({ p, canvas: layout.canvas })})`);
+    assert.ok(layout.group.top - layout.canvas.top <= 16, `at the canvas's top (${layout.group.top - layout.canvas.top}px down)`);
+  }
+  if (phone) {
+    for (const button of [prev, expand, next]) {
+      const b = await button.boundingBox();
+      assert.ok(b.width >= 44 && b.height >= 44, `a 44px tap target on a phone (${JSON.stringify(b)})`);
+    }
+  }
+  assert.equal(layout.scrollWidth, layout.width, 'no sideways scroll');
+}
+
+test('the directions minimize to ‹ › level with the status line and back: the arrows and ← → step as Previous and Next do, the ends are disabled, and neither the address, the history nor the canvas changes', async (t) => {
+  const { page, errors } = await openApp(t, { seed: W1_GRAPH, at: '/graph/?g=w1' });
+  await page.getByRole('button', { name: 'Workflows (2)' }).click();
+  await rowOf(page, 'W1 · axes').getByRole('button', { name: 'Follow' }).click();
+  const directions = page.getByRole('complementary', { name: 'Directions: W1 · axes' });
+  await directions.getByText('Step 1 of 5').waitFor();
+  await page.keyboard.press('ArrowRight');
+  await directions.getByText('Step 2 of 5').waitFor();
+  const { mini, prev, next, expand } = miniOf(page);
+  assert.equal(await mini.count(), 0, 'no arrows while the directions are open');
+
+  const before = await historyOf(page);
+  const rolesBefore = await rolesOf(page);
+  await settledView(page);
+  const screen = await screenOf(page);
+  await directions.getByRole('button', { name: 'Minimize directions' }).click();
+  await mini.waitFor();
+  await directions.waitFor({ state: 'hidden' });
+  assert.deepEqual(await historyOf(page), before, 'minimizing changes neither the address nor the history');
+  assert.deepEqual(await screenOf(page), screen, 'minimizing resizes neither the status line nor the canvas, and moves no card');
+  assert.deepEqual(await rolesOf(page), rolesBefore, 'the canvas still lights step 2');
+  assert.equal(await expand.textContent(), '2/5');
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Show directions', 'the focus moves to the arrows, not the page');
+  await assertArrowsPlaced(page, { phone: false, level: 'status' });
+
+  await next.click();
+  await page.waitForFunction(() => new URLSearchParams(location.search).get('step') === '3');
+  assert.deepEqual(withRole(await rolesOf(page), 'current'), ['L6', 'P3']);
+  assert.equal(await expand.textContent(), '3/5');
+  await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(() => new URLSearchParams(location.search).get('step') === '4');
+  await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(() => new URLSearchParams(location.search).get('step') === '5');
+  assert.equal(await next.isDisabled(), true, 'nothing after the last step');
+  assert.equal(await prev.isDisabled(), false);
+  assert.deepEqual(withRole(await rolesOf(page), 'current'), ['L3', 'S1']);
+  await page.keyboard.press('ArrowLeft');
+  await page.waitForFunction(() => new URLSearchParams(location.search).get('step') === '4');
+  for (let i = 0; i < 3; i++) await prev.click();
+  await page.waitForFunction(() => new URLSearchParams(location.search).get('step') === '1');
+  assert.equal(await prev.isDisabled(), true, 'nothing before the first step');
+  assert.equal(await next.isDisabled(), false);
+  const look = await prev.locator('.wf-mini-pill').evaluate((el) => getComputedStyle(el).opacity);
+  assert.equal(look, '0.6', 'a disabled arrow greys out');
+  assert.equal((await historyOf(page)).length, before.length, 'stepping adds no history entry');
+  assert.equal(await mini.count(), 1, 'still minimized after stepping');
+
+  const atStep1 = await historyOf(page);
+  await expand.click();
+  await directions.getByText('Step 1 of 5').waitFor();
+  assert.equal(await mini.count(), 0);
+  assert.deepEqual(await historyOf(page), atStep1, 'expanding changes neither the address nor the history');
+
+  // Minimized, Back still leaves Follow, and Follow opens in full the next time.
+  await directions.getByRole('button', { name: 'Minimize directions' }).click();
+  await mini.waitFor();
+  await page.goBack();
+  await mini.waitFor({ state: 'detached' });
+  await directions.waitFor({ state: 'detached' });
+  assert.deepEqual(followParams(page), { g: 'w1', w: null, step: null }, 'Back closes the minimized directions and stays on the graph');
+  assert.deepEqual(withRole(await rolesOf(page), 'current'), []);
+  await page.getByRole('button', { name: 'Workflows (2)' }).click();
+  await rowOf(page, 'W1 · axes').getByRole('button', { name: 'Follow' }).click();
+  await directions.getByText('Step 1 of 5').waitFor();
+  assert.equal(await mini.count(), 0, 'Follow opens in full again');
+  assert.deepEqual(errors, []);
+});
+
+/** The canvas's view (React Flow's pan and zoom) once it has stopped moving. */
+async function settledView(page) {
+  const viewport = page.locator('.react-flow__viewport');
+  let last = null;
+  for (let i = 0; i < 30; i++) {
+    const now = await viewport.evaluate((el) => el.style.transform);
+    if (now === last) return now;
+    last = now;
+    await page.waitForTimeout(150);
+  }
+  return last;
+}
+
+test('on a phone, minimizing and expanding never resize the canvas or move the view, so the reader\'s own zoom is kept; minimized, a step is framed as with the directions open', async (t) => {
+  const { page, errors } = await openApp(t, { phone: true, seed: W1_GRAPH, at: `/graph/?g=w1&w=${W1_ID}&step=2` });
+  const directions = page.getByRole('complementary', { name: 'Directions: W1 · axes' });
+  const minimize = directions.getByRole('button', { name: 'Minimize directions' });
+  const { mini, next, expand } = miniOf(page);
+  await directions.getByText('Step 2 of 5').waitFor();
+  const framed = await settledView(page);
+  const canvas = await page.locator('.react-flow').boundingBox();
+  await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + canvas.height * 0.2);
+  await page.mouse.wheel(0, -400);
+  const zoomed = await settledView(page);
+  assert.notEqual(zoomed, framed, 'the reader zooms in to read a card');
+  const screen = await screenOf(page);
+
+  await minimize.tap();
+  await mini.waitFor();
+  assert.equal(await settledView(page), zoomed, 'minimizing keeps the reader\'s zoom');
+  assert.deepEqual(await screenOf(page), screen, 'minimizing resizes neither the status line nor the canvas, and moves no card');
+  await assertArrowsPlaced(page, { phone: true });
+  await expand.tap();
+  await directions.getByText('Step 2 of 5').waitFor();
+  assert.equal(await settledView(page), zoomed, 'expanding keeps it too');
+  assert.deepEqual(await screenOf(page), screen, 'and expanding neither');
+
+  await page.keyboard.press('ArrowRight');
+  await directions.getByText('Step 3 of 5').waitFor();
+  const open3 = await settledView(page);
+  assert.notEqual(open3, zoomed, 'a new step moves the view to its cards');
+  await page.keyboard.press('ArrowLeft');
+  await directions.getByText('Step 2 of 5').waitFor();
+  await settledView(page);
+  await minimize.tap();
+  await mini.waitFor();
+  await next.tap();
+  await page.waitForFunction(() => new URLSearchParams(location.search).get('step') === '3');
+  assert.equal(await settledView(page), open3, 'minimized, step 3 is framed just as with the directions open');
+  assert.deepEqual(errors, []);
+});
+
+test('on a phone, signed out, a public graph\'s directions minimize to 44px ‹ › just below the status line, the canvas unmoved; they step, and Back leaves Follow', async (t) => {
+  const { page, errors } = await openApp(t, { phone: true, signedOut: true, seed: { w1: { ...W1_GRAPH.w1, public: true } }, at: `/graph/?g=w1&w=${W1_ID}&step=2` });
+  const directions = page.getByRole('complementary', { name: 'Directions: W1 · axes' });
+  await directions.getByText('Step 2 of 5').waitFor();
+  const minimize = directions.getByRole('button', { name: 'Minimize directions' });
+  for (const button of [minimize, directions.getByRole('button', { name: 'Close' })]) {
+    const b = await button.boundingBox();
+    assert.ok(b.width >= 44 && b.height >= 44, `a 44px tap target in the sheet's head (${JSON.stringify(b)})`);
+  }
+  const before = await historyOf(page);
+  await settledView(page);
+  const screen = await screenOf(page);
+  await minimize.tap();
+  const { mini, prev, next, expand } = miniOf(page);
+  await mini.waitFor();
+  await directions.waitFor({ state: 'hidden' });
+  assert.deepEqual(await historyOf(page), before);
+  assert.deepEqual(await screenOf(page), screen, 'minimizing resizes neither the status line nor the canvas, and moves no card');
+  await assertArrowsPlaced(page, { phone: true, level: 'below' });
+  await expand.tap();
+  await directions.getByText('Step 2 of 5').waitFor();
+  assert.deepEqual(await screenOf(page), screen, 'expanding neither');
+  await minimize.tap();
+  await mini.waitFor();
+
+  await next.tap();
+  await page.waitForFunction(() => new URLSearchParams(location.search).get('step') === '3');
+  assert.deepEqual(withRole(await rolesOf(page), 'current'), ['L6', 'P3']);
+  await prev.tap();
+  await prev.tap();
+  await page.waitForFunction(() => new URLSearchParams(location.search).get('step') === '1');
+  assert.equal(await prev.isDisabled(), true);
+  assert.equal(await page.getByRole('link', { name: 'Sign in' }).getAttribute('href'), `/graph/signin?g=w1&w=${W1_ID}&step=1`, 'Sign in comes back to the step');
+  await expand.tap();
+  await directions.getByText('Step 1 of 5').waitFor();
+  await minimize.tap();
+  await mini.waitFor();
+  await page.goBack();
+  await mini.waitFor({ state: 'detached' });
+  assert.deepEqual(followParams(page), { g: 'w1', w: null, step: null });
+  assert.equal(await page.getByRole('combobox', { name: 'Public graph' }).inputValue(), 'w1', 'still on the graph');
+  assert.deepEqual(errors, []);
+});
+
+test('on a 320px phone, a workflow tried from its editor minimizes to ‹ › below the edit toolbar, never over it, the canvas unmoved', async (t) => {
+  const { page, errors } = await openApp(t, { phone: 320, seed: W1_GRAPH, at: '/graph/?g=w1' });
+  await page.getByRole('button', { name: 'Edit', exact: true }).tap();
+  await page.getByRole('button', { name: 'Workflows (2)' }).tap();
+  await rowOf(page, 'W1 · axes').getByRole('button', { name: 'Edit' }).tap();
+  const editor = page.getByRole('complementary', { name: /^Editing / });
+  await editor.getByRole('button', { name: 'Steps' }).tap();
+  await editor.getByRole('button', { name: 'Try it' }).tap();
+  const directions = page.getByRole('complementary', { name: 'Directions: W1 · axes' });
+  await directions.getByText('Step 1 of 5').waitFor();
+  await settledView(page);
+  const screen = await screenOf(page);
+  await directions.getByRole('button', { name: 'Minimize directions' }).tap();
+  await miniOf(page).mini.waitFor();
+  assert.deepEqual(await screenOf(page), screen, 'minimizing resizes neither the status line nor the canvas, and moves no card');
+  const { toolbar, targets } = await page.evaluate(() => ({
+    toolbar: document.querySelector('.edit-toolbar').getBoundingClientRect().toJSON(),
+    targets: [...document.querySelectorAll('.wf-mini button')].map((b) => b.getBoundingClientRect().toJSON()),
+  }));
+  assert.ok(toolbar.right > targets[0].left, `the toolbar reaches under where the arrows would sit (${JSON.stringify({ toolbar, targets })})`);
+  for (const b of targets) assert.ok(b.top >= toolbar.bottom, `an arrow covers the edit toolbar (${JSON.stringify({ b, toolbar })})`);
+  await assertArrowsPlaced(page, { phone: true });
+  assert.deepEqual(errors, []);
+});
+
+test('minimized at 1440px, a side panel opened over the arrows covers them: History\'s and Images\' × take the click and close them, the step unchanged', async (t) => {
+  const { page, errors } = await openApp(t, { seed: W1_GRAPH, at: `/graph/?g=w1&w=${W1_ID}&step=2` });
+  const directions = page.getByRole('complementary', { name: 'Directions: W1 · axes' });
+  await directions.getByText('Step 2 of 5').waitFor();
+  await renameTo(page, 'W1 renamed');
+  await directions.getByRole('button', { name: 'Minimize directions' }).click();
+  const { mini } = miniOf(page);
+  await mini.waitFor();
+  const openFromMenu = async (name) => {
+    await page.getByRole('button', GRAPH_MENU).click();
+    await page.getByRole('menuitem', { name }).click();
+    return page.getByRole('complementary', { name });
+  };
+  /** Clicks the top of a panel's ×, where the arrows sit under it, and checks that it closed the panel and left the step. */
+  const closeOver = async (panel) => {
+    const close = await panel.getByRole('button', { name: 'Close' }).boundingBox();
+    const arrows = await mini.boundingBox();
+    const top = close.y + close.height * 0.25;
+    assert.ok(arrows.x < close.x + close.width && arrows.x + arrows.width > close.x && arrows.y <= top && arrows.y + arrows.height >= top,
+      `the arrows sit under the panel's × (${JSON.stringify({ arrows, close })})`);
+    await page.mouse.click(close.x + close.width / 2, top);
+    await panel.waitFor({ state: 'detached' });
+    assert.equal(followParams(page).step, '2', 'the click closed the panel and stepped nothing');
+    await mini.waitFor();
+  };
+
+  // Viewing an older version puts its banner above the canvas, so the arrows sit at the canvas's top right.
+  const history = await openFromMenu('History');
+  await history.locator('.version', { hasText: 'v3' }).waitFor();
+  await history.locator('.version', { hasText: 'v2' }).click();
+  await page.getByRole('button', { name: 'Back to current' }).waitFor();
+  await closeOver(await openFromMenu('Images'));
+  assert.ok(await mini.isVisible(), 'the arrows come back when the panel closes');
+  await closeOver(await openFromMenu('History'));
+  assert.equal(await page.getByRole('button', { name: 'Back to current' }).count(), 0, 'closing History leaves the version');
+  assert.ok(await mini.isVisible());
   assert.deepEqual(errors, []);
 });
 
