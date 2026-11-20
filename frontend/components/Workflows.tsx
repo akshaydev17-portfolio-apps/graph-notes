@@ -12,7 +12,7 @@
  * or undone. Minimized, the directions shrink to ‹ step › at the end of the status line (FollowArrows):
  * that is page state only, never in the URL or history, and Follow opens in full again each time.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { directionsText, followIn, shortCard, stepKind, withFollow, type FollowState } from '@/lib/follow';
 import { afterWarning, stepOf, type Route, type Workflow } from '@/lib/workflows';
@@ -460,17 +460,56 @@ function Chevron({ to }: { to: 'left' | 'right' }) {
   );
 }
 
+/** The space kept between the minimized arrows and a badge or the edit toolbar, as between two badges. */
+const ARROWS_GAP = 6;
+
 /**
- * The minimized directions: ‹ and › pills at the end of the status line, beside Public and Offline ready,
- * stepping as Previous and Next do; the step between them ("2/5") opens the full directions again. The
- * hidden Directions panel keeps the ← → keys. Each pill is a 44px target on a phone, drawn badge-sized.
+ * Places the minimized arrows, which sit out of flow in the canvas, so that neither the status line nor the
+ * canvas changes size and the view never moves: level with the status line's last row, at its right end,
+ * when the line is just above the canvas and that row leaves them room; otherwise at the canvas's top right,
+ * just below the status line (or below the edit toolbar where that reaches under them). Their tap targets
+ * (44px on a phone) never cover a badge or the toolbar.
+ */
+function placeArrows(group: HTMLElement) {
+  const canvas = group.closest('.canvas');
+  if (!canvas) return;
+  const before = canvas.previousElementSibling;
+  const status = before?.classList.contains('status') ? before : null;
+  const frame = canvas.getBoundingClientRect();
+  const { width, height } = group.getBoundingClientRect();
+  const reach = Math.max(height, ...[...group.children].map((b) => b.getBoundingClientRect().height));
+  const end = status ? status.getBoundingClientRect().right - parseFloat(getComputedStyle(status).paddingRight) : frame.right - 16;
+  const toolbar = canvas.querySelector('.edit-toolbar')?.getBoundingClientRect();
+  const taken = [...(status?.children ?? [])].map((b) => b.getBoundingClientRect()).concat(toolbar ?? []);
+  const clearAt = (mid: number) =>
+    taken.every((r) => r.right + ARROWS_GAP <= end - width || r.left >= end || r.bottom + ARROWS_GAP <= mid - reach / 2 || r.top >= mid + reach / 2);
+  const last = status?.lastElementChild?.getBoundingClientRect();
+  const levels = [last && last.top + last.height / 2, frame.top + 12 + height / 2, toolbar && toolbar.bottom + ARROWS_GAP + reach / 2];
+  const mid = levels.find((m) => m !== undefined && clearAt(m)) ?? frame.top + 12 + height / 2;
+  group.style.top = `${mid - height / 2 - frame.top}px`;
+  group.style.right = `${frame.right - end}px`;
+}
+
+/**
+ * The minimized directions: ‹ and › pills over the top right of the canvas, in the look of Public and
+ * Offline ready, stepping as Previous and Next do; the step between them ("2/5") opens the full directions
+ * again. The hidden Directions panel keeps the ← → keys. Each pill is a 44px target on a phone, drawn
+ * badge-sized.
  */
 export function FollowArrows({ name, step, count, onStep, onExpand }: { name: string; step: number; count: number; onStep: (index: number) => void; onExpand: () => void }) {
+  const group = useRef<HTMLSpanElement>(null);
   const expandButton = useRef<HTMLButtonElement>(null);
   // Minimizing hides the button that had the focus: the focus moves here rather than to the page.
   useEffect(() => expandButton.current?.focus({ preventScroll: true }), []);
+  // After every render of the page, which draws the status line's badges and the edit toolbar, and on a resize.
+  useLayoutEffect(() => {
+    const place = () => group.current && placeArrows(group.current);
+    place();
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  });
   return (
-    <span className="wf-mini" role="group" aria-label={`Following ${name}`}>
+    <span ref={group} className="wf-mini" role="group" aria-label={`Following ${name}`}>
       <button className="wf-mini-button" onClick={() => onStep(step - 1)} disabled={step === 0} aria-label="Previous step">
         <span className="badge wf-mini-pill arrow"><Chevron to="left" /></span>
       </button>

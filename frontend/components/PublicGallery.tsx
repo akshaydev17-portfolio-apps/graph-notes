@@ -220,9 +220,6 @@ export function PublicGallery() {
             <VisibilityIcon visibility="public" /> Public · view only
           </span>
           <span className="badge">Saved {formatDate(graph.data.version?.saved_at)}</span>
-          {minimized && followed && followView && drawn && (
-            <FollowArrows name={followed.workflow.name || 'Untitled workflow'} step={followView.index} count={followView.count} onStep={stepTo} onExpand={expand} />
-          )}
         </div>
       )}
 
@@ -303,6 +300,9 @@ export function PublicGallery() {
             minimized={minimized}
             onMinimize={minimize}
           />
+        )}
+        {minimized && followed && followView && drawn && (
+          <FollowArrows name={followed.workflow.name || 'Untitled workflow'} step={followView.index} count={followView.count} onStep={stepTo} onExpand={expand} />
         )}
       </div>
 

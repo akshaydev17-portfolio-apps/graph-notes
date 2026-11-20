@@ -1211,9 +1211,6 @@ export default function Page() {
               Update ready, tap to reload
             </button>
           )}
-          {minimized && followed && followView && workflows && (
-            <FollowArrows name={followed.workflow.name || 'Untitled workflow'} step={followView.index} count={followView.count} onStep={stepTo} onExpand={expand} />
-          )}
         </div>
 
         {status?.kind === 'conflict' && (
@@ -1365,6 +1362,9 @@ export default function Page() {
               minimized={minimized}
               onMinimize={minimize}
             />
+          )}
+          {minimized && followed && followView && workflows && (
+            <FollowArrows name={followed.workflow.name || 'Untitled workflow'} step={followView.index} count={followView.count} onStep={stepTo} onExpand={expand} />
           )}
           {builtRoute && editor && !follow && (
             <WorkflowEditor
