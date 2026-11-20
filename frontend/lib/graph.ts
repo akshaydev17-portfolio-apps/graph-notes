@@ -2,6 +2,7 @@
  * The API's graph -> what the viewer draws. Pure functions only: no React, no DOM,
  * so each rule runs under `node --test` (lib/graph.test.ts).
  */
+import type { Workflow } from './workflows.ts';
 
 export type Side = 'top' | 'right' | 'bottom' | 'left';
 export type Style = Record<string, string>;
@@ -20,6 +21,8 @@ export type GraphNode = {
   color: string | null;
   collapsed: boolean;
   style: Style;
+  /** The card's Workflow tags (lib/canvas.ts workflowTagsOf); empty for a group box. */
+  workflowTags: string[];
 };
 
 export type GraphEdge = {
@@ -50,6 +53,7 @@ export type Graph = {
   nodes: GraphNode[];
   edges: GraphEdge[];
   clusters: Cluster[];
+  workflows: Workflow[];
 };
 export type Visibility = 'private' | 'public';
 /**

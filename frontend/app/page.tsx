@@ -23,6 +23,10 @@
  * pictures the saved graphs' cards show are saved for offline too (lib/offlineImages.ts),
  * after each list load and each save of the graph on screen; the status line counts them.
  *
+ * Workflows (components/Workflows.tsx): the Workflows chip lists a graph's workflows; Follow opens
+ * the directions (its state in the URL, Back closes them); in Edit mode, ＋ New workflow and Edit build
+ * a route on the canvas, each click one undo step, saved as any edit is.
+ *
  * Signed out (the list's first answer is Access turning the reader away), it is the
  * public gallery instead (components/PublicGallery.tsx), with Sign in: once the owner
  * makes /graph open signed out, that is what a visitor without an account sees here
@@ -38,10 +42,11 @@ import { DeleteImageDialog, NewGraphDialog, RenameDialog, TrashDialog, Visibilit
 import { EditToolbar, VisibilityIcon } from '@/components/EditToolbar';
 import { CardStates, GraphView, type CardState, type Rect, type Selection } from '@/components/GraphView';
 import { ImageSource, NoteMarkdown } from '@/components/ImageViewer';
-import { Inspector, type NoteImages } from '@/components/Inspector';
+import { Inspector, type InspectorWorkflows, type NoteImages } from '@/components/Inspector';
 import { HistoryPanel, ImagesPanel, TrashPanel, when, type UploadRow } from '@/components/Panels';
 import { PublicGallery, signInUrl } from '@/components/PublicGallery';
 import { useEditor } from '@/components/useEditor';
+import { Directions, NoteWorkflowRows, useFollow, WorkflowEditor, WorkflowsChip, WorkflowsPanel } from '@/components/Workflows';
 import {
   copyImages,
   createGraph,
@@ -59,6 +64,8 @@ import {
 } from '@/lib/api';
 import { addEdge, addNode, freeSpot, NEW_CARDS, newCard, newId, patchEdge, patchNode, placeNodes, removeItems, splitTags, type CanvasDoc, type NewCard, type Patch } from '@/lib/canvas';
 import { isDirty } from '@/lib/editor';
+import { followLook, membership, routeLook, routesOf, stepFits } from '@/lib/follow';
+import { addStep, addWorkflow, candidates, moveWorkflow, patchWorkflow, removeStep, removeStepAt, removeWorkflow, routeOf, setStart, stepOf, workflowsOf } from '@/lib/workflows';
 import { clustersByNode, hiddenNodeIds, noteTitle, type GraphSummary, type Side } from '@/lib/graph';
 import {
   cardLabel,
@@ -111,7 +118,7 @@ const SITE_PATH_FALLBACK = { __html: '' };
 const NO_SELECTION: Selection = { nodes: [], edges: [] };
 
 type Sync = 'loading' | 'fresh' | Exclude<Fresh<unknown>['kind'], 'ok'>;
-type Panel = 'clusters' | 'history' | 'trash' | 'images' | null;
+type Panel = 'clusters' | 'history' | 'trash' | 'images' | 'workflows' | null;
 /** Where an upload's picture goes once it is in the library: a note (at `caret` if its text is still
  *  `text`), a new note centred at `at`, or nowhere but the library. */
 type UploadTarget = { kind: 'note'; note: string; caret: number | null; text: string } | { kind: 'new'; at: { x: number; y: number } } | { kind: 'library' };
@@ -271,7 +278,7 @@ export default function Page() {
         // in before passes once per lapse through /graph/signin, where Access renews a lapsed session;
         // otherwise the page is the public gallery.
         if (fresh.kind === 'signin') {
-          if (shouldTryRenewal()) window.location.replace(signInUrl(new URLSearchParams(window.location.search).get('g')));
+          if (shouldTryRenewal()) window.location.replace(signInUrl(new URLSearchParams(window.location.search).get('g'), window.location.search));
           else setSignedOut(true);
           return;
         }
@@ -379,6 +386,67 @@ export default function Page() {
   }, [preview, editor, data, slug]);
 
   const hidden = useMemo(() => (graph ? hiddenNodeIds(graph.nodes, collapsed) : new Set<string>()), [graph, collapsed]);
+
+  // ── workflows ────────────────────────────────────────────────────────────
+  // The document on screen (a version being previewed, the editor's copy, or the server's), for the routes.
+  const routeDoc: CanvasDoc | null = preview && preview.slug === slug ? preview.canvas : (editor?.doc ?? (data && data.slug === slug ? data.canvas : null));
+  const nameOf = useCallback((id: string) => {
+    const node = graph?.nodes.find((n) => n.id === id);
+    return (node ? noteTitle(node) : '') || 'Untitled note';
+  }, [graph]);
+  const workflows = graph?.workflows ?? null;
+  const routes = useMemo(() => (workflows && routeDoc ? routesOf(workflows, routeDoc, nameOf) : new Map()), [workflows, routeDoc, nameOf]);
+  const inWorkflows = useMemo(() => membership(workflows ?? [], routes), [workflows, routes]);
+  const shownFollowable = useMemo(
+    () => (data && data.slug === slug ? workflowsOf(data.canvas).filter((w) => routeOf(w, data.canvas).followable).map((w) => w.id) : null),
+    [data, slug],
+  );
+  const { follow, open: openFollow, close: closeFollow } = useFollow(slug, shownFollowable, sync === 'fresh');
+  // The workflow being built in Edit mode, and whether a click on a card makes it the start.
+  const [wfEditing, setWfEditing] = useState<{ id: string; isNew: boolean } | null>(null);
+  const [picking, setPicking] = useState(false);
+  // Where the directions' back link goes: the list, or (after Try it) back to editing that workflow.
+  const [followFrom, setFollowFrom] = useState<'list' | 'editor'>('list');
+  const followed = follow ? routes.get(follow.workflow) : undefined;
+  const followView = followed?.followable && follow ? stepOf(followed, follow.step) : null;
+  const followProp = useMemo(() => {
+    if (!followed || !followView || !routeDoc || !graph) return null;
+    const rectOf = (id: string) => (hidden.has(id) ? null : graph.nodes.find((n) => n.id === id) ?? null);
+    return { look: followLook(followed, followView, routeDoc), key: `${followed.workflow.id}:${followView.index}`, rects: stepFits(followView, rectOf) };
+  }, [followed, followView, routeDoc, graph, hidden]);
+  // A followed workflow that is gone (undone, deleted elsewhere) or can no longer be followed closes its directions.
+  useEffect(() => {
+    if (follow && workflows && routeDoc && !followed?.followable) closeFollow();
+  }, [follow, workflows, routeDoc, followed, closeFollow]);
+  const builtRoute = editing && wfEditing ? routes.get(wfEditing.id) : undefined;
+  useEffect(() => {
+    if (wfEditing && (!editing || (workflows && !workflows.some((w) => w.id === wfEditing.id)))) {
+      setWfEditing(null);
+      setPicking(false);
+    }
+  }, [wfEditing, editing, workflows]);
+  const routeEditProp = useMemo(() => {
+    if (!builtRoute || !routeDoc) return null;
+    return routeLook(builtRoute, candidates(builtRoute, routeDoc), routeDoc, picking || !builtRoute.start);
+  }, [builtRoute, routeDoc, picking]);
+  // The view goes to a followed step, or to the route being built when its editor opens or it gets a start.
+  const builtStart = builtRoute?.start ?? null;
+  const fitProp = useMemo(() => {
+    if (followProp) return { key: followProp.key, rects: followProp.rects };
+    if (!builtRoute || !builtStart || !graph) return null;
+    const rectsOf = (ids: Iterable<string>) => [...ids].flatMap((id) => graph.nodes.filter((n) => n.id === id && !hidden.has(id)));
+    // The route, with the cards its dashed links lead to, as many as stay readable.
+    const leadsTo = routeDoc ? [...candidates(builtRoute, routeDoc)].map(([link]) => routeDoc.edges?.find((e) => e.id === link)).flatMap((e) => (e ? [e.fromNode, e.toNode] : [])) : [];
+    return { key: `edit:${builtRoute.workflow.id}:${builtStart}`, rects: { current: rectsOf(builtRoute.levelOf.keys()), others: rectsOf(new Set(leadsTo)) } };
+    // The route's cards are read when the key changes, not on every step added.
+  }, [followProp, builtRoute?.workflow.id, builtStart]);
+  const startFollowing = (id: string, step = 0, from: 'list' | 'editor' = 'list') => {
+    setPanel(null);
+    setWfEditing(null);
+    setPicking(false);
+    setFollowFrom(from);
+    openFollow({ workflow: id, step });
+  };
   const memberships = useMemo(() => clustersByNode(graph?.clusters ?? []), [graph]);
   const toggleGroup = useCallback(
     (id: string) =>
@@ -441,6 +509,50 @@ export default function Page() {
         return next;
       });
     }
+  };
+
+  const onRouteCard = useCallback(
+    (id: string) => {
+      if (builtRoute && (picking || !builtRoute.start)) {
+        edit((doc) => setStart(doc, builtRoute.workflow.id, id));
+        setPicking(false);
+        setSelection(NO_SELECTION);
+        return;
+      }
+      if (!followed || !followView) return;
+      const level = followed.levelOf.get(id);
+      if (level === undefined || followView.current.includes(id)) setOpenNote(id);
+      else openFollow({ workflow: followed.workflow.id, step: level });
+    },
+    [builtRoute, picking, edit, followed, followView, openFollow],
+  );
+  const onRouteLink = useCallback(
+    (id: string) => {
+      if (!builtRoute || !routeEditProp) return;
+      const role = routeEditProp.links.get(id);
+      if (role === 'step' || role === 'problem') edit((doc) => removeStep(doc, builtRoute.workflow.id, id));
+      else if (role === 'candidate' && routeDoc) {
+        const from = candidates(builtRoute, routeDoc).get(id);
+        if (from) edit((doc) => addStep(doc, builtRoute.workflow.id, id, from));
+      }
+    },
+    [builtRoute, routeEditProp, routeDoc, edit],
+  );
+  const newWorkflow = () => {
+    if (!docNow) return;
+    const id = newId(docNow);
+    edit((doc) => addWorkflow(doc, id, `Workflow ${(workflows?.length ?? 0) + 1}`));
+    setPanel(null);
+    setSelection(NO_SELECTION);
+    setWfEditing({ id, isNew: true });
+    setPicking(true);
+  };
+  const editWorkflow = (id: string) => {
+    if (follow) closeFollow();
+    setPanel(null);
+    setSelection(NO_SELECTION);
+    setWfEditing({ id, isNew: false });
+    setPicking(false);
   };
 
   useEffect(() => {
@@ -818,7 +930,7 @@ export default function Page() {
   const status = editor?.status;
   const writable = online && sync === 'fresh';
   const title = editor?.title ?? data?.title ?? '';
-  const showInspector = editing && panel === null && (selection.nodes.length > 0 || selection.edges.length > 0) && editor !== null;
+  const showInspector = editing && panel === null && !follow && !wfEditing && (selection.nodes.length > 0 || selection.edges.length > 0) && editor !== null;
 
   // The library, for the panel, the inspector (a note's pictures) and a history preview's count.
   const libraryWanted = mine && writable && !!slug && data?.slug === slug && (editing || panel === 'images' || preview !== null);
@@ -868,6 +980,7 @@ export default function Page() {
           onPasteText: (text) => pasteFromGraphs(text, selectedNote),
         }
       : undefined;
+  const inspectorWorkflows: InspectorWorkflows = { cards: inWorkflows.cards, links: inWorkflows.links, onOpen: editWorkflow };
   const uploading = hereUploads.filter((u) => !u.error);
   const failed = hereUploads.filter((u) => u.error && u.target.kind !== 'note');
   const previewDeleted =
@@ -996,9 +1109,21 @@ export default function Page() {
                   </div>
                 )}
               </div>
-              <button className="chip" onClick={() => setPanel((p) => (p === 'clusters' ? null : 'clusters'))}>
-                Clusters{graph ? ` (${graph.clusters.length})` : ''}
+              <button className="chip clusters-chip" onClick={() => setPanel((p) => (p === 'clusters' ? null : 'clusters'))}>
+                Clusters{graph ? <span className="chip-count"> ({graph.clusters.length})</span> : ''}
               </button>
+              {graph && (graph.workflows.length > 0 || editing) && (
+                <WorkflowsChip
+                  count={graph.workflows.length}
+                  open={panel === 'workflows' || follow !== null || wfEditing !== null}
+                  onClick={() => {
+                    if (follow) closeFollow();
+                    setWfEditing(null);
+                    setPicking(false);
+                    setPanel((p) => (p === 'workflows' && !follow && !wfEditing ? null : 'workflows'));
+                  }}
+                />
+              )}
             </>
           )}
           {/* Defined by site-shell's site.js; an empty element where site-shell is absent (next dev). */}
@@ -1136,6 +1261,11 @@ export default function Page() {
                 onDropFiles={(files, target) =>
                   target.note ? uploadToNote(target.note, files, null) : void addFiles(files, { kind: 'new', at: target.at })
                 }
+                follow={followProp}
+                fit={fitProp}
+                routeEdit={routeEditProp}
+                onRouteCard={onRouteCard}
+                onRouteLink={onRouteLink}
               />
               </CardStates.Provider>
               {graph.nodes.length === 0 && !preview && (
@@ -1198,6 +1328,63 @@ export default function Page() {
               </p>
             </aside>
           )}
+          {panel === 'workflows' && graph && !follow && !wfEditing && (
+            <WorkflowsPanel
+              workflows={graph.workflows}
+              routes={routes}
+              nameOf={nameOf}
+              editing={editing && editor !== null}
+              onFollow={(id) => startFollowing(id)}
+              onEdit={editWorkflow}
+              onNew={newWorkflow}
+              onMove={(id, by) => edit((doc) => moveWorkflow(doc, id, by))}
+              onClose={() => setPanel(null)}
+            />
+          )}
+          {follow && followed?.followable && workflows && (
+            <Directions
+              route={followed}
+              step={follow.step}
+              workflows={workflows}
+              routes={routes}
+              nameOf={nameOf}
+              onStep={(i) => openFollow({ workflow: follow.workflow, step: Math.max(0, Math.min(i, followed.levels.length - 1)) })}
+              onFollow={(id, step) => openFollow({ workflow: id, step: step ?? 0 })}
+              onOpenNote={editing ? undefined : setOpenNote}
+              back={
+                followFrom === 'editor' && editing
+                  ? { label: 'Back to editing', onClick: () => editWorkflow(follow.workflow) }
+                  : { label: 'All workflows', onClick: () => { closeFollow(); setPanel('workflows'); } }
+              }
+              onClose={closeFollow}
+            />
+          )}
+          {builtRoute && editor && !follow && (
+            <WorkflowEditor
+              key={builtRoute.workflow.id}
+              workflow={builtRoute.workflow}
+              route={builtRoute}
+              workflows={workflows ?? []}
+              nameOf={nameOf}
+              picking={picking || !builtRoute.start}
+              onPicking={setPicking}
+              isNew={wfEditing?.isNew ?? false}
+              onPatch={(patch, key) => edit((doc) => patchWorkflow(doc, builtRoute.workflow.id, patch), key)}
+              onRemoveStepAt={(i) => edit((doc) => removeStepAt(doc, builtRoute.workflow.id, i))}
+              onTry={() => startFollowing(builtRoute.workflow.id, 0, 'editor')}
+              onDelete={() => {
+                edit((doc) => removeWorkflow(doc, builtRoute.workflow.id));
+                setWfEditing(null);
+                setPicking(false);
+                setPanel('workflows');
+              }}
+              onDone={() => {
+                setWfEditing(null);
+                setPicking(false);
+                setPanel('workflows');
+              }}
+            />
+          )}
           {panel === 'history' && slug && (
             <HistoryPanel
               slug={slug}
@@ -1239,6 +1426,7 @@ export default function Page() {
               onDelete={() => onDelete(selection.nodes, selection.edges)}
               onClose={() => setSelection(NO_SELECTION)}
               images={noteImages}
+              workflows={inspectorWorkflows}
             />
           )}
         </div>
@@ -1259,6 +1447,15 @@ export default function Page() {
                   ))}
                 </p>
               )}
+              <NoteWorkflowRows
+                tags={note.workflowTags}
+                entries={inWorkflows.cards.get(note.id) ?? []}
+                routes={routes}
+                onFollow={(id, step) => {
+                  setOpenNote(null);
+                  startFollowing(id, step);
+                }}
+              />
             </div>
           </section>
         )}

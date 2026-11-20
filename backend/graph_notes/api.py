@@ -20,7 +20,8 @@ graph's existence is never revealed to anyone but its owner.
     GET    /graph/api/trash                         {graphs: [summary]}                                mine only
     GET    /graph/api/export                        application/zip (export.py)                        mine only
     POST   /graph/api/graphs                        {slug, title}               -> 201 summary
-    PUT    /graph/api/graphs/<slug>                 {base, canvas?, title?}     -> summary | 409
+    PUT    /graph/api/graphs/<slug>                 {base, canvas?, title?, note?}  -> summary | 409
+                                                    note: a short label for the version in History
     DELETE /graph/api/graphs/<slug>                 to the trash                -> summary
     POST   /graph/api/graphs/<slug>/undelete        out of the trash            -> summary
     DELETE /graph/api/trash/<slug>                  delete forever: a trashed graph and its whole
@@ -84,6 +85,7 @@ PREFIX = "/graph/api"
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 MAX_BODY_BYTES = 5_000_000
 MAX_TITLE = 120
+MAX_NOTE = 120
 READS = ("GET", "HEAD")
 WRITES = ("POST", "PUT", "DELETE")
 # Advanced Canvas's format marker, so a graph made here opens as one of its files.
@@ -251,6 +253,18 @@ def clean_title(value: object) -> str | Reply:
     return title
 
 
+def clean_note(value: object) -> str | None | Reply:
+    """A save's optional label in History ("7 workflows made from tags"); empty means none."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        return error(422, "'note' must be a string")
+    note = " ".join(value.split())
+    if len(note) > MAX_NOTE:
+        return error(422, f"a note can be at most {MAX_NOTE} characters")
+    return note or None
+
+
 def checked_canvas(value: object, current: list[store.Item]) -> list[store.Item] | Reply:
     problems = validate_canvas(value)
     if problems:
@@ -310,6 +324,9 @@ async def save_graph(db, req: ApiRequest, slug: str, who: str, now: float) -> Re
     title = row["title"] if "title" not in body else clean_title(body["title"])
     if isinstance(title, Reply):
         return title
+    note = clean_note(body.get("note"))
+    if isinstance(note, Reply):
+        return note
     current = await store.read_items(db, slug)
     retire: list[store.Item] = []
     add: list[store.Item] = []
@@ -324,7 +341,7 @@ async def save_graph(db, req: ApiRequest, slug: str, who: str, now: float) -> Re
         return Reply(200, summary(row, who))  # nothing changed: no new version
     action = "save" if retire or add else "rename"
     return await write(db, row, slug, title=title, action=action, who=who, now=now, retire=retire, add=add,
-                       head_images=shown if retire or add else None)
+                       note=note, head_images=shown if retire or add else None)
 
 
 async def write(db, row: dict, slug: str, **changes) -> Reply:

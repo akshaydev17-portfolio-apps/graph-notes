@@ -11,11 +11,16 @@
  * Delete image… is the library's irreversible delete. ＋ Upload… (and a file pasted into
  * the text) adds a picture at the caret; text pasted from another graph has its pictures
  * copied into this graph first (`images.onPasteText`).
+ *
+ * Under Clusters, a card has its own Workflow tags field (stored as `workflowTags`, never a cluster or
+ * a `#tag`), and a read-only line saying which workflows the card, or a selected link, is part of.
  */
 import { useRef, useState, type ClipboardEvent, type ReactNode } from 'react';
 
 import { PickImages, UploadLine, type UploadRow } from '@/components/Panels';
-import { cleanTags, joinTags, splitTags, stylePatch, type CanvasDoc, type CanvasEdge, type CanvasNode, type Patch } from '@/lib/canvas';
+import { roleLabel, WorkflowTagInput, type CardInWorkflow } from '@/components/Workflows';
+import { cleanTags, joinTags, splitTags, stylePatch, workflowTagsOf, workflowTagsPatch, type CanvasDoc, type CanvasEdge, type CanvasNode, type Patch } from '@/lib/canvas';
+import type { Workflow } from '@/lib/workflows';
 import { canvasColor } from '@/lib/graph';
 import { API_BASE } from '@/lib/graphData';
 import { describeImage, foreignImages, imagesIn, ownImageUrl, withoutPictures, type LibraryImage } from '@/lib/images';
@@ -39,6 +44,9 @@ export type NoteImages = {
   onPasteText: (text: string) => Promise<string | null>;
 };
 
+/** Which workflows each card is in and each link is a step of; a name opens that workflow's editor. */
+export type InspectorWorkflows = { cards: Map<string, CardInWorkflow[]>; links: Map<string, Workflow[]>; onOpen: (id: string) => void };
+
 type Choice = [value: string, label: string];
 
 const NODE_KIND: Record<CanvasNode['type'], string> = { text: 'Note', group: 'Group', link: 'Link', file: 'File' };
@@ -59,9 +67,10 @@ type Props = {
   onDelete: () => void;
   onClose: () => void;
   images?: NoteImages;
+  workflows?: InspectorWorkflows;
 };
 
-export function Inspector({ doc, selection, onNode, onEdge, onDelete, onClose, images }: Props) {
+export function Inspector({ doc, selection, onNode, onEdge, onDelete, onClose, images, workflows }: Props) {
   const count = selection.nodes.length + selection.edges.length;
   const node = selection.nodes.length === 1 && count === 1 ? doc.nodes?.find((n) => n.id === selection.nodes[0]) : undefined;
   const edge = selection.edges.length === 1 && count === 1 ? doc.edges?.find((e) => e.id === selection.edges[0]) : undefined;
@@ -72,8 +81,19 @@ export function Inspector({ doc, selection, onNode, onEdge, onDelete, onClose, i
         <h2>{title}</h2>
         <button className="icon-button" onClick={onClose} aria-label="Close">×</button>
       </header>
-      {node && <NodeFields key={node.id} node={node} images={images} onChange={(p, k) => onNode(node.id, p, k)} />}
+      {node && <NodeFields key={node.id} node={node} images={images} workflows={workflows} onChange={(p, k) => onNode(node.id, p, k)} />}
       {edge && <EdgeFields key={edge.id} edge={edge} onChange={(p, k) => onEdge(edge.id, p, k)} />}
+      {edge && workflows && (workflows.links.get(edge.id) ?? []).length > 0 && (
+        <div className="field" role="group" aria-label="Workflows">
+          <span className="field-label">Workflows <span className="field-hint">· this link is a step of</span></span>
+          <span className="wf-in-list">
+            {(workflows.links.get(edge.id) ?? []).map((w) => (
+              <button key={w.id} className="wf-in-chip" onClick={() => workflows.onOpen(w.id)}>{w.name || 'Untitled workflow'}</button>
+            ))}
+          </span>
+          <span className="small-print muted">Deleting the link takes it out of {(workflows.links.get(edge.id) ?? []).length === 1 ? 'it' : 'them'}; ⌘Z brings both back.</span>
+        </div>
+      )}
       {!node && !edge && (
         <p className="muted">
           {selection.nodes.length} card{selection.nodes.length === 1 ? '' : 's'} and {selection.edges.length} edge
@@ -87,7 +107,7 @@ export function Inspector({ doc, selection, onNode, onEdge, onDelete, onClose, i
   );
 }
 
-function NodeFields({ node, images, onChange }: { node: CanvasNode; images?: NoteImages; onChange: (patch: Patch, key?: string) => void }) {
+function NodeFields({ node, images, workflows, onChange }: { node: CanvasNode; images?: NoteImages; workflows?: InspectorWorkflows; onChange: (patch: Patch, key?: string) => void }) {
   const style = (node.styleAttributes ?? {}) as Record<string, unknown>;
   const setStyle = (key: string, value: string, fallback: string) => onChange(stylePatch(node, { [key]: value === fallback ? undefined : value }));
   const text = typeof node.text === 'string' ? node.text : '';
@@ -154,6 +174,21 @@ function NodeFields({ node, images, onChange }: { node: CanvasNode; images?: Not
             <TagInput tags={current.tags} onChange={(tags) => write({ body: current.body, tags })} />
           </Field>
         </>
+      )}
+      {node.type !== 'group' && (
+        <Field label="Workflow tags" hint="your own labels; not clusters" group>
+          <WorkflowTagInput tags={workflowTagsOf(node)} onChange={(tags) => onChange(workflowTagsPatch(tags))} />
+        </Field>
+      )}
+      {node.type !== 'group' && workflows && (workflows.cards.get(node.id) ?? []).length > 0 && (
+        <div className="field" role="group" aria-label="Workflows">
+          <span className="field-label">Workflows <span className="field-hint">· this card is in</span></span>
+          <span className="wf-in-list">
+            {(workflows.cards.get(node.id) ?? []).map((entry) => (
+              <button key={entry.workflow.id} className="wf-in-chip" onClick={() => workflows.onOpen(entry.workflow.id)}>{roleLabel(entry)}</button>
+            ))}
+          </span>
+        </div>
       )}
       {node.type === 'group' && (
         <>

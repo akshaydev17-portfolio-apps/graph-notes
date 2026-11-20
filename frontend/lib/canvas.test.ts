@@ -21,6 +21,8 @@ import {
   removeItems,
   splitTags,
   stylePatch,
+  workflowTagsOf,
+  workflowTagsPatch,
   type CanvasDoc,
   type CanvasNode,
 } from './canvas.ts';
@@ -149,4 +151,26 @@ test('group boxes the MCP server draws are the group nodes this app writes, and 
   const startsCollapsed = new Set(nodes.filter((n) => n.type === 'group' && n.collapsed).map((n) => n.id));
   assert.deepEqual([...hiddenNodeIds(nodes, startsCollapsed)].sort(), steps.slice(4).sort(), 'the collapsed box hides its own notes and no others');
   for (const g of groups) assert.deepEqual(insideGroup(SERVER_BOXES, g.id).filter((id) => !steps.includes(id)), [], 'no box inside another');
+});
+
+test('a new id is unused by any card, link or workflow', () => {
+  const doc: CanvasDoc = { nodes: [card('0000000000000000')], edges: [], workflows: [{ id: '1111111111111111', name: 'W', start: null, steps: [] }] };
+  const draws = [0, 1, 2].flatMap((d) => Array(16).fill(d / 16));
+  let i = 0;
+  assert.equal(newId(doc, () => draws[i++]), '2222222222222222', 'the card\'s and the workflow\'s ids are both skipped');
+});
+
+test('Workflow tags are a card\'s own list, apart from its clusters: normalized, none on a group box, an empty list removes the key', () => {
+  const doc: CanvasDoc = {
+    nodes: [card('a', 0, 0, { text: 'note\n#pca', workflowTags: ['Check Proof', 'draft', 'draft', 3] }), { id: 'g', type: 'group', x: 0, y: 0, width: 9, height: 9, workflowTags: ['x'] }],
+    edges: [],
+  };
+  const shown = drawn(doc);
+  assert.deepEqual(shown.nodes[0].workflowTags, ['check-proof', 'draft']);
+  assert.deepEqual(shown.nodes[1].workflowTags, []);
+  assert.deepEqual(shown.clusters.map((c) => c.name), ['pca'], 'never a cluster');
+  assert.deepEqual(workflowTagsOf({ type: 'text' }), []);
+  assert.deepEqual(workflowTagsPatch(['A b', '']), { workflowTags: ['a-b'] });
+  assert.deepEqual(workflowTagsPatch([]), { workflowTags: undefined });
+  assert.deepEqual(drawn({ nodes: [], edges: [] }).workflows, []);
 });

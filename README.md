@@ -14,6 +14,12 @@ A personal knowledge graph at **akshayprabhakant.com/graph**.
   you click elsewhere (a click on another link moves it there). Hovering a link changes nothing, so
   moving across a dense graph stays calm. The same in every view, read-only and signed out
   included; editing, the click also selects it for the panel.
+- **Follow a workflow**: a workflow is a route through a graph's links, from a question card to
+  its foundations, followed one step at a time like directions: **Workflows** in the top bar lists a
+  graph's workflows (it shows once a graph has one, and always in Edit mode), **Follow** opens them
+  with Previous / Next (or ← →) and a step list, and the canvas lights the step: the current card(s)
+  in the accent, the card(s) you came from in orange, the next card(s) in pink, each with a word
+  saying so. See [Workflows](#workflows).
 - **Pictures**: each graph has an image library (⋯ → **Images**). Drop or paste a picture onto a
   note, or use **＋ Upload…** in its panel: it goes into the library and a line for it goes into the
   note. Location and other metadata are removed first, without touching a pixel; an HDR photo (Ultra
@@ -58,6 +64,8 @@ A personal knowledge graph at **akshayprabhakant.com/graph**.
 | A link card | **＋ Link**, then its URL |
 | A picture | drop or paste a file onto a note, or **＋ Upload…** under **Images · in this note** in its panel; on the empty canvas, a dropped picture makes a new note. ⋯ → **Images** is the graph's library |
 | Clusters (overlapping allowed) | the **Clusters** field of a note (stored as `#tags` on its last line, as in Obsidian). Clusters are not drawn on the canvas: **Clusters** in the top bar lists them, and **focus** pans to one |
+| Workflow tags | the **Workflow tags** field of a card, under Clusters: your own labels, stored as the card's `workflowTags`, never a cluster or a `#tag` |
+| A workflow | **Workflows** → **＋ New workflow**: name it, click its start card, then click the dashed links (＋) leading on from it; **Edit** on a workflow changes one. See [Workflows](#workflows) |
 | A relationship | drag from a dot on a card's side to another card; label, colour, line, arrows and path in the panel |
 | A style | colour, border, shape and text alignment of the selected card |
 | To move, resize or delete | drag a card, drag a corner of the selected card, or press Delete |
@@ -70,6 +78,50 @@ version, then **Restore this version**) and the **trash** (restore a graph, or d
 forever). If another tab or
 device saved first, the app says so and asks whether to keep yours or load theirs; both stay in
 the history. Changes not saved yet live only in the open tab, which asks before it is closed.
+
+## Workflows
+
+A workflow is a route through links that already exist: it starts at a card (the question) and each
+step is a link, walked the way its arrow points. It is stored in the graph's own document, a
+top-level `workflows` list beside `nodes` and `edges`, as `{id, name, description?, start, steps:
+[{link, from}], after?}` (`from` is the card a step is walked from; `after` lists the workflows that
+come before it; the list's order is theirs). Its ends are worked out: the cards nothing follows.
+So versions, History and Restore, Undo, "keep mine / load theirs", public pages, the offline copy and
+the Obsidian download all carry workflows with the rest of the graph.
+
+- **Follow**: one step is one depth level of the route. A card comes after every card leading into
+  it, and where the route splits, every branch shows at once. The canvas reuses the link-click look:
+  the step's links thicker and coloured (orange in, pink out), the other links and cards off the
+  route faded, the current card(s) ringed in the accent, the card(s) you came from glowing orange and
+  the next card(s) pink, each with a word ("you are here", "from", "next"), and every card on the
+  route with its step number. A link that skips steps draws its card dashed and weaker, "later ·
+  step 5" (or "from · step 2" looking back), so it is never mistaken for the very next card. The view
+  moves to each step's cards, as many of them as stay readable. The directions (a panel on the right;
+  a bottom sheet on a phone) say where you are, where you came from and what comes next, list every
+  step, offer the workflow a card starts, and at the last step the workflows that come after. Click a
+  card on the route to go to its step, or a card's note sheet: **In workflows · Follow from here**.
+- **The step is in the address** (`?g=<slug>&w=<workflow>&step=<n>`), so a step can be shared.
+  Opening the directions adds one entry to the tab's history, so Back closes them and stays on the
+  graph; it is never saved or undone. Signed out, a public graph's workflows can be followed the
+  same way, read-only, and **Sign in** comes back to the same step.
+- **Building one** (Edit mode): the route's steps are solid with a −, every link leading on from it
+  along its arrow is dashed with a ＋; click one to add or take out a step. Each click, a name typed,
+  a new start and **Delete workflow** are ordinary edits: one Undo each, saved as any edit is.
+  **Try it** follows the unsaved route. The inspector says which workflows a selected link or card
+  belongs to.
+- **Kept tidy, never refused**: deleting a link (or a card) takes its steps out of every workflow in
+  the same edit; a deleted start card leaves the workflow asking for a new one, and deleting a
+  workflow takes it out of the others' `after`. Anything left dangling (say by an older MCP plugin) is
+  a warning in the editor and is skipped by Follow; a save is never refused over it.
+- **Loops are not designed yet** ([#46](https://github.com/akshayDev17/graph-notes/issues/46)): a
+  route that loops back is flagged, "Loops are not supported yet", and cannot be followed until that
+  step is taken out. Nothing walks a loop for ever.
+- **Workflow tags** are a separate field on a card, beside Clusters: your own labels for workflow
+  work, stored as `workflowTags`. They are never clusters (not counted, listed or focused, never a
+  `#tag` in the text) and nothing in the app reads or writes them for workflows. A public card shows
+  them, as it shows its clusters.
+- **A save's note**: `PUT /graph/api/graphs/<slug>` takes an optional short `note` (up to 120
+  characters) that labels that version in History; the web app's autosave sends none.
 
 ## Owners and public graphs
 
@@ -181,6 +233,7 @@ back: the bucket is not rewound.
 graph-notes/
   README.md                  what this is, how to open it, that editing happens online
   <slug>.canvas              one per graph, exactly as stored, in Obsidian's own layout
+  <slug> workflows.md        for a graph with workflows: each route, step by step, as Follow walks it
   <path>.md                  a stub for each Markdown file a file card points at
   attachments/<slug>/<file>  every picture in each graph's image library
 ```
@@ -190,6 +243,8 @@ with the Advanced Canvas plugin in that vault (or the folder copied into a vault
 shapes, line styles and collapsed groups show too.
 
 - **Text and group cards** export as they are.
+- **Workflows** stay in each `.canvas` (Obsidian ignores the key), and `<slug> workflows.md` lists
+  each one's question, what it comes after, its steps in Follow's order and its ends.
 - **Link cards** export as they are (their `url`); Obsidian shows the page when online.
 - **Pictures uploaded to a graph** are all in it, at the path their lines already carry
   (`attachments/<slug>/<file>`, from the vault's root), so Obsidian draws them on the cards as they

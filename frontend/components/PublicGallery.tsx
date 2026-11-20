@@ -11,6 +11,10 @@
  * Its one way further is Sign in, through /graph/signin (always behind the Access
  * login), which comes back to the same graph signed in.
  *
+ * A public graph's workflows can be followed here too, read-only (components/Workflows.tsx): the same
+ * Workflows chip and directions, without Edit or the owner's warnings; a step can be shared by its URL,
+ * and Sign in keeps `w` and `step`, so the directions reopen in place.
+ *
  * It renders the page's stage only: the page keeps the site path slot above it, so
  * what site-shell filled in at the edge stays when the page turns into the gallery.
  */
@@ -20,7 +24,10 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { VisibilityIcon } from '@/components/EditToolbar';
 import { GraphView, type Selection } from '@/components/GraphView';
 import { ImageSource, NoteMarkdown } from '@/components/ImageViewer';
-import { clustersByNode, hiddenNodeIds, type GraphSummary } from '@/lib/graph';
+import { Directions, NoteWorkflowRows, useFollow, WorkflowsChip, WorkflowsPanel } from '@/components/Workflows';
+import { followLook, membership, routesOf, stepFits } from '@/lib/follow';
+import { clustersByNode, hiddenNodeIds, noteTitle, type GraphSummary } from '@/lib/graph';
+import { stepOf } from '@/lib/workflows';
 import { publicGraphUrl, publicGraphsUrl, toGraph, type GraphResponse } from '@/lib/graphData';
 
 const NO_SELECTION: Selection = { nodes: [], edges: [] };
@@ -58,12 +65,21 @@ function showInUrl(slug: string | null) {
   const url = new URL(window.location.href);
   if (slug) url.searchParams.set('g', slug);
   else url.searchParams.delete('g');
+  url.searchParams.delete('w');
+  url.searchParams.delete('step');
   window.history.pushState(null, '', url.pathname + url.search);
 }
 
-/** /graph/signin, told which graph to come back to. */
-export function signInUrl(slug: string | null): string {
-  return slug ? `/graph/signin?g=${encodeURIComponent(slug)}` : '/graph/signin';
+/** /graph/signin, told which graph to come back to, and (from `search`) which workflow step was open. */
+export function signInUrl(slug: string | null, search = ''): string {
+  if (!slug) return '/graph/signin';
+  const params = new URLSearchParams({ g: slug });
+  const from = new URLSearchParams(search);
+  for (const key of ['w', 'step']) {
+    const value = from.get(key);
+    if (value) params.set(key, value);
+  }
+  return `/graph/signin?${params}`;
 }
 
 export function PublicGallery() {
@@ -72,6 +88,7 @@ export function PublicGallery() {
   const [graph, setGraph] = useState<Load<GraphResponse>>({ kind: 'loading' });
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [openNote, setOpenNote] = useState<string | null>(null);
+  const [panelOpen, setPanelOpen] = useState(false);
 
   useEffect(() => {
     setSlug(wantedSlug());
@@ -103,7 +120,7 @@ export function PublicGallery() {
     setSlug(next);
   };
 
-  const drawn = useMemo(() => (graph.kind === 'ok' ? toGraph(graph.data) : null), [graph]);
+  const drawn = useMemo(() => (slug && graph.kind === 'ok' && graph.data.slug === slug ? toGraph(graph.data) : null), [graph, slug]);
   const hidden = useMemo(() => (drawn ? hiddenNodeIds(drawn.nodes, collapsed) : new Set<string>()), [drawn, collapsed]);
   const memberships = useMemo(() => clustersByNode(drawn?.clusters ?? []), [drawn]);
   const toggleGroup = useCallback(
@@ -119,6 +136,43 @@ export function PublicGallery() {
   // A public graph's pictures come from the public route: only those its current cards show.
   const imageSource = useMemo(() => (drawn ? { slug: drawn.slug, mine: false } : null), [drawn]);
   const graphs = list.kind === 'ok' ? list.data : [];
+
+  // Workflows, read-only: the list, and the directions with their state in the URL.
+  const nameOf = useCallback((id: string) => {
+    const node = drawn?.nodes.find((n) => n.id === id);
+    return (node ? noteTitle(node) : '') || 'Untitled note';
+  }, [drawn]);
+  const doc = graph.kind === 'ok' ? graph.data.canvas : null;
+  const routes = useMemo(() => (drawn && doc ? routesOf(drawn.workflows, doc, nameOf) : new Map()), [drawn, doc, nameOf]);
+  const inWorkflows = useMemo(() => membership(drawn?.workflows ?? [], routes), [drawn, routes]);
+  const followable = useMemo(() => (drawn ? drawn.workflows.filter((w) => routes.get(w.id)?.followable).map((w) => w.id) : null), [drawn, routes]);
+  const { follow, open: openFollow, close: closeFollow } = useFollow(slug, followable, drawn !== null);
+  const followed = follow ? routes.get(follow.workflow) : undefined;
+  const followView = followed?.followable && follow ? stepOf(followed, follow.step) : null;
+  const followProp = useMemo(() => {
+    if (!followed || !followView || !doc || !drawn) return null;
+    const rectOf = (id: string) => (hidden.has(id) ? null : drawn.nodes.find((n) => n.id === id) ?? null);
+    return { look: followLook(followed, followView, doc), key: `${followed.workflow.id}:${followView.index}`, rects: stepFits(followView, rectOf) };
+  }, [followed, followView, doc, drawn, hidden]);
+  useEffect(() => {
+    if (follow && drawn && !followed?.followable) closeFollow();
+  }, [follow, drawn, followed, closeFollow]);
+  useEffect(() => setPanelOpen(false), [slug]);
+  const startFollowing = (id: string, step = 0) => {
+    setPanelOpen(false);
+    openFollow({ workflow: id, step });
+  };
+  const onRouteCard = useCallback(
+    (id: string) => {
+      if (!followed || !followView) return;
+      const level = followed.levelOf.get(id);
+      if (level === undefined || followView.current.includes(id)) setOpenNote(id);
+      else openFollow({ workflow: followed.workflow.id, step: level });
+    },
+    [followed, followView, openFollow],
+  );
+  // Sign in comes back to this graph, and to the workflow step that is open.
+  const signIn = signInUrl(slug, follow ? `?w=${encodeURIComponent(follow.workflow)}&step=${follow.step + 1}` : '');
 
   return (
     <ImageSource.Provider value={imageSource}>
@@ -141,8 +195,18 @@ export function PublicGallery() {
             All public graphs
           </button>
         )}
+        {drawn && drawn.workflows.length > 0 && (
+          <WorkflowsChip
+            count={drawn.workflows.length}
+            open={panelOpen || follow !== null}
+            onClick={() => {
+              if (follow) closeFollow();
+              setPanelOpen((o) => !o || follow !== null);
+            }}
+          />
+        )}
         {/* /graph/signin always goes to the network, where Access asks for the sign-in, then returns to this graph. */}
-        <a className="chip" href={signInUrl(slug)}>
+        <a className="chip" href={signIn}>
           Sign in
         </a>
         <site-theme-picker hide-label="" />
@@ -188,7 +252,7 @@ export function PublicGallery() {
         {slug && graph.kind === 'loading' && <p className="empty">Loading…</p>}
         {slug && graph.kind === 'missing' && (
           <p className="empty">
-            This graph is not public, or does not exist. <a className="link" href={signInUrl(slug)}>Sign in</a> if it is yours, or{' '}
+            This graph is not public, or does not exist. <a className="link" href={signIn}>Sign in</a> if it is yours, or{' '}
             <button className="link" onClick={() => open(null)}>see the public graphs</button>.
           </p>
         )}
@@ -210,8 +274,28 @@ export function PublicGallery() {
               onConnect={nothing}
               onDelete={nothing}
               onAddNote={nothing}
+              follow={followProp}
+              fit={followProp}
+              onRouteCard={onRouteCard}
             />
           </ReactFlowProvider>
+        )}
+        {drawn && panelOpen && !follow && (
+          <WorkflowsPanel workflows={drawn.workflows} routes={routes} nameOf={nameOf} editing={false} onFollow={(id) => startFollowing(id)} onClose={() => setPanelOpen(false)} />
+        )}
+        {drawn && follow && followed?.followable && (
+          <Directions
+            route={followed}
+            step={follow.step}
+            workflows={drawn.workflows}
+            routes={routes}
+            nameOf={nameOf}
+            onStep={(i) => openFollow({ workflow: follow.workflow, step: Math.max(0, Math.min(i, followed.levels.length - 1)) })}
+            onFollow={(id, step) => openFollow({ workflow: id, step: step ?? 0 })}
+            onOpenNote={setOpenNote}
+            back={{ label: 'All workflows', onClick: () => { closeFollow(); setPanelOpen(true); } }}
+            onClose={closeFollow}
+          />
         )}
       </div>
 
@@ -231,6 +315,15 @@ export function PublicGallery() {
                 ))}
               </p>
             )}
+            <NoteWorkflowRows
+              tags={note.workflowTags}
+              entries={inWorkflows.cards.get(note.id) ?? []}
+              routes={routes}
+              onFollow={(id, step) => {
+                setOpenNote(null);
+                startFollowing(id, step);
+              }}
+            />
           </div>
         </section>
       )}
