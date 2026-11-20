@@ -16,9 +16,10 @@ A personal knowledge graph at **akshayprabhakant.com/graph**.
   included; editing, the click also selects it for the panel.
 - **Follow a workflow**: a workflow is a route through a graph's links, from a question card to
   its foundations, followed one step at a time like directions: **Workflows** in the top bar lists a
-  graph's workflows (it shows once a graph has one, and always in Edit mode), **Follow** opens them with Previous / Next (or ← →) and a step list, and the
-  canvas lights the step: the current card(s) in the accent, the card(s) you came from in orange, the
-  next card(s) in pink, each with a word saying so. See [Workflows](#workflows).
+  graph's workflows (it shows once a graph has one, and always in Edit mode), **Follow** opens them
+  with Previous / Next (or ← →) and a step list, and the canvas lights the step: the current card(s)
+  in the accent, the card(s) you came from in orange, the next card(s) in pink, each with a word
+  saying so. See [Workflows](#workflows).
 - **Pictures**: each graph has an image library (⋯ → **Images**). Drop or paste a picture onto a
   note, or use **＋ Upload…** in its panel: it goes into the library and a line for it goes into the
   note. Location and other metadata are removed first, without touching a pixel; an HDR photo (Ultra
