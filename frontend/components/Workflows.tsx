@@ -51,10 +51,12 @@ function stateWith(entry: FollowEntry | null): Record<string, unknown> {
 
 /**
  * Which workflow is followed, and at which step, read from the URL whenever its `g` is the graph on
- * screen. A shared link (`?g=…&w=…&step=…`) opens the directions once that graph's workflows are there,
- * with an entry of its own so Back closes them and stays on the graph; a reload reuses that entry.
+ * screen. A shared link (`?g=…&w=…&step=…`) opens the directions as soon as the graph on screen has
+ * that workflow, with an entry of its own so Back closes them and stays on the graph; a reload reuses
+ * that entry. Its `w` and `step` go only once the graph's fresh copy (`settled`) lacks the workflow, and
+ * a workflow the reader follows meanwhile wins over it.
  */
-export function useFollow(slug: string | null, workflows: Workflow[] | null) {
+export function useFollow(slug: string | null, workflows: Workflow[] | null, settled: boolean) {
   const [at, setAt] = useState<{ search: string } | null>(null);
   const opening = useRef<{ slug: string | null; follow: FollowState } | null>(null);
   const returnTo = useRef<string | null>(null);
@@ -88,17 +90,22 @@ export function useFollow(slug: string | null, workflows: Workflow[] | null) {
   useEffect(() => {
     const want = opening.current;
     if (!want || !slug || !workflows) return;
+    const mine = (want.slug ?? slug) === slug;
+    const there = workflows.some((w) => w.id === want.follow.workflow);
+    if (mine && !there && !settled) return;
     opening.current = null;
     const entry = entryNow();
-    if ((want.slug ?? slug) !== slug || !workflows.some((w) => w.id === want.follow.workflow)) write(addressOf(slug, null), null, false);
+    if (!mine || !there) write(addressOf(slug, null), null, false);
     else if (entry?.slug !== slug || entry.workflow !== want.follow.workflow) {
       write(addressOf(slug, null), null, false);
       write(addressOf(slug, want.follow), { slug, workflow: want.follow.workflow, page: PAGE }, true);
     }
-  }, [slug, workflows, write]);
+  }, [slug, workflows, settled, write]);
 
   const open = useCallback((state: FollowState) => {
     const entry = entryNow();
+    if (opening.current && entry === null) write(addressOf(slugNow.current, null), null, false);
+    opening.current = null;
     write(addressOf(slugNow.current, state), { slug: slugNow.current, workflow: state.workflow, page: entry?.page ?? PAGE }, entry === null);
   }, [write]);
 

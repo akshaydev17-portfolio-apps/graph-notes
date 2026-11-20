@@ -2690,6 +2690,52 @@ test('a shared step of a workflow newer than the device\'s saved copy opens once
   assert.deepEqual(errors, []);
 });
 
+test('a workflow followed while a shared step waits for the fresh graph stays open, and the shared step never takes over', async (t) => {
+  const { page, errors, net, stored, saveElsewhere } = await openApp(t, { seed: W1_GRAPH, at: '/graph/?g=w1' });
+  const doc = await stored('w1');
+  const newer = { ...structuredClone(W1_CANVAS.workflows[0]), id: 'f00000000000a00e', name: 'W9 · newer' };
+  assert.equal((await saveElsewhere('w1', { base: doc.version.n, canvas: { ...doc.canvas, workflows: [...doc.canvas.workflows, newer] } })).status, 200);
+  net.instead = async (route, call) => {
+    if (call === 'GET /graph/api/graphs/w1') await new Promise((r) => setTimeout(r, 2500));
+    return false;
+  };
+  await page.goto(page.url().replace(/\?.*$/, `?g=w1&w=${newer.id}&step=3`));
+  await page.getByRole('button', { name: 'Workflows (2)' }).click();
+  await rowOf(page, 'W1 · axes').getByRole('button', { name: 'Follow' }).click();
+  const directions = page.getByRole('complementary', { name: 'Directions: W1 · axes' });
+  await directions.getByText('Step 1 of 5').waitFor();
+  const entries = await page.evaluate(() => history.length);
+
+  await page.getByRole('button', { name: 'Workflows (3)' }).waitFor();
+  await page.waitForTimeout(300);
+  await directions.getByText('Step 1 of 5').waitFor();
+  assert.equal(await page.getByRole('complementary', { name: 'Directions: W9 · newer' }).count(), 0);
+  assert.deepEqual(followParams(page), { g: 'w1', w: W1_ID, step: '1' });
+  assert.equal(await page.evaluate(() => history.length), entries, 'the shared step added no history entry');
+  await page.goBack();
+  await directions.waitFor({ state: 'detached' });
+  assert.deepEqual(followParams(page), { g: 'w1', w: null, step: null }, 'Back lands on the graph, not on the shared step');
+  assert.deepEqual(errors, []);
+});
+
+test('offline, a shared step of a workflow the saved copy lacks keeps its w and step for when the fresh graph can load', async (t) => {
+  const { page, errors, net, stored, saveElsewhere } = await openApp(t, { seed: W1_GRAPH, at: '/graph/?g=w1' });
+  const doc = await stored('w1');
+  const newer = { ...structuredClone(W1_CANVAS.workflows[0]), id: 'f00000000000a00e', name: 'W9 · newer' };
+  assert.equal((await saveElsewhere('w1', { base: doc.version.n, canvas: { ...doc.canvas, workflows: [...doc.canvas.workflows, newer] } })).status, 200);
+  net.instead = (route, call) => call === 'GET /graph/api/graphs/w1' && route.abort('internetdisconnected').then(() => true);
+  await page.goto(page.url().replace(/\?.*$/, `?g=w1&w=${newer.id}&step=3`));
+  await page.getByRole('button', { name: 'Workflows (2)' }).waitFor();
+  await page.waitForTimeout(1000);
+  assert.deepEqual(followParams(page), { g: 'w1', w: newer.id, step: '3' });
+  assert.equal(await page.getByRole('complementary', { name: /^Directions/ }).count(), 0);
+
+  net.instead = null;
+  await page.reload();
+  await page.getByRole('complementary', { name: 'Directions: W9 · newer' }).getByText('Step 3 of 5').waitFor();
+  assert.deepEqual(errors, []);
+});
+
 test('a shared step of a graph that is not there opens no directions and leaves no w or step in the address', async (t) => {
   const { page, errors } = await openApp(t, { seed: W1_GRAPH, at: `/graph/?g=gone&w=${W1_ID}&step=2` });
   await page.waitForFunction(() => {

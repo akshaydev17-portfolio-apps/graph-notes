@@ -397,8 +397,8 @@ export default function Page() {
   const workflows = graph?.workflows ?? null;
   const routes = useMemo(() => (workflows && routeDoc ? routesOf(workflows, routeDoc, nameOf) : new Map()), [workflows, routeDoc, nameOf]);
   const inWorkflows = useMemo(() => membership(workflows ?? [], routes), [workflows, routes]);
-  const loadedWorkflows = useMemo(() => (data && data.slug === slug && sync !== 'loading' ? workflowsOf(data.canvas) : null), [data, slug, sync]);
-  const { follow, open: openFollow, close: closeFollow } = useFollow(slug, loadedWorkflows);
+  const shownWorkflows = useMemo(() => (data && data.slug === slug ? workflowsOf(data.canvas) : null), [data, slug]);
+  const { follow, open: openFollow, close: closeFollow } = useFollow(slug, shownWorkflows, sync === 'fresh');
   // The workflow being built in Edit mode, and whether a click on a card makes it the start.
   const [wfEditing, setWfEditing] = useState<{ id: string; isNew: boolean } | null>(null);
   const [picking, setPicking] = useState(false);
