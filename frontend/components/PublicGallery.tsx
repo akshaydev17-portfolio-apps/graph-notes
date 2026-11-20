@@ -145,7 +145,8 @@ export function PublicGallery() {
   const doc = graph.kind === 'ok' ? graph.data.canvas : null;
   const routes = useMemo(() => (drawn && doc ? routesOf(drawn.workflows, doc, nameOf) : new Map()), [drawn, doc, nameOf]);
   const inWorkflows = useMemo(() => membership(drawn?.workflows ?? [], routes), [drawn, routes]);
-  const { follow, open: openFollow, close: closeFollow } = useFollow(slug, drawn?.workflows ?? null, drawn !== null);
+  const followable = useMemo(() => (drawn ? drawn.workflows.filter((w) => routes.get(w.id)?.followable).map((w) => w.id) : null), [drawn, routes]);
+  const { follow, open: openFollow, close: closeFollow } = useFollow(slug, followable, drawn !== null);
   const followed = follow ? routes.get(follow.workflow) : undefined;
   const followView = followed?.followable && follow ? stepOf(followed, follow.step) : null;
   const followProp = useMemo(() => {

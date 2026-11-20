@@ -51,12 +51,13 @@ function stateWith(entry: FollowEntry | null): Record<string, unknown> {
 
 /**
  * Which workflow is followed, and at which step, read from the URL whenever its `g` is the graph on
- * screen. A shared link (`?g=…&w=…&step=…`) opens the directions as soon as the graph on screen has
- * that workflow, with an entry of its own so Back closes them and stays on the graph; a reload reuses
- * that entry. Its `w` and `step` go only once the graph's fresh copy (`settled`) lacks the workflow, and
- * a workflow the reader follows meanwhile wins over it.
+ * screen. A shared link (`?g=…&w=…&step=…`) opens the directions as soon as the graph on screen can
+ * follow that workflow (`followable`, its ids), with an entry of its own so Back closes them and stays on
+ * the graph; a reload reuses that entry. Anything else is decided only by the graph's settled copy: its
+ * `w` and `step` go once that copy cannot follow the workflow, and a workflow the reader follows meanwhile
+ * wins over it.
  */
-export function useFollow(slug: string | null, workflows: Workflow[] | null, settled: boolean) {
+export function useFollow(slug: string | null, followable: string[] | null, settled: boolean) {
   const [at, setAt] = useState<{ search: string } | null>(null);
   const opening = useRef<{ slug: string | null; follow: FollowState } | null>(null);
   const returnTo = useRef<string | null>(null);
@@ -89,18 +90,17 @@ export function useFollow(slug: string | null, workflows: Workflow[] | null, set
   // The address the page opened with, once its graph and workflows are there.
   useEffect(() => {
     const want = opening.current;
-    if (!want || !slug || !workflows) return;
-    const mine = (want.slug ?? slug) === slug;
-    const there = workflows.some((w) => w.id === want.follow.workflow);
-    if (mine && !there && !settled) return;
+    if (!want || !slug || !followable) return;
+    const there = (want.slug ?? slug) === slug && followable.includes(want.follow.workflow);
+    if (!there && !settled) return;
     opening.current = null;
     const entry = entryNow();
-    if (!mine || !there) write(addressOf(slug, null), null, false);
+    if (!there) write(addressOf(slug, null), null, false);
     else if (entry?.slug !== slug || entry.workflow !== want.follow.workflow) {
       write(addressOf(slug, null), null, false);
       write(addressOf(slug, want.follow), { slug, workflow: want.follow.workflow, page: PAGE }, true);
-    }
-  }, [slug, workflows, settled, write]);
+    } else setAt({ search: window.location.search });
+  }, [slug, followable, settled, write]);
 
   const open = useCallback((state: FollowState) => {
     const entry = entryNow();
@@ -130,7 +130,7 @@ export function useFollow(slug: string | null, workflows: Workflow[] | null, set
   const search = at?.search ?? null;
   const wanted = useMemo(() => (search === null ? null : followIn(search)), [search]);
   const named = search === null ? null : new URLSearchParams(search).get('g');
-  const follow = wanted && slug && (named ?? slug) === slug && entryNow()?.slug === slug ? wanted : null;
+  const follow = wanted && slug && !opening.current && (named ?? slug) === slug && entryNow()?.slug === slug ? wanted : null;
   return { follow, open, close };
 }
 

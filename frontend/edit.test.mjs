@@ -2690,6 +2690,27 @@ test('a shared step of a workflow newer than the device\'s saved copy opens once
   assert.deepEqual(errors, []);
 });
 
+test('a shared step of a workflow the saved copy cannot follow yet opens once the fresh graph can', async (t) => {
+  const canvas = structuredClone(W1_CANVAS);
+  canvas.workflows.push({ id: 'f00000000000a00e', name: 'W9 · newer', start: null, steps: [] });
+  const { page, errors, net, stored, saveElsewhere } = await openApp(t, { seed: { w1: { title: 'W1 shape', canvas } }, at: '/graph/?g=w1' });
+  const doc = await stored('w1');
+  const started = { ...structuredClone(W1_CANVAS.workflows[0]), id: 'f00000000000a00e', name: 'W9 · newer' };
+  const workflows = doc.canvas.workflows.map((w) => (w.id === started.id ? started : w));
+  assert.equal((await saveElsewhere('w1', { base: doc.version.n, canvas: { ...doc.canvas, workflows } })).status, 200);
+  net.instead = async (route, call) => {
+    if (call === 'GET /graph/api/graphs/w1') await new Promise((r) => setTimeout(r, 1500));
+    return false;
+  };
+  await page.goto(page.url().replace(/\?.*$/, `?g=w1&w=${started.id}&step=3`));
+  await page.getByRole('button', { name: 'Workflows (3)' }).waitFor();
+  await page.waitForTimeout(500);
+  assert.deepEqual(followParams(page), { g: 'w1', w: started.id, step: '3' }, 'the saved copy, which cannot follow it, does not decide');
+  await page.getByRole('complementary', { name: 'Directions: W9 · newer' }).getByText('Step 3 of 5').waitFor();
+  assert.deepEqual(followParams(page), { g: 'w1', w: started.id, step: '3' });
+  assert.deepEqual(errors, []);
+});
+
 test('a workflow followed while a shared step waits for the fresh graph stays open, and the shared step never takes over', async (t) => {
   const { page, errors, net, stored, saveElsewhere } = await openApp(t, { seed: W1_GRAPH, at: '/graph/?g=w1' });
   const doc = await stored('w1');

@@ -65,7 +65,7 @@ import {
 import { addEdge, addNode, freeSpot, NEW_CARDS, newCard, newId, patchEdge, patchNode, placeNodes, removeItems, splitTags, type CanvasDoc, type NewCard, type Patch } from '@/lib/canvas';
 import { isDirty } from '@/lib/editor';
 import { followLook, membership, routeLook, routesOf, stepFits } from '@/lib/follow';
-import { addStep, addWorkflow, candidates, moveWorkflow, patchWorkflow, removeStep, removeStepAt, removeWorkflow, setStart, stepOf, workflowsOf } from '@/lib/workflows';
+import { addStep, addWorkflow, candidates, moveWorkflow, patchWorkflow, removeStep, removeStepAt, removeWorkflow, routeOf, setStart, stepOf, workflowsOf } from '@/lib/workflows';
 import { clustersByNode, hiddenNodeIds, noteTitle, type GraphSummary, type Side } from '@/lib/graph';
 import {
   cardLabel,
@@ -397,8 +397,11 @@ export default function Page() {
   const workflows = graph?.workflows ?? null;
   const routes = useMemo(() => (workflows && routeDoc ? routesOf(workflows, routeDoc, nameOf) : new Map()), [workflows, routeDoc, nameOf]);
   const inWorkflows = useMemo(() => membership(workflows ?? [], routes), [workflows, routes]);
-  const shownWorkflows = useMemo(() => (data && data.slug === slug ? workflowsOf(data.canvas) : null), [data, slug]);
-  const { follow, open: openFollow, close: closeFollow } = useFollow(slug, shownWorkflows, sync === 'fresh');
+  const shownFollowable = useMemo(
+    () => (data && data.slug === slug ? workflowsOf(data.canvas).filter((w) => routeOf(w, data.canvas).followable).map((w) => w.id) : null),
+    [data, slug],
+  );
+  const { follow, open: openFollow, close: closeFollow } = useFollow(slug, shownFollowable, sync === 'fresh');
   // The workflow being built in Edit mode, and whether a click on a card makes it the start.
   const [wfEditing, setWfEditing] = useState<{ id: string; isNew: boolean } | null>(null);
   const [picking, setPicking] = useState(false);
