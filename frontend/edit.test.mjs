@@ -2307,6 +2307,21 @@ test('following a workflow walks one depth level per step with Next, Previous an
   assert.deepEqual(withRole(roles, 'next-far'), ['L3'], 'P5 → L3 skips levels: L3 is told apart');
   assert.equal(await page.locator(`.react-flow__node[data-id="${cardId('L3')}"] .wf-pill`).textContent(), 'later · step 5');
   assert.match(await directions.locator('.wf-card-pill.next.far').textContent(), /L3 · card L3.*later · step 5/);
+  assert.deepEqual(await directions.locator('.wf-says li').allTextContents(), ['From P13.', 'Next: P3 and L6.', 'L3 comes at step 5.', 'L10 is an end.'],
+    'short lines with card codes, no title cut in a sentence');
+  // A card's step number and word sit above its top border, never on its text, zoomed in or out.
+  for (const zoom of [null, 'out']) {
+    if (zoom) {
+      await page.locator('.react-flow__controls-zoomout').click();
+      await page.locator('.react-flow__controls-zoomout').click();
+      await page.waitForTimeout(400);
+    }
+    for (const code of ['P4', 'L3', 'P13']) {
+      const card = page.locator(`.react-flow__node[data-id="${cardId(code)}"]`);
+      const [note, pill, step] = await Promise.all(['.note', '.wf-pill', '.wf-step'].map((sel) => card.locator(sel).boundingBox()));
+      assert.ok(pill.y + pill.height <= note.y && step.y + step.height <= note.y, `${code}'s pill and step number are above its card (${JSON.stringify({ note, pill, step })})`);
+    }
+  }
   const links = await page.locator('.react-flow__edge').evaluateAll((es) => Object.fromEntries(es.map((e) => [e.dataset.id, [...e.classList].find((c) => c.startsWith('wf-'))])));
   assert.equal(links[linkId('P13', 'P4')], 'wf-in');
   assert.equal(links[linkId('P4', 'P3')], 'wf-out');

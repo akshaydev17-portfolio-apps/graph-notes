@@ -451,19 +451,20 @@ textarea.input { resize: vertical; min-height: 120px; font-family: var(--font-mo
 .react-flow.route-building .react-flow__node.wf-off { opacity: .45; }
 .react-flow.following .react-flow__edge.faded, .react-flow.route-building .react-flow__edge.faded { opacity: .16; }
 
-/* A route card's step number (top left) and a lit card's word (top right), over the card's edge. */
+/* A route card's step number (left) and a lit card's word (right), on a line just above the card's top
+   border, so they never cover its text; zoomed out, they grow upwards from there. */
 .wf-step, .wf-pill { position: absolute; z-index: 2; pointer-events: none; white-space: nowrap; border-radius: 999px;
   font: 700 11px/1 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
 /* Never smaller on screen than at 75% zoom (--flow-zoom, set by GraphView), up to 2.6 times their size. */
 .wf-step, .wf-pill, .route-mark { --wf-grow: clamp(1, calc(.75 / var(--flow-zoom, 1)), 2.6); }
-.wf-step { transform: scale(var(--wf-grow)); transform-origin: 10px 10px; }
-.wf-pill { transform: scale(var(--wf-grow)); transform-origin: right center; }
-.wf-step { top: -10px; left: -10px; min-width: 21px; height: 21px; padding: 0 5px; display: grid; place-items: center;
+.wf-step { transform: scale(var(--wf-grow)); transform-origin: left bottom; }
+.wf-pill { transform: scale(var(--wf-grow)); transform-origin: right bottom; }
+.wf-step { bottom: calc(100% + 7px); left: 0; min-width: 21px; height: 21px; padding: 0 5px; display: grid; place-items: center;
   background: var(--card); color: var(--text); border: 1.5px solid var(--card-line); }
 .wf-step.current { background: var(--accent); border-color: var(--accent); color: var(--card); }
 .wf-step.from, .wf-step.from-far { border-color: var(--wf-prev); color: var(--wf-prev-ink); }
 .wf-step.next, .wf-step.next-far { border-color: var(--wf-next); color: var(--wf-next-ink); }
-.wf-pill { top: -10px; right: 10px; padding: 4px 8px; letter-spacing: .01em; box-shadow: var(--shadow-rest); }
+.wf-pill { bottom: calc(100% + 7px); right: 0; padding: 4px 8px; letter-spacing: .01em; box-shadow: var(--shadow-rest); }
 .wf-pill.current { background: var(--accent); color: var(--card); }
 .wf-pill.from { background: var(--wf-prev-fill); color: var(--wf-on-fill); }
 .wf-pill.next { background: var(--wf-next-fill); color: var(--wf-on-fill); }
@@ -524,7 +525,8 @@ textarea.input { resize: vertical; min-height: 120px; font-family: var(--font-mo
 .wf-here li + li { border-top: 1px solid color-mix(in srgb, var(--accent) 22%, transparent); }
 .wf-here-name { font-weight: 600; font-size: 14px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wf-here .link { flex: none; font-size: 13px; }
-.wf-says { margin: 10px 0; font-size: 13.5px; line-height: 1.45; color: var(--text-body, var(--text)); }
+.wf-says { list-style: none; margin: 10px 0; padding: 0; font-size: 13.5px; line-height: 1.45; color: var(--text-body, var(--text)); }
+.wf-says li + li { margin-top: 2px; }
 .wf-lit { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 12px; align-items: start; margin: 0 0 8px; }
 .wf-lit-label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; padding-top: 3px; white-space: nowrap; }
 .wf-lit-label i { width: 9px; height: 9px; border-radius: 50%; }

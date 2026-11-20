@@ -121,32 +121,43 @@ export function stepFits(view: StepView, rectOf: (id: string) => Rect | null): S
 
 const list = (names: string[]) => (names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 
-/** A card's name as a sentence carries it: at most `max` characters, cut at a word. */
-export function shortName(name: string, max = 30): string {
-  if (name.length <= max) return name;
-  const cut = name.slice(0, max);
-  const space = cut.lastIndexOf(' ');
-  return `${(space > max / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:·=-]+$/, '')}…`;
+/**
+ * A card's short form, for the directions' lines and the buttons' hints: its code when its title starts
+ * with one ("P13 · PCA = centre…" is P13, "L10: orthogonal maps" is L10), else its first words, up to
+ * `max` characters and never cut inside a word (a first word longer than that is kept whole).
+ */
+export function shortCard(name: string, max = 24): string {
+  const code = /^([A-Za-z]{1,3}\d{1,4}[a-z]?)(?=$|\s|[·:.,;)\]–—-])/u.exec(name.trim());
+  if (code) return code[1];
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  let out = words[0] ?? '';
+  for (const word of words.slice(1)) {
+    if (`${out} ${word}`.length > max) return `${out.replace(/[\s,;:·=–—-]+$/u, '')}…`;
+    out = `${out} ${word}`;
+  }
+  return out;
 }
 
-/** The step's one or two lines of directions. Past three cards, a sentence points at the lists below it instead of naming them all. */
-export function directionsText(view: StepView, fullName: (id: string) => string, workflowName: string): string {
-  const nameOf = (id: string) => shortName(fullName(id));
-  const many = (ids: string[], under: string) => (ids.length > 3 ? `the ${ids.length} cards under ${under}` : list(ids.map(nameOf)));
-  const here = view.current.map(nameOf);
-  const parts: string[] = [];
-  const near = view.next.filter((c) => c.near).map((c) => c.card);
-  const far = view.next.filter((c) => !c.near);
-  if (view.index === 0) parts.push(here.length === 1 ? 'Start here.' : `Start here, at ${list(here)}.`);
-  else parts.push(`You reach ${here.length === 1 ? here[0] : `these ${here.length} cards`} from ${many(view.from.map((c) => c.card), 'Came from')}.`);
-  if (near.length) parts.push(`${near.length === 1 ? 'Next comes' : `${near.length} ways on: next come`} ${many(near, 'Next')}.`);
-  if (far.length) {
-    const byStep = far.length > 3 ? [`${far.length} cards marked "later"`] : far.map((c) => `${nameOf(c.card)} (step ${c.level + 1})`);
-    parts.push(`${list(byStep)} ${far.length === 1 ? 'comes' : 'come'} later, once everything leading ${far.length === 1 ? 'into it has' : 'into them has'} had its step.`);
-  }
-  if (view.index === view.count - 1) parts.push(`The end of ${workflowName}.`);
-  else if (view.ends.length) parts.push(`${many(view.ends, 'You are here')} ${view.ends.length === 1 ? 'is an end' : 'are ends'}: nothing follows ${view.ends.length === 1 ? 'it' : 'them'} in ${workflowName}.`);
-  return parts.join(' ');
+/** Up to six names, then how many more. */
+const some = (names: string[]) => (names.length > 6 ? `${names.slice(0, 5).join(', ')} and ${names.length - 5} more` : list(names));
+
+/**
+ * The step's directions as short lines, one fact each, with each card in its short form: where it
+ * starts or comes from, what comes next, what comes later (and at which step), and what ends here.
+ */
+export function directionsText(view: StepView, fullName: (id: string) => string, workflowName: string): string[] {
+  const nameOf = (id: string) => shortCard(fullName(id));
+  const lines: string[] = [];
+  if (view.index === 0) lines.push(`Start here: ${some(view.current.map(nameOf))}.`);
+  else lines.push(`From ${some(view.from.map((c) => nameOf(c.card)))}.`);
+  const near = view.next.filter((c) => c.near).map((c) => nameOf(c.card));
+  if (near.length) lines.push(`Next: ${some(near)}.`);
+  const later = new Map<number, string[]>();
+  for (const c of view.next.filter((c) => !c.near)) later.set(c.level, [...(later.get(c.level) ?? []), nameOf(c.card)]);
+  for (const [level, names] of [...later].sort((a, b) => a[0] - b[0])) lines.push(`${some(names)} ${names.length === 1 ? 'comes' : 'come'} at step ${level + 1}.`);
+  if (view.index === view.count - 1) lines.push(`The end of ${workflowName}.`);
+  else if (view.ends.length) lines.push(`${some(view.ends.map(nameOf))} ${view.ends.length === 1 ? 'is an end' : 'are ends'}.`);
+  return lines;
 }
 
 /** A short word for the step beside its number. */

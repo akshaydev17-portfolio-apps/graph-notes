@@ -13,7 +13,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 
-import { directionsText, followIn, shortName, stepKind, withFollow, type FollowState } from '@/lib/follow';
+import { directionsText, followIn, shortCard, stepKind, withFollow, type FollowState } from '@/lib/follow';
 import { afterWarning, stepOf, type Route, type Workflow } from '@/lib/workflows';
 import type { Patch } from '@/lib/canvas';
 
@@ -262,7 +262,7 @@ export function Directions(props: {
 
   const hint = (i: number) => {
     const cards = route.levels[i] ?? [];
-    return cards.length ? `${nameOf(cards[0])}${cards.length > 1 ? ` +${cards.length - 1}` : ''}` : '';
+    return cards.length ? `Step ${i + 1}: ${cards.slice(0, 3).map((c) => shortCard(nameOf(c))).join(', ')}${cards.length > 3 ? ` +${cards.length - 3}` : ''}` : '';
   };
   const starts = view.current.flatMap((card) =>
     workflows.filter((o) => o.id !== w.id && props.routes.get(o.id)?.start === card && props.routes.get(o.id)?.followable).map((o) => ({ card, workflow: o })),
@@ -305,7 +305,11 @@ export function Directions(props: {
             </li>
           ))}
         </ul>
-        <p className="wf-says">{directionsText(view, nameOf, w.name || 'this workflow')}</p>
+        <ul className="wf-says">
+          {directionsText(view, nameOf, w.name || 'this workflow').map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
         <div className="wf-lit">
           <span className="wf-lit-label from"><i aria-hidden="true" />Came from</span>
           <span className="wf-lit-cards">
@@ -568,7 +572,7 @@ export function WorkflowEditor(props: {
           {steps.map((s) => (
             <li key={s.index} className={s.state !== 'ok' ? 'lost' : undefined} style={{ paddingLeft: `${Math.min(route.levelOf.get(s.from) ?? 0, 6) * 10}px` }}>
               <span className="wf-tree-step" title={`${nameOf(s.from)} → ${s.to ? nameOf(s.to) : '?'}`}>
-                {shortName(nameOf(s.from), 22)} → {s.to ? shortName(nameOf(s.to), 22) : '?'}
+                {shortCard(nameOf(s.from))} → {s.to ? shortCard(nameOf(s.to)) : '?'}
                 {s.state !== 'ok' && <span className="wf-tree-state"> · {STATE_NOTE[s.state]}</span>}
               </span>
               <button className="icon-text" aria-label={`Take out ${nameOf(s.from)} → ${s.to ? nameOf(s.to) : 'a deleted link'}`} onClick={() => props.onRemoveStepAt(s.index)}>×</button>

@@ -12,7 +12,7 @@ import {
   membership,
   routeLook,
   routesOf,
-  shortName,
+  shortCard,
   stepFits,
   stepKind,
   stepViewport,
@@ -75,25 +75,26 @@ test('the view fits the current cards with as many lit cards as stay readable, n
   assert.equal(fitW1.others[3], l3, 'the card a link reaches further is offered last');
 });
 
-test('the directions say where you are, where you came from, and what comes next and later', () => {
-  const second = directionsText(stepOf(route, 1), code, 'W1');
-  assert.match(second, /^You reach these 3 cards from P13\./);
-  assert.match(second, /3 ways on: next come P3, L6 and P2|ways on: next come/);
-  assert.match(second, /L3 \(step 5\) comes later/);
-  assert.match(second, /L10 is an end: nothing follows it in W1\./);
-  assert.match(directionsText(stepOf(route, 0), code, 'W1'), /^Start here\. 3 ways on/);
-  assert.match(directionsText(stepOf(route, 4), code, 'W1'), /The end of W1\.$/);
-  const wide = { index: 2, count: 4, current: ['a'], from: ['b', 'c', 'd', 'e'].map((card) => ({ card, level: 1, near: true })), next: [], linksIn: [], linksOut: [], ends: [] };
-  assert.equal(directionsText(wide, (id) => id.toUpperCase(), 'W'), 'You reach A from the 4 cards under Came from.', 'past three cards, the list below names them');
+test('the directions are short lines with card codes: where it starts or comes from, next, later and at which step, and the ends', () => {
+  const full = (id: string) => `${code(id)} · card ${code(id)} with a long title that would not fit`;
+  assert.deepEqual(directionsText(stepOf(route, 0), full, 'W1'), ['Start here: P13.', 'Next: P4, L10 and P5.']);
+  assert.deepEqual(directionsText(stepOf(route, 1), full, 'W1'), ['From P13.', 'Next: P3 and L6.', 'L3 comes at step 5.', 'L10 is an end.']);
+  assert.deepEqual(directionsText(stepOf(route, 4), full, 'W1'), ['From L5, L12, P2 and P5.', 'The end of W1.']);
+  const wide = { index: 2, count: 4, current: ['a'], from: 'bcdefghi'.split('').map((card) => ({ card, level: 1, near: true })), next: [], linksIn: [], linksOut: [], ends: [] };
+  assert.deepEqual(directionsText(wide, (id) => `${id.toUpperCase()}1 · x`, 'W'), ['From B1, C1, D1, E1, F1 and 3 more.']);
   assert.equal(stepKind(stepOf(route, 0)), 'start');
   assert.equal(stepKind(stepOf(route, 1)), '3 cards');
   assert.equal(stepKind(stepOf(route, 4)), 'the end · 2 cards');
 });
 
-test('a long card name is cut at a word in the directions', () => {
-  assert.equal(shortName('P13 · PCA = centre, rotate onto the eigenvectors of S'), 'P13 · PCA = centre, rotate…');
-  assert.equal(shortName('Short'), 'Short');
-  assert.equal(shortName('x'.repeat(40)), `${'x'.repeat(30)}…`);
+test('a card\'s short form is its code, else its first words, never cut inside a word', () => {
+  assert.equal(shortCard('P13 · PCA = centre, rotate onto the eigenvectors of S'), 'P13');
+  assert.equal(shortCard('L10: orthogonal maps keep distances'), 'L10');
+  assert.equal(shortCard('X1 · mean & centring'), 'X1');
+  assert.equal(shortCard('Covariance matrix'), 'Covariance matrix');
+  assert.equal(shortCard('Why the eigenvectors of a covariance matrix are orthogonal'), 'Why the eigenvectors of…');
+  assert.equal(shortCard('Supercalifragilisticexpialidociously long'), 'Supercalifragilisticexpialidociously…', 'a long first word is kept whole');
+  assert.equal(shortCard('PCA and friends'), 'PCA and friends', 'a word is not a code without a number');
 });
 
 test('the follow state lives in the URL as w and a 1-based step, every other parameter kept', () => {
