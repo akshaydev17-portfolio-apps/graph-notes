@@ -2672,6 +2672,24 @@ test('trashing the only graph while following it closes the directions, and Undo
   assert.deepEqual(errors, []);
 });
 
+test('a shared step of a workflow newer than the device\'s saved copy opens once the fresh graph is there', async (t) => {
+  const { page, errors, net, stored, saveElsewhere } = await openApp(t, { seed: W1_GRAPH, at: '/graph/?g=w1' });
+  const doc = await stored('w1');
+  const newer = { ...structuredClone(W1_CANVAS.workflows[0]), id: 'f00000000000a00e', name: 'W9 · newer' };
+  assert.equal((await saveElsewhere('w1', { base: doc.version.n, canvas: { ...doc.canvas, workflows: [...doc.canvas.workflows, newer] } })).status, 200);
+  net.instead = async (route, call) => {
+    if (call === 'GET /graph/api/graphs/w1') await new Promise((r) => setTimeout(r, 1000));
+    return false;
+  };
+  await page.goto(page.url().replace(/\?.*$/, `?g=w1&w=${newer.id}&step=3`));
+  await page.getByRole('button', { name: 'Workflows (2)' }).waitFor();
+  const directions = page.getByRole('complementary', { name: 'Directions: W9 · newer' });
+  await directions.getByText('Step 3 of 5').waitFor();
+  assert.deepEqual(followParams(page), { g: 'w1', w: newer.id, step: '3' });
+  assert.equal(await page.getByRole('button', { name: 'Workflows (3)' }).count(), 1);
+  assert.deepEqual(errors, []);
+});
+
 test('a shared step of a graph that is not there opens no directions and leaves no w or step in the address', async (t) => {
   const { page, errors } = await openApp(t, { seed: W1_GRAPH, at: `/graph/?g=gone&w=${W1_ID}&step=2` });
   await page.waitForFunction(() => {
