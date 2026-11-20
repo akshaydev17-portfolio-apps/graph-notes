@@ -2,7 +2,8 @@
 
     graph-notes/
       README.md          what this is and how to open it
-      <slug>.canvas      one per graph, exactly the stored document
+      <slug>.canvas      one per graph, exactly the stored document (its workflows included)
+      <slug> workflows.md  for a graph with workflows: each route in Follow's order (workflows.py)
       <path>.md          a stub for each Markdown file a file card points at
 
 graph-notes stores a file card's path, not the file, so a ``.md`` target gets a
@@ -17,6 +18,8 @@ import io
 import json
 import posixpath
 import zipfile
+
+from .workflows import directions_markdown
 
 FOLDER = "graph-notes"
 
@@ -76,6 +79,8 @@ def readme(graphs: list[tuple[str, str, dict]], exported_at: str, missing: list[
         "core Canvas view. The files keep Advanced Canvas's attributes (shapes, border and line\n"
         "styles, collapsed groups): install the Advanced Canvas community plugin in this vault, or copy\n"
         "this folder into a vault that has it, to see them drawn.\n\n"
+        "`<slug> workflows.md` lists each workflow of a graph that has them, step by step, as the\n"
+        "web app's Follow walks it.\n\n"
         "`attachments/<slug>/` holds the pictures in each graph's image library, at the paths the\n"
         "notes' image lines carry.\n\n"
         "## Editing\n\n"
@@ -92,6 +97,10 @@ def readme(graphs: list[tuple[str, str, dict]], exported_at: str, missing: list[
 def export_zip(graphs: list[tuple[str, str, dict]], exported_at: str) -> bytes:
     """The zip for ``[(slug, title, canvas)]``, in that order."""
     files: dict[str, str] = {f"{slug}.canvas": canvas_text(canvas) for slug, _, canvas in graphs}
+    for slug, title, canvas in graphs:
+        directions = directions_markdown(title, canvas)
+        if directions:
+            files[f"{slug} workflows.md"] = directions
     taken = {"readme.md", *(name.lower() for name in files)}  # case-insensitive, as on macOS
     missing: list[str] = []
     for target, titles in sorted(file_targets(graphs).items()):

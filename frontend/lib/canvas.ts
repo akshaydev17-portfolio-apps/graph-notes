@@ -13,6 +13,7 @@
  * - names normalize (lowercase, spaces -> '-'), so group "Backend" and `#backend` merge.
  */
 import { isInside, type Cluster, type GraphEdge, type GraphNode, type Side, type Style } from './graph.ts';
+import { pruneWorkflows, takenIds, workflowsOf, type Workflow } from './workflows.ts';
 
 export type CanvasNode = {
   id: string;
@@ -82,7 +83,23 @@ function graphNode(n: CanvasNode): GraphNode {
     color: str(n.color),
     collapsed: n.collapsed === true,
     style: styleOf(n),
+    workflowTags: workflowTagsOf(n),
   };
+}
+
+/**
+ * A card's Workflow tags: the person's own labels, kept apart from clusters (never a `#tag`, never in
+ * the text, never counted or listed as a cluster) and never read or written by workflows. Stored as
+ * the card's `workflowTags` key, its names normalized as cluster names are.
+ */
+export function workflowTagsOf(n: { [key: string]: unknown }): string[] {
+  return n.type !== 'group' && Array.isArray(n.workflowTags) ? cleanTags(n.workflowTags.filter((t): t is string => typeof t === 'string')) : [];
+}
+
+/** The patch that stores `tags` as a card's Workflow tags (none removes the key). */
+export function workflowTagsPatch(tags: string[]): Patch {
+  const clean = cleanTags(tags);
+  return { workflowTags: clean.length ? clean : undefined };
 }
 
 const SIDES = new Set(['top', 'right', 'bottom', 'left']);
@@ -138,17 +155,17 @@ function compareTuple(a: [string, string], b: [string, string]): number {
   return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0;
 }
 
-/** What the viewer draws: cards in canvas order (later on top), edges, clusters. */
-export function drawn(doc: CanvasDoc): { nodes: GraphNode[]; edges: GraphEdge[]; clusters: Cluster[] } {
+/** What the viewer draws: cards in canvas order (later on top), edges, clusters, and the workflows over them. */
+export function drawn(doc: CanvasDoc): { nodes: GraphNode[]; edges: GraphEdge[]; clusters: Cluster[]; workflows: Workflow[] } {
   const nodes = doc.nodes ?? [];
-  return { nodes: nodes.map(graphNode), edges: (doc.edges ?? []).map(graphEdge), clusters: clustersOf(nodes) };
+  return { nodes: nodes.map(graphNode), edges: (doc.edges ?? []).map(graphEdge), clusters: clustersOf(nodes), workflows: workflowsOf(doc) };
 }
 
 // ── edits ──────────────────────────────────────────────────────────────────
 
-/** A fresh id in Obsidian's style: 16 hex digits, unused by any node or edge. */
+/** A fresh id in Obsidian's style: 16 hex digits, unused by any node, edge or workflow. */
 export function newId(doc: CanvasDoc, random: () => number = Math.random): string {
-  const taken = new Set([...(doc.nodes ?? []), ...(doc.edges ?? [])].map((i) => i.id));
+  const taken = takenIds(doc);
   for (;;) {
     const id = Array.from({ length: 16 }, () => Math.floor(random() * 16).toString(16)).join('');
     if (!taken.has(id)) return id;
@@ -218,13 +235,17 @@ export function placeNodes(doc: CanvasDoc, rects: Map<string, Partial<Pick<Canva
   };
 }
 
-/** Removes cards and edges, and every edge left without both of its cards. */
+/**
+ * Removes cards and edges, and every edge left without both of its cards. In the same edit, workflows
+ * lose the steps over removed links and a removed start card (lib/workflows.ts pruneWorkflows), so one
+ * Undo brings both back.
+ */
 export function removeItems(doc: CanvasDoc, nodeIds: Iterable<string>, edgeIds: Iterable<string>): CanvasDoc {
   const goneNodes = new Set(nodeIds);
   const goneEdges = new Set(edgeIds);
   const nodes = (doc.nodes ?? []).filter((n) => !goneNodes.has(n.id));
   const edges = (doc.edges ?? []).filter((e) => !goneEdges.has(e.id) && !goneNodes.has(e.fromNode) && !goneNodes.has(e.toNode));
-  return { ...doc, ...(doc.nodes ? { nodes } : {}), ...(doc.edges ? { edges } : {}) };
+  return pruneWorkflows({ ...doc, ...(doc.nodes ? { nodes } : {}), ...(doc.edges ? { edges } : {}) });
 }
 
 /** The cards (groups included) wholly inside group `id`: what moves with it. */
