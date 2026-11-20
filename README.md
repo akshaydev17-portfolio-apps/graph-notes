@@ -225,6 +225,11 @@ takes the picture's shape). A note's picture line naming another graph's picture
 or `update_notes`, copies it into this graph's library first, as a paste does in the web app, and
 `copy_graph` copies the pictures too (your own graph's whole library; someone else's public
 graph's shown pictures). No tool deletes a picture or downloads from a web address.
+**Workflows**: `list_workflows` and `read_workflow` (a route step by step as Follow walks it, one
+depth level per step, with plain directions text), `add_workflows`, `update_workflows` and
+`remove_workflows`; `read_graph` lists them too, and each card's `workflow_tags`, which
+`add_notes` and `update_notes` set. `unlink_notes` and `remove_notes` take out the steps that used
+the removed links (a removed start card leaves its workflow without a start) and say so.
 Neither you nor the model needs to know the canvas format: the server places new notes (notes that arrive with their
 links are laid out along them), sizes each group box to the notes it names and moves notes only
 where a box needs it to hold exactly its own notes without overlapping another (and says which),
