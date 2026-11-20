@@ -60,6 +60,7 @@ export function useFollow(slug: string | null, workflows: Workflow[] | null) {
   const returnTo = useRef<string | null>(null);
   const slugNow = useRef(slug);
   slugNow.current = slug;
+  const shownOnce = useRef(false);
 
   const write = useCallback((href: string, entry: FollowEntry | null, push: boolean) => {
     if (push) window.history.pushState(stateWith(entry), '', href);
@@ -112,10 +113,11 @@ export function useFollow(slug: string | null, workflows: Workflow[] | null) {
     } else if (entry || followIn(window.location.search)) write(href, null, false);
   }, [write]);
 
-  // Directions of another graph (the graph changed, or Back or Forward reached another graph's entry) close.
+  // Directions of another graph (the graph changed, or Back or Forward reached another graph's entry), or of a graph that went away, close.
   useEffect(() => {
     const entry = entryNow();
-    if (slug && entry && entry.slug !== slug) close();
+    if (slug ? entry && entry.slug !== slug : shownOnce.current) close();
+    if (slug) shownOnce.current = true;
   }, [slug, at, close]);
 
   const search = at?.search ?? null;

@@ -2636,6 +2636,42 @@ test('a reload while following keeps the step in its one history entry: Back clo
   assert.deepEqual(errors, []);
 });
 
+test('trashing the only graph while following it closes the directions, and Undo brings the graph back without them', async (t) => {
+  const { page, errors, api, base } = await openApp(t, { seed: W1_GRAPH, at: '/graph/?g=w1' });
+  for (const g of (await (await fetch(`${api}/graph/api/graphs`)).json()).graphs) {
+    if (g.slug === 'w1') continue;
+    const res = await fetch(`${api}/graph/api/graphs/${g.slug}`, { method: 'DELETE', headers: { origin: base, 'x-graph-notes': '1' } });
+    assert.ok(res.ok, `trashed ${g.slug} first`);
+  }
+  await page.reload();
+  await page.waitForSelector('.react-flow__node');
+  await page.getByRole('button', { name: 'Workflows (2)' }).click();
+  await rowOf(page, 'W1 · axes').getByRole('button', { name: 'Follow' }).click();
+  const directions = page.getByRole('complementary', { name: 'Directions: W1 · axes' });
+  await directions.getByText('Step 1 of 5').waitFor();
+  await page.keyboard.press('ArrowRight');
+  await directions.getByText('Step 2 of 5').waitFor();
+
+  await page.getByRole('button', GRAPH_MENU).click();
+  await page.getByRole('menuitem', { name: 'Move to trash…' }).click();
+  await page.getByRole('button', { name: 'Move to trash', exact: true }).click();
+  const notice = noticeOf(page);
+  await notice.getByText('Moved “W1 shape” to the trash.').waitFor();
+  await directions.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => {
+    const params = new URLSearchParams(location.search);
+    return !params.has('w') && !params.has('step');
+  });
+
+  await notice.getByRole('button', { name: 'Undo' }).click();
+  await notice.getByText('“W1 shape” is back.').waitFor();
+  await page.locator('.react-flow__node').first().waitFor();
+  await page.waitForTimeout(300);
+  assert.equal(await directions.count(), 0, 'the restored graph does not reopen the directions');
+  assert.deepEqual(followParams(page), { g: 'w1', w: null, step: null });
+  assert.deepEqual(errors, []);
+});
+
 test('a shared step of a graph that is not there opens no directions and leaves no w or step in the address', async (t) => {
   const { page, errors } = await openApp(t, { seed: W1_GRAPH, at: `/graph/?g=gone&w=${W1_ID}&step=2` });
   await page.waitForFunction(() => {
