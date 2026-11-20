@@ -72,12 +72,10 @@ export type Visible = { left: number; top: number; right: number; bottom: number
 export type Viewport = { x: number; y: number; zoom: number };
 
 /**
- * The part of a `width` x `height` canvas a step is framed into. The directions cover the right 344px
- * of a desktop's (at most half of it) and the bottom 60% of a phone's; minimized (`whole`), they cover
- * nothing, and the step gets the whole canvas.
+ * The part of a `width` x `height` canvas a step is framed into: the part the directions leave visible.
+ * They cover the right 344px of a desktop's (at most half of it) and the bottom 60% of a phone's.
  */
-export function visibleArea(width: number, height: number, phone: boolean, whole: boolean): Visible {
-  if (whole) return { left: 0, top: 0, right: width, bottom: height };
+export function visibleArea(width: number, height: number, phone: boolean): Visible {
   if (phone) return { left: 0, top: 0, right: width, bottom: height * 0.4 };
   return { left: 0, top: 0, right: Math.max(width - 344, width / 2), bottom: height };
 }

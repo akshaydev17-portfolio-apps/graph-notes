@@ -76,19 +76,10 @@ test('the view fits the current cards with as many lit cards as stay readable, n
   assert.equal(fitW1.others[3], l3, 'the card a link reaches further is offered last');
 });
 
-test('a step is framed beside the directions (right panel, bottom sheet), and in the whole canvas while they are minimized', () => {
-  assert.deepEqual(visibleArea(1440, 800, false, false), { left: 0, top: 0, right: 1096, bottom: 800 }, 'the panel covers the right 344px');
-  assert.deepEqual(visibleArea(500, 800, false, false), { left: 0, top: 0, right: 250, bottom: 800 }, 'never more than half');
-  assert.deepEqual(visibleArea(390, 600, true, false), { left: 0, top: 0, right: 390, bottom: 240 }, 'the sheet covers the bottom 60%');
-  assert.deepEqual(visibleArea(1440, 800, false, true), { left: 0, top: 0, right: 1440, bottom: 800 });
-  assert.deepEqual(visibleArea(390, 600, true, true), { left: 0, top: 0, right: 390, bottom: 600 });
-  // The same cards, a larger area: minimized, a phone's step is drawn larger, never past the zoom cap.
-  const card = (x: number, y: number) => ({ x, y, width: 260, height: 120 });
-  const fit = { current: [card(0, 0), card(0, 900)], others: [] };
-  const beside = stepViewport(fit, visibleArea(390, 600, true, false))!;
-  const whole = stepViewport(fit, visibleArea(390, 600, true, true))!;
-  assert.ok(whole.zoom > beside.zoom * 2, `${whole.zoom} vs ${beside.zoom}`);
-  assert.ok(stepViewport({ current: [card(0, 0)], others: [] }, visibleArea(1440, 800, false, true))!.zoom <= 1);
+test('a step is framed beside the directions: left of the right panel, above the bottom sheet', () => {
+  assert.deepEqual(visibleArea(1440, 800, false), { left: 0, top: 0, right: 1096, bottom: 800 }, 'the panel covers the right 344px');
+  assert.deepEqual(visibleArea(500, 800, false), { left: 0, top: 0, right: 250, bottom: 800 }, 'never more than half');
+  assert.deepEqual(visibleArea(390, 600, true), { left: 0, top: 0, right: 390, bottom: 240 }, 'the sheet covers the bottom 60%');
 });
 
 test('the directions are short lines with card codes: where it starts or comes from, next, later and at which step, and the ends', () => {

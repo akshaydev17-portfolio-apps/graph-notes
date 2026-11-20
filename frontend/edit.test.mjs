@@ -2474,52 +2474,61 @@ test('the directions minimize to ‹ › in the status line and back: the arrows
   assert.deepEqual(errors, []);
 });
 
-/** The current step's cards once the view has stopped moving: their boxes, and the canvas's. */
-async function settledStep(page) {
+/** The canvas's view (React Flow's pan and zoom) once it has stopped moving. */
+async function settledView(page) {
+  const viewport = page.locator('.react-flow__viewport');
   let last = null;
   for (let i = 0; i < 30; i++) {
-    const now = await page.locator('.react-flow__viewport').evaluate((el) => el.style.transform);
-    if (now === last) break;
+    const now = await viewport.evaluate((el) => el.style.transform);
+    if (now === last) return now;
     last = now;
     await page.waitForTimeout(150);
   }
-  return page.evaluate(() => ({
+  return last;
+}
+const scaleOf = (transform) => Number(/scale\(([^)]+)\)/.exec(transform)[1]);
+
+test('on a phone, minimizing and expanding never move the view, so the reader\'s own zoom is kept; minimized, a step is framed as with the directions open', async (t) => {
+  const { page, errors } = await openApp(t, { phone: true, seed: W1_GRAPH, at: `/graph/?g=w1&w=${W1_ID}&step=2` });
+  const directions = page.getByRole('complementary', { name: 'Directions: W1 · axes' });
+  const minimize = directions.getByRole('button', { name: 'Minimize directions' });
+  const { mini, next, expand } = miniOf(page);
+  await directions.getByText('Step 2 of 5').waitFor();
+  const framed = await settledView(page);
+  const canvas = await page.locator('.react-flow').boundingBox();
+  await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + canvas.height * 0.2);
+  await page.mouse.wheel(0, -400);
+  const zoomed = await settledView(page);
+  assert.notEqual(zoomed, framed, 'the reader zooms in to read a card');
+
+  await minimize.tap();
+  await mini.waitFor();
+  assert.equal(await settledView(page), zoomed, 'minimizing keeps the reader\'s zoom');
+  await expand.tap();
+  await directions.getByText('Step 2 of 5').waitFor();
+  assert.equal(await settledView(page), zoomed, 'expanding keeps it too');
+
+  await page.keyboard.press('ArrowRight');
+  await directions.getByText('Step 3 of 5').waitFor();
+  const open3 = await settledView(page);
+  assert.notEqual(open3, zoomed, 'a new step moves the view to its cards');
+  await page.keyboard.press('ArrowLeft');
+  await directions.getByText('Step 2 of 5').waitFor();
+  await settledView(page);
+  await minimize.tap();
+  await mini.waitFor();
+  await next.tap();
+  await page.waitForFunction(() => new URLSearchParams(location.search).get('step') === '3');
+  assert.equal(scaleOf(await settledView(page)), scaleOf(open3), 'minimized, step 3 is drawn at the zoom it has with the directions open');
+  const step3 = await page.evaluate(() => ({
     canvas: document.querySelector('.react-flow').getBoundingClientRect().toJSON(),
     cards: [...document.querySelectorAll('.react-flow__node.wf-current .note')].map((n) => n.getBoundingClientRect().toJSON()),
   }));
-}
-
-test('minimized, a step is framed in the whole canvas, its cards drawn larger on a phone; expanded, beside the sheet again', async (t) => {
-  const { page, errors } = await openApp(t, { phone: true, seed: W1_GRAPH, at: `/graph/?g=w1&w=${W1_ID}&step=4` });
-  const directions = page.getByRole('complementary', { name: 'Directions: W1 · axes' });
-  await directions.getByText('Step 4 of 5').waitFor();
-  const beside = await settledStep(page);
-  const sheetTop = (await directions.boundingBox()).y;
-  assert.equal(beside.cards.length, 3);
-  for (const c of beside.cards) assert.ok(c.bottom <= sheetTop + 1, `beside the sheet, every current card is above it (${JSON.stringify({ c, sheetTop })})`);
-
-  await directions.getByRole('button', { name: 'Minimize directions' }).tap();
-  await miniOf(page).mini.waitFor();
-  const whole = await settledStep(page);
-  assert.equal(whole.cards.length, 3);
-  assert.ok(whole.cards[0].width > beside.cards[0].width * 1.5, `the step's cards are drawn larger (${beside.cards[0].width} → ${whole.cards[0].width})`);
-  for (const c of whole.cards) {
-    assert.ok(c.left >= whole.canvas.left - 1 && c.right <= whole.canvas.right + 1 && c.top >= whole.canvas.top - 1 && c.bottom <= whole.canvas.bottom + 1,
-      `every current card is inside the canvas (${JSON.stringify({ c, canvas: whole.canvas })})`);
+  assert.equal(step3.cards.length, 2);
+  for (const c of step3.cards) {
+    assert.ok(c.top >= step3.canvas.top - 1 && c.bottom <= step3.canvas.top + step3.canvas.height * 0.4 + 1,
+      `framed above where the sheet sits, as with the directions open (${JSON.stringify({ c, canvas: step3.canvas })})`);
   }
-
-  await miniOf(page).next.tap();
-  await page.waitForFunction(() => new URLSearchParams(location.search).get('step') === '5');
-  const step5 = await settledStep(page);
-  assert.equal(step5.cards.length, 2);
-  for (const c of step5.cards) assert.ok(c.bottom <= step5.canvas.bottom + 1 && c.top >= step5.canvas.top - 1, 'each step is framed in the whole canvas while minimized');
-  assert.ok(step5.cards.some((c) => c.bottom > step5.canvas.top + (step5.canvas.height * 0.4)), 'below where the sheet would start');
-
-  await miniOf(page).expand.tap();
-  await directions.getByText('Step 5 of 5').waitFor();
-  const back = await settledStep(page);
-  const top = (await directions.boundingBox()).y;
-  for (const c of back.cards) assert.ok(c.bottom <= top + 1, `expanded, the step is framed beside the sheet again (${JSON.stringify({ c, top })})`);
   assert.deepEqual(errors, []);
 });
 

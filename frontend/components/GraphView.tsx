@@ -433,24 +433,22 @@ function ZoomVariable() {
   return null;
 }
 
-/** Moves the view to a followed step's cards whenever the step (`fit.key`) changes, or the directions are minimized or expanded (`fit.whole`). */
-function FollowFit({ fit }: { fit: { key: string; rects: StepFit; whole?: boolean } | null }) {
+/** Moves the view to a followed step's cards whenever the step (`fit.key`) changes. */
+function FollowFit({ fit }: { fit: { key: string; rects: StepFit } | null }) {
   const flow = useReactFlow();
   // Not before React Flow has measured the cards: its own first fit of the whole graph would undo this one.
   const ready = useNodesInitialized();
   const fitted = useRef<string | null>(null);
   useEffect(() => {
     const pane = document.querySelector('.react-flow')?.getBoundingClientRect();
-    const key = fit && `${fit.key}${fit.whole ? ':whole' : ''}`;
     if (!fit) fitted.current = null;
-    if (!fit || !pane || !ready || fitted.current === key) return;
-    fitted.current = key;
-    // Beside the directions' panel or sheet; minimized, in the whole canvas.
-    const viewport = stepViewport(fit.rects, visibleArea(pane.width, pane.height, window.matchMedia('(max-width: 640px)').matches, fit.whole ?? false));
+    if (!fit || !pane || !ready || fitted.current === fit.key) return;
+    fitted.current = fit.key;
+    const viewport = stepViewport(fit.rects, visibleArea(pane.width, pane.height, window.matchMedia('(max-width: 640px)').matches));
     // A frame later, so the first fit of a graph that has just loaded is done first.
     if (viewport) requestAnimationFrame(() => void flow.setViewport(viewport, { duration: 400 }));
     // Only a new step moves the view, not every edit of the graph.
-  }, [fit?.key, fit?.whole, ready, flow]);
+  }, [fit?.key, ready, flow]);
   return null;
 }
 
@@ -521,8 +519,8 @@ export function GraphView(props: {
   onDropFiles?: (files: File[], target: { note: string | null; at: { x: number; y: number } }) => void;
   /** Following a workflow: how each card and link looks at the step. */
   follow?: { look: FollowLook } | null;
-  /** Where to move the view each time `key` (or `whole`) changes: a followed step's cards, or the route being built; `whole` frames them in the whole canvas, not beside the directions. */
-  fit?: { key: string; rects: StepFit; whole?: boolean } | null;
+  /** Where to move the view each time `key` changes: a followed step's cards, or the route being built. */
+  fit?: { key: string; rects: StepFit } | null;
   /** Building a workflow (Edit mode): its steps, the links that could be added, and whether a click picks the start card. */
   routeEdit?: RouteLook | null;
   /** A card clicked while following (or picking a workflow's start). */

@@ -156,8 +156,6 @@ export function PublicGallery() {
     const rectOf = (id: string) => (hidden.has(id) ? null : drawn.nodes.find((n) => n.id === id) ?? null);
     return { look: followLook(followed, followView, doc), key: `${followed.workflow.id}:${followView.index}`, rects: stepFits(followView, rectOf) };
   }, [followed, followView, doc, drawn, hidden]);
-  // Minimized, the directions cover nothing: the step is framed in the whole canvas.
-  const fitProp = useMemo(() => followProp && { key: followProp.key, rects: followProp.rects, whole: minimized }, [followProp, minimized]);
   useEffect(() => {
     if (follow && drawn && !followed?.followable) closeFollow();
   }, [follow, drawn, followed, closeFollow]);
@@ -282,7 +280,7 @@ export function PublicGallery() {
               onDelete={nothing}
               onAddNote={nothing}
               follow={followProp}
-              fit={fitProp}
+              fit={followProp}
               onRouteCard={onRouteCard}
             />
           </ReactFlowProvider>
