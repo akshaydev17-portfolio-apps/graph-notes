@@ -2435,6 +2435,41 @@ async function assertArrowsPlaced(page, { phone, level }) {
   assert.equal(layout.scrollWidth, layout.width, 'no sideways scroll');
 }
 
+/**
+ * A disabled arrow greys out without letting the canvas under it show through: the pill and everything around it
+ * are fully opaque on the card colour, and only its ink and border turn grey (the muted ink, the border colour).
+ */
+async function assertDisabledArrowLook(button) {
+  const look = await button.evaluate((el) => {
+    const pill = el.querySelector('.wf-mini-pill');
+    const resolve = (prop, value) => {
+      const probe = document.createElement('span');
+      probe.style[prop] = value;
+      document.body.append(probe);
+      const out = getComputedStyle(probe)[prop];
+      probe.remove();
+      return out;
+    };
+    const opacities = [];
+    for (let at = pill; at && at !== document.body; at = at.parentElement) opacities.push(getComputedStyle(at).opacity);
+    const style = getComputedStyle(pill);
+    return {
+      opacities,
+      background: style.backgroundColor,
+      color: style.color,
+      border: style.borderTopColor,
+      card: resolve('backgroundColor', 'var(--card)'),
+      muted: resolve('color', 'var(--muted)'),
+      line: resolve('borderTopColor', 'var(--border)'),
+    };
+  });
+  assert.ok(look.opacities.every((o) => o === '1'), `a disabled arrow is not see-through (${JSON.stringify(look.opacities)})`);
+  assert.equal(look.background, look.card, 'a disabled arrow keeps the card colour behind its ink');
+  assert.match(look.background, /^rgb\(/, `an opaque background, not ${look.background}`);
+  assert.equal(look.color, look.muted, 'a disabled arrow\'s ink is the muted grey');
+  assert.equal(look.border, look.line, 'a disabled arrow\'s border is the border colour');
+}
+
 test('the directions minimize to ‹ › level with the status line and back: the arrows and ← → step as Previous and Next do, the ends are disabled, and neither the address, the history nor the canvas changes', async (t) => {
   const { page, errors } = await openApp(t, { seed: W1_GRAPH, at: '/graph/?g=w1' });
   await page.getByRole('button', { name: 'Workflows (2)' }).click();
@@ -2477,8 +2512,7 @@ test('the directions minimize to ‹ › level with the status line and back: th
   await page.waitForFunction(() => new URLSearchParams(location.search).get('step') === '1');
   assert.equal(await prev.isDisabled(), true, 'nothing before the first step');
   assert.equal(await next.isDisabled(), false);
-  const look = await prev.locator('.wf-mini-pill').evaluate((el) => getComputedStyle(el).opacity);
-  assert.equal(look, '0.6', 'a disabled arrow greys out');
+  await assertDisabledArrowLook(prev);
   assert.equal((await historyOf(page)).length, before.length, 'stepping adds no history entry');
   assert.equal(await mini.count(), 1, 'still minimized after stepping');
 
@@ -2587,6 +2621,7 @@ test('on a phone, signed out, a public graph\'s directions minimize to 44px ‹ 
   await prev.tap();
   await page.waitForFunction(() => new URLSearchParams(location.search).get('step') === '1');
   assert.equal(await prev.isDisabled(), true);
+  await assertDisabledArrowLook(prev);
   assert.equal(await page.getByRole('link', { name: 'Sign in' }).getAttribute('href'), `/graph/signin?g=w1&w=${W1_ID}&step=1`, 'Sign in comes back to the step');
   await expand.tap();
   await directions.getByText('Step 1 of 5').waitFor();
