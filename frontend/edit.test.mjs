@@ -2314,8 +2314,9 @@ test('following a workflow walks one depth level per step with Next, Previous an
     if (zoom) {
       await page.locator('.react-flow__controls-zoomout').click();
       await page.locator('.react-flow__controls-zoomout').click();
-      await page.waitForTimeout(400);
     }
+    // Measured once the view stops: it glides to each new step, and a card read mid-glide is not where its pill was read.
+    await settledView(page);
     for (const code of ['P4', 'L3', 'P13']) {
       const card = page.locator(`.react-flow__node[data-id="${cardId(code)}"]`);
       const [note, pill, step] = await Promise.all(['.note', '.wf-pill', '.wf-step'].map((sel) => card.locator(sel).boundingBox()));
