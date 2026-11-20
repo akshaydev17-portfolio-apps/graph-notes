@@ -2474,6 +2474,55 @@ test('the directions minimize to ‹ › in the status line and back: the arrows
   assert.deepEqual(errors, []);
 });
 
+/** The current step's cards once the view has stopped moving: their boxes, and the canvas's. */
+async function settledStep(page) {
+  let last = null;
+  for (let i = 0; i < 30; i++) {
+    const now = await page.locator('.react-flow__viewport').evaluate((el) => el.style.transform);
+    if (now === last) break;
+    last = now;
+    await page.waitForTimeout(150);
+  }
+  return page.evaluate(() => ({
+    canvas: document.querySelector('.react-flow').getBoundingClientRect().toJSON(),
+    cards: [...document.querySelectorAll('.react-flow__node.wf-current .note')].map((n) => n.getBoundingClientRect().toJSON()),
+  }));
+}
+
+test('minimized, a step is framed in the whole canvas, its cards drawn larger on a phone; expanded, beside the sheet again', async (t) => {
+  const { page, errors } = await openApp(t, { phone: true, seed: W1_GRAPH, at: `/graph/?g=w1&w=${W1_ID}&step=4` });
+  const directions = page.getByRole('complementary', { name: 'Directions: W1 · axes' });
+  await directions.getByText('Step 4 of 5').waitFor();
+  const beside = await settledStep(page);
+  const sheetTop = (await directions.boundingBox()).y;
+  assert.equal(beside.cards.length, 3);
+  for (const c of beside.cards) assert.ok(c.bottom <= sheetTop + 1, `beside the sheet, every current card is above it (${JSON.stringify({ c, sheetTop })})`);
+
+  await directions.getByRole('button', { name: 'Minimize directions' }).tap();
+  await miniOf(page).mini.waitFor();
+  const whole = await settledStep(page);
+  assert.equal(whole.cards.length, 3);
+  assert.ok(whole.cards[0].width > beside.cards[0].width * 1.5, `the step's cards are drawn larger (${beside.cards[0].width} → ${whole.cards[0].width})`);
+  for (const c of whole.cards) {
+    assert.ok(c.left >= whole.canvas.left - 1 && c.right <= whole.canvas.right + 1 && c.top >= whole.canvas.top - 1 && c.bottom <= whole.canvas.bottom + 1,
+      `every current card is inside the canvas (${JSON.stringify({ c, canvas: whole.canvas })})`);
+  }
+
+  await miniOf(page).next.tap();
+  await page.waitForFunction(() => new URLSearchParams(location.search).get('step') === '5');
+  const step5 = await settledStep(page);
+  assert.equal(step5.cards.length, 2);
+  for (const c of step5.cards) assert.ok(c.bottom <= step5.canvas.bottom + 1 && c.top >= step5.canvas.top - 1, 'each step is framed in the whole canvas while minimized');
+  assert.ok(step5.cards.some((c) => c.bottom > step5.canvas.top + (step5.canvas.height * 0.4)), 'below where the sheet would start');
+
+  await miniOf(page).expand.tap();
+  await directions.getByText('Step 5 of 5').waitFor();
+  const back = await settledStep(page);
+  const top = (await directions.boundingBox()).y;
+  for (const c of back.cards) assert.ok(c.bottom <= top + 1, `expanded, the step is framed beside the sheet again (${JSON.stringify({ c, top })})`);
+  assert.deepEqual(errors, []);
+});
+
 test('on a phone, signed out, a public graph\'s directions minimize to 44px ‹ › at the right of the status line; they step, and Back leaves Follow', async (t) => {
   const { page, errors } = await openApp(t, { phone: true, signedOut: true, seed: { w1: { ...W1_GRAPH.w1, public: true } }, at: `/graph/?g=w1&w=${W1_ID}&step=2` });
   const directions = page.getByRole('complementary', { name: 'Directions: W1 · axes' });

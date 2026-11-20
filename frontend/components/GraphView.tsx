@@ -71,7 +71,7 @@ import remarkGfm from 'remark-gfm';
 import { CARD_MARKDOWN } from '@/components/ImageViewer';
 
 import { insideGroup, type CanvasDoc } from '@/lib/canvas';
-import { stepViewport, type FollowLook, type RouteLook, type StepFit, type Visible } from '@/lib/follow';
+import { stepViewport, visibleArea, type FollowLook, type RouteLook, type StepFit } from '@/lib/follow';
 import { mergeNodes, sameSelection, selectionAfter, type Selection } from '@/lib/flow';
 import {
   COLLAPSED_HEIGHT,
@@ -420,12 +420,6 @@ function FocusCluster({ graph, focus, hidden }: { graph: Graph; focus: { name: s
   return null;
 }
 
-/** The part of the canvas a side panel (desktop) or a bottom sheet (phone) leaves visible, in pane pixels. */
-function visibleBesidePanel(pane: DOMRect): Visible {
-  if (window.matchMedia('(max-width: 640px)').matches) return { left: 0, top: 0, right: pane.width, bottom: pane.height * 0.4 };
-  return { left: 0, top: 0, right: Math.max(pane.width - 344, pane.width / 2), bottom: pane.height };
-}
-
 /**
  * The zoom as a CSS variable on the canvas (`--flow-zoom`), so a workflow's step numbers, words and
  * ＋/− marks can stay a readable size when the view zooms out to show a wide step (globals.css).
@@ -439,22 +433,24 @@ function ZoomVariable() {
   return null;
 }
 
-/** Moves the view to a followed step's cards whenever the step (`fit.key`) changes. */
-function FollowFit({ fit }: { fit: { key: string; rects: StepFit } | null }) {
+/** Moves the view to a followed step's cards whenever the step (`fit.key`) changes, or the directions are minimized or expanded (`fit.whole`). */
+function FollowFit({ fit }: { fit: { key: string; rects: StepFit; whole?: boolean } | null }) {
   const flow = useReactFlow();
   // Not before React Flow has measured the cards: its own first fit of the whole graph would undo this one.
   const ready = useNodesInitialized();
   const fitted = useRef<string | null>(null);
   useEffect(() => {
     const pane = document.querySelector('.react-flow')?.getBoundingClientRect();
+    const key = fit && `${fit.key}${fit.whole ? ':whole' : ''}`;
     if (!fit) fitted.current = null;
-    if (!fit || !pane || !ready || fitted.current === fit.key) return;
-    fitted.current = fit.key;
-    const viewport = stepViewport(fit.rects, visibleBesidePanel(pane));
+    if (!fit || !pane || !ready || fitted.current === key) return;
+    fitted.current = key;
+    // Beside the directions' panel or sheet; minimized, in the whole canvas.
+    const viewport = stepViewport(fit.rects, visibleArea(pane.width, pane.height, window.matchMedia('(max-width: 640px)').matches, fit.whole ?? false));
     // A frame later, so the first fit of a graph that has just loaded is done first.
     if (viewport) requestAnimationFrame(() => void flow.setViewport(viewport, { duration: 400 }));
     // Only a new step moves the view, not every edit of the graph.
-  }, [fit?.key, ready, flow]);
+  }, [fit?.key, fit?.whole, ready, flow]);
   return null;
 }
 
@@ -525,8 +521,8 @@ export function GraphView(props: {
   onDropFiles?: (files: File[], target: { note: string | null; at: { x: number; y: number } }) => void;
   /** Following a workflow: how each card and link looks at the step. */
   follow?: { look: FollowLook } | null;
-  /** Where to move the view each time `key` changes: a followed step's cards, or the route being built. */
-  fit?: { key: string; rects: StepFit } | null;
+  /** Where to move the view each time `key` (or `whole`) changes: a followed step's cards, or the route being built; `whole` frames them in the whole canvas, not beside the directions. */
+  fit?: { key: string; rects: StepFit; whole?: boolean } | null;
   /** Building a workflow (Edit mode): its steps, the links that could be added, and whether a click picks the start card. */
   routeEdit?: RouteLook | null;
   /** A card clicked while following (or picking a workflow's start). */

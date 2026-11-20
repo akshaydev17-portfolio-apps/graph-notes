@@ -102,8 +102,9 @@ the Obsidian download all carry workflows with the rest of the graph.
   card on the route to go to its step, or a card's note sheet: **In workflows · Follow from here**.
 - **Minimized**: **–** beside the directions' × hides them and leaves only **‹ step ›** at the right of
   the status line, beside Public and Offline ready, so the whole canvas shows the graph (on a phone
-  as on a desktop). ‹ and › (and ← →) step as Previous and Next do; the step between them ("2/5")
-  opens the directions again. Minimizing changes neither the address nor the history, so Back still
+  as on a desktop), and each step is framed in the whole canvas rather than beside the directions,
+  so a phone draws its cards larger. ‹ and › (and ← →) step as Previous and Next do; the step between
+  them ("2/5") opens the directions again, framed beside them as before. Minimizing changes neither the address nor the history, so Back still
   closes Follow; Follow opens in full each time, and after a reload.
 - **The step is in the address** (`?g=<slug>&w=<workflow>&step=<n>`), so a step can be shared.
   Opening the directions adds one entry to the tab's history, so Back closes them and stays on the
