@@ -3,6 +3,9 @@ import { IBM_Plex_Mono, Newsreader } from 'next/font/google';
 // The shared theme (boot script, tokens, picker) is not bundled: site-shell
 // adds it to every page's <head> at the edge (worker.js). globals.css aliases
 // the app's names onto the shared tokens and carries the Classic Light fallback.
+// KaTeX's own stylesheet and fonts, served from this app's origin (and precached), for the math in notes
+// (lib/markdown.ts). Before globals.css so its few overrides there win.
+import 'katex/dist/katex.min.css';
 import './globals.css';
 
 // Downloaded at build time and self-hosted under /graph/_next/static/media/, so the

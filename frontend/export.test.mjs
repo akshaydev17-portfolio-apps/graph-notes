@@ -140,6 +140,25 @@ for (const [family, variable] of [['IBM Plex Mono', '--font-plex-mono'], ['Newsr
   });
 }
 
+// Math (lib/markdown.ts): KaTeX's stylesheet and fonts come from this origin, woff2 only (the woff and ttf
+// fallbacks are dropped by scripts/katex-woff2-only-loader.cjs), every one precached so a formula draws offline.
+test('KaTeX is self-hosted as woff2 only, every font file exists and is precached, and no CDN is named', () => {
+  const css = readdirSync(cssDir).map((f) => readFileSync(new URL(f, cssDir), 'utf8')).join('\n');
+  const faces = [...css.matchAll(/@font-face\s*\{[^}]*\}/g)].map((m) => m[0]).filter((f) => f.includes('KaTeX_'));
+  assert.ok(faces.length >= 10, `only ${faces.length} KaTeX @font-face rules in the exported CSS`);
+  const srcs = faces.flatMap((f) => [...f.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/g)].map((m) => m[1]));
+  assert.equal(srcs.length, faces.length, 'each KaTeX @font-face should name exactly one file');
+  const { urls } = precacheList(fileURLToPath(out));
+  for (const src of srcs) {
+    assert.match(src, /^\/graph\/_next\/static\/media\/KaTeX_[A-Za-z0-9-]+\.[0-9a-f]+\.woff2$/, `not a self-hosted woff2: ${src}`);
+    assert.ok(existsSync(new URL(src.slice('/graph/'.length), out)), `${src} missing from the export`);
+    assert.ok(urls.includes(src), `${src} is not precached`);
+  }
+  assert.deepEqual(urls.filter((u) => /KaTeX_.*\.(woff|ttf)$/.test(u)), []);
+  assert.match(css, /\.katex-display\s*\{/);
+  assert.doesNotMatch(css, /cdn\.jsdelivr|cdnjs|unpkg/);
+});
+
 // The old public address (/graph/public) opens signed out today and shows the public
 // gallery there until /graph does (docs/adr/0002-signed-out-graph-is-the-public-gallery.md),
 // so it must stand on its own: themed by site-shell like the app page, with the plain

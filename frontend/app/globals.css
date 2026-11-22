@@ -140,6 +140,15 @@ a.badge.public:hover { background: color-mix(in srgb, var(--accent) 8%, var(--ca
 .hljs-title, .hljs-section, .hljs-deletion { color: var(--danger); }
 .hljs-emphasis { font-style: italic; }
 .hljs-strong { font-weight: 700; }
+/* Math ($...$ and $$...$$, drawn by KaTeX: lib/markdown.ts), in cards and the note sheet alike. KaTeX's own stylesheet
+   (imported in layout.tsx) sets no colour, so the formula takes the note's text colour and follows every theme; an
+   unreadable formula is drawn in --danger by KaTeX's errorColor. Its 1.21em default reads large beside 13px card
+   text, so it is trimmed to sit with the words, on their baseline (KaTeX aligns it with a strut), and a tall formula
+   (a fraction, a sum) keeps KaTeX's own 1.2 line height so it does not push the lines of its paragraph apart.
+   A display formula wider than its card or the sheet scrolls sideways inside its own box (as fenced code does)
+   and never widens the page; a card, as ever, clips what runs below its height (and fades it). */
+.note .katex, .sheet-body .katex { font-size: 1.05em; overflow-wrap: normal; }
+.note .katex-display, .sheet-body .katex-display { margin: 4px 0; padding: 2px 0; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
 .note summary, .sheet-body summary { cursor: pointer; }
 .note summary:focus-visible, .sheet-body summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 /* A Markdown image is never wider than its card or the note sheet: it shrinks to fit, keeping its shape, and
