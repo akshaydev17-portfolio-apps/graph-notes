@@ -172,7 +172,8 @@ selected note (**Add to note**, in Edit mode) or **Delete…** it.
 - **On a card.** A card shows a picture with a Markdown line in its text,
   `![whiteboard.jpg](attachments/<graph slug>/img_<16 hex>.jpg)`, the same kind of line any web
   image uses; the canvas format does not change. It fits the card's width, is cut off at its
-  height, and the note sheet shows it whole. Uploading from a card (drop, paste, ＋ Upload…) is a
+  height (as any text taller than its card is, the card's foot fading to show there is more), and
+  the note sheet shows it whole. Uploading from a card (drop, paste, ＋ Upload…) is a
   shortcut into the library: the line goes in once the upload has succeeded, at the caret if it was
   in the text, else under the note's first line. An **empty note takes the picture's shape** (its
   width kept, its height to fit, at most 600 px); a note with text keeps its size. That is one undo

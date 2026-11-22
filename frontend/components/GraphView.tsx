@@ -64,12 +64,13 @@ import {
   type NodeSelectionChange,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
 import { CARD_MARKDOWN } from '@/components/ImageViewer';
 
+import { hasMoreBelow } from '@/lib/cardFade';
 import { insideGroup, type CanvasDoc } from '@/lib/canvas';
 import { stepViewport, visibleArea, type FollowLook, type RouteLook, type StepFit } from '@/lib/follow';
 import { mergeNodes, sameSelection, selectionAfter, type Selection } from '@/lib/flow';
@@ -145,7 +146,6 @@ function CardPicture({ state, empty }: { state: CardState; empty: boolean }) {
   const percent = Math.round((state.progress ?? 0) * 100);
   return (
     <>
-      {empty && state.preview && <img className="card-upload-preview" src={state.preview} alt="" />}
       <div className="card-status uploading">
         {!empty && state.preview && <img className="card-status-thumb" src={state.preview} alt="" />}
         <span className="card-status-what">
@@ -157,6 +157,36 @@ function CardPicture({ state, empty }: { state: CardState; empty: boolean }) {
       </div>
     </>
   );
+}
+
+/** An empty note's upload preview fills the note itself, so it is part of the text that can run past the card. */
+function CardPreview({ state, empty }: { state: CardState; empty: boolean }) {
+  if (state.error || state.copying || !empty || !state.preview) return null;
+  return <img className="card-upload-preview" src={state.preview} alt="" />;
+}
+
+/**
+ * Whether the card's text runs past its height, kept current: measured when the card is laid out, then
+ * again whenever the card (resized) or its text (edited, a picture or font arriving) changes size. The
+ * observer fires on those changes only, so a canvas of many cards does no work per frame; zooming scales
+ * the whole canvas and changes neither height. Nothing here depends on being signed in.
+ */
+function useMoreBelow() {
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const textRef = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState(false);
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    const text = textRef.current;
+    if (!body || !text) return;
+    const measure = () => setMore(hasMoreBelow(text.offsetTop - body.offsetTop + text.offsetHeight, body.clientHeight));
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(body);
+    watch.observe(text);
+    return () => watch.disconnect();
+  }, []);
+  return { bodyRef, textRef, more };
 }
 
 function NoteNode({ id, data, selected }: NodeProps<Node<NoteData>>) {
@@ -174,6 +204,7 @@ function NoteNode({ id, data, selected }: NodeProps<Node<NoteData>>) {
     );
   const empty = n.type === 'text' && !(n.text ?? '').trim();
   const mark = data.mark;
+  const { bodyRef, textRef, more } = useMoreBelow();
   return (
     <>
     {mark?.step != null && <span className={`wf-step ${mark.role}`} aria-hidden="true">{mark.step}</span>}
@@ -193,15 +224,20 @@ function NoteNode({ id, data, selected }: NodeProps<Node<NoteData>>) {
           : `color-mix(in srgb, ${n.color ? `color-mix(in srgb, ${accent} 10%, var(--card))` : 'var(--card)'} 80%, transparent)`,
       } as CSSProperties}
     >
+      <div ref={bodyRef} className={`note-body${more ? ' more' : ''}`}>
+        <div ref={textRef}>
+          {body}
+          {data.editing && empty && !state && (
+            <p className="note-placeholder">
+              Empty note
+              <span className="note-placeholder-hint">Drop or paste an image</span>
+            </p>
+          )}
+          {state && <CardPreview state={state} empty={empty} />}
+        </div>
+      </div>
       <Resizer id={id} data={data} selected={selected} />
       <SideHandles editing={data.editing} />
-      {body}
-      {data.editing && empty && !state && (
-        <p className="note-placeholder">
-          Empty note
-          <span className="note-placeholder-hint">Drop or paste an image</span>
-        </p>
-      )}
       {state && <CardPicture state={state} empty={empty} />}
       {data.dropTarget && <span className="drop-label">Drop to add to this note</span>}
     </div>
