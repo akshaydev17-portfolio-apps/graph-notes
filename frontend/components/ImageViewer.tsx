@@ -22,13 +22,13 @@
  * "Not in this graph's images" (a path naming another graph). The card on the canvas draws its
  * pictures the same way (CardPicture).
  */
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import Markdown, { type Components } from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 
 import { API_BASE } from '@/lib/graphData';
 import { resolveImage } from '@/lib/images';
+import { MARKDOWN_OPTIONS } from '@/lib/markdown';
 import { forgetOfflineImage } from '@/lib/offlineImages';
 import { fittedView, panBy, pinch, wheelFactor, zoomAt, type Point, type Size, type View } from '@/lib/imageView';
 
@@ -97,7 +97,7 @@ export function useFullView(): { show: (img: HTMLImageElement) => void; viewer: 
 }
 
 /** A note's Markdown, as the note sheet shows it, with each picture opening full size. */
-export function NoteMarkdown({ text }: { text: string }) {
+export const NoteMarkdown = memo(function NoteMarkdown({ text }: { text: string }) {
   const { show, viewer } = useFullView();
   // One stable component, so a re-render never reloads the pictures.
   const components = useMemo<Components>(
@@ -113,13 +113,13 @@ export function NoteMarkdown({ text }: { text: string }) {
   );
   return (
     <>
-      <Markdown remarkPlugins={[remarkGfm]} components={components}>
+      <Markdown {...MARKDOWN_OPTIONS} components={components}>
         {text}
       </Markdown>
       {viewer}
     </>
   );
-}
+});
 
 /** Whether what is drawn sits inside a link in the note. */
 const InLink = createContext(false);

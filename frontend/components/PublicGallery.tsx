@@ -24,6 +24,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { VisibilityIcon } from '@/components/EditToolbar';
 import { GraphView, type Selection } from '@/components/GraphView';
 import { ImageSource, NoteMarkdown } from '@/components/ImageViewer';
+import { NoteSheet, useNoteDock } from '@/components/NoteSheet';
 import { Directions, FollowArrows, NoteWorkflowRows, useFollow, useMinimized, WorkflowsChip, WorkflowsPanel } from '@/components/Workflows';
 import { followLook, membership, routesOf, stepFits } from '@/lib/follow';
 import { clustersByNode, hiddenNodeIds, noteTitle, type GraphSummary } from '@/lib/graph';
@@ -89,6 +90,7 @@ export function PublicGallery() {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [openNote, setOpenNote] = useState<string | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
+  const noteDock = useNoteDock();
 
   useEffect(() => {
     setSlug(wantedSlug());
@@ -223,6 +225,7 @@ export function PublicGallery() {
         </div>
       )}
 
+      <div className="workspace">
       <div className="canvas">
         {!slug && (
           <section className="public-list" aria-label="Public graphs">
@@ -307,33 +310,29 @@ export function PublicGallery() {
       </div>
 
       {note && (
-        <section className="sheet" role="dialog" aria-label="Note">
-          <button className="sheet-close" onClick={() => setOpenNote(null)} aria-label="Close">
-            ×
-          </button>
-          <div className="sheet-body">
-            {note.type === 'text' ? <NoteMarkdown text={note.text ?? ''} /> : <p>{note.file ?? note.url}</p>}
-            {(memberships.get(note.id) ?? []).length > 0 && (
-              <p className="tags">
-                {(memberships.get(note.id) ?? []).map((t) => (
-                  <span key={t} className="tag">
-                    #{t}
-                  </span>
-                ))}
-              </p>
-            )}
-            <NoteWorkflowRows
-              tags={note.workflowTags}
-              entries={inWorkflows.cards.get(note.id) ?? []}
-              routes={routes}
-              onFollow={(id, step) => {
-                setOpenNote(null);
-                startFollowing(id, step);
-              }}
-            />
-          </div>
-        </section>
+        <NoteSheet dock={noteDock} onClose={() => setOpenNote(null)}>
+          {note.type === 'text' ? <NoteMarkdown text={note.text ?? ''} /> : <p>{note.file ?? note.url}</p>}
+          {(memberships.get(note.id) ?? []).length > 0 && (
+            <p className="tags">
+              {(memberships.get(note.id) ?? []).map((t) => (
+                <span key={t} className="tag">
+                  #{t}
+                </span>
+              ))}
+            </p>
+          )}
+          <NoteWorkflowRows
+            tags={note.workflowTags}
+            entries={inWorkflows.cards.get(note.id) ?? []}
+            routes={routes}
+            onFollow={(id, step) => {
+              setOpenNote(null);
+              startFollowing(id, step);
+            }}
+          />
+        </NoteSheet>
       )}
+      </div>
     </div>
     </ImageSource.Provider>
   );

@@ -473,12 +473,12 @@ const ARROWS_GAP = 6;
 function placeArrows(group: HTMLElement) {
   const canvas = group.closest('.canvas');
   if (!canvas) return;
-  const before = canvas.previousElementSibling;
+  const before = canvas.closest('.workspace')?.previousElementSibling; // the status line sits above the row of canvas and note
   const status = before?.classList.contains('status') ? before : null;
   const frame = canvas.getBoundingClientRect();
   const { width, height } = group.getBoundingClientRect();
   const reach = Math.max(height, ...[...group.children].map((b) => b.getBoundingClientRect().height));
-  const end = status ? status.getBoundingClientRect().right - parseFloat(getComputedStyle(status).paddingRight) : frame.right - 16;
+  const end = Math.min(frame.right - 16, status ? status.getBoundingClientRect().right - parseFloat(getComputedStyle(status).paddingRight) : Infinity);
   const toolbar = canvas.querySelector('.edit-toolbar')?.getBoundingClientRect();
   const taken = [...(status?.children ?? [])].map((b) => b.getBoundingClientRect()).concat(toolbar ?? []);
   const clearAt = (mid: number) =>

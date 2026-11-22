@@ -66,7 +66,6 @@ import {
 import '@xyflow/react/dist/style.css';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent } from 'react';
 import Markdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 
 import { CARD_MARKDOWN } from '@/components/ImageViewer';
 
@@ -74,6 +73,8 @@ import { hasMoreBelow } from '@/lib/cardFade';
 import { insideGroup, type CanvasDoc } from '@/lib/canvas';
 import { stepViewport, visibleArea, type FollowLook, type RouteLook, type StepFit } from '@/lib/follow';
 import { mergeNodes, sameSelection, selectionAfter, type Selection } from '@/lib/flow';
+import { MARKDOWN_OPTIONS } from '@/lib/markdown';
+import { keepSpaceOnSummaries } from '@/lib/summarySpace';
 import {
   COLLAPSED_HEIGHT,
   borderStyle,
@@ -189,6 +190,16 @@ function useMoreBelow() {
   return { bodyRef, textRef, more };
 }
 
+/**
+ * A click, tap, or Enter or Space, on a section's summary (a `<details>` in the note) only opens or closes
+ * that section: it stops here, so the card is not clicked and the note does not open. The browser still
+ * does what a summary does; a click anywhere else on the card goes on to open the note. While editing, a
+ * click on the card selects it as ever.
+ */
+const keepSummaryClick = (e: MouseEvent<HTMLElement>) => {
+  if ((e.target as Element).closest('summary')) e.stopPropagation();
+};
+
 function NoteNode({ id, data, selected }: NodeProps<Node<NoteData>>) {
   const n = data.node;
   const state = useContext(CardStates).get(id);
@@ -196,7 +207,7 @@ function NoteNode({ id, data, selected }: NodeProps<Node<NoteData>>) {
   const invisible = n.style.border === 'invisible';
   const body =
     n.type === 'text' ? (
-      <Markdown remarkPlugins={[remarkGfm]} components={CARD_MARKDOWN}>
+      <Markdown {...MARKDOWN_OPTIONS} components={CARD_MARKDOWN}>
         {n.text ?? ''}
       </Markdown>
     ) : (
@@ -225,7 +236,7 @@ function NoteNode({ id, data, selected }: NodeProps<Node<NoteData>>) {
       } as CSSProperties}
     >
       <div ref={bodyRef} className={`note-body${more ? ' more' : ''}`}>
-        <div ref={textRef}>
+        <div ref={textRef} onClick={data.editing ? undefined : keepSummaryClick}>
           {body}
           {data.editing && empty && !state && (
             <p className="note-placeholder">
@@ -466,6 +477,13 @@ function ZoomVariable() {
   useEffect(() => {
     dom?.style.setProperty('--flow-zoom', String(zoom));
   }, [zoom, dom]);
+  return null;
+}
+
+/** Space on a card's summary opens or closes it rather than starting a pan (lib/summarySpace.ts). */
+function SummarySpace() {
+  const dom = useStore((s) => s.domNode);
+  useEffect(() => (dom ? keepSpaceOnSummaries(dom) : undefined), [dom]);
   return null;
 }
 
@@ -791,6 +809,7 @@ export function GraphView(props: {
     >
       <FocusCluster graph={graph} focus={props.focusCluster} hidden={hidden} />
       <FollowFit fit={props.fit ?? null} />
+      <SummarySpace />
       {(followLook || routeEdit) && <ZoomVariable />}
       <KeepSelectionInView graph={graph} editing={editing} selection={selection} />
       <Background gap={24} />

@@ -42,6 +42,7 @@ import { DeleteImageDialog, NewGraphDialog, RenameDialog, TrashDialog, Visibilit
 import { EditToolbar, VisibilityIcon } from '@/components/EditToolbar';
 import { CardStates, GraphView, type CardState, type Rect, type Selection } from '@/components/GraphView';
 import { ImageSource, NoteMarkdown } from '@/components/ImageViewer';
+import { NoteSheet, useNoteDock } from '@/components/NoteSheet';
 import { Inspector, type InspectorWorkflows, type NoteImages } from '@/components/Inspector';
 import { HistoryPanel, ImagesPanel, TrashPanel, when, type UploadRow } from '@/components/Panels';
 import { PublicGallery, signInUrl } from '@/components/PublicGallery';
@@ -204,6 +205,7 @@ export default function Page() {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [focusCluster, setFocusCluster] = useState<{ name: string } | null>(null);
   const [openNote, setOpenNote] = useState<string | null>(null);
+  const noteDock = useNoteDock();
   const [panel, setPanel] = useState<Panel>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -1241,6 +1243,7 @@ export default function Page() {
         )}
 
         <ImageSource.Provider value={imageSource}>
+        <div className="workspace">
         <div className={`canvas${editing ? ' is-editing' : ''}`}>
           {graph ? (
             <ReactFlowProvider>
@@ -1439,33 +1442,29 @@ export default function Page() {
         </div>
 
         {note && !editing && (
-          <section className="sheet" role="dialog" aria-label="Note">
-            <button className="sheet-close" onClick={() => setOpenNote(null)} aria-label="Close">
-              ×
-            </button>
-            <div className="sheet-body">
-              {note.type === 'text' ? <NoteMarkdown text={note.text ?? ''} /> : <p>{note.file ?? note.url}</p>}
-              {(memberships.get(note.id) ?? []).length > 0 && (
-                <p className="tags">
-                  {(memberships.get(note.id) ?? []).map((t) => (
-                    <span key={t} className="tag">
-                      #{t}
-                    </span>
-                  ))}
-                </p>
-              )}
-              <NoteWorkflowRows
-                tags={note.workflowTags}
-                entries={inWorkflows.cards.get(note.id) ?? []}
-                routes={routes}
-                onFollow={(id, step) => {
-                  setOpenNote(null);
-                  startFollowing(id, step);
-                }}
-              />
-            </div>
-          </section>
+          <NoteSheet dock={noteDock} onClose={() => setOpenNote(null)}>
+            {note.type === 'text' ? <NoteMarkdown text={note.text ?? ''} /> : <p>{note.file ?? note.url}</p>}
+            {(memberships.get(note.id) ?? []).length > 0 && (
+              <p className="tags">
+                {(memberships.get(note.id) ?? []).map((t) => (
+                  <span key={t} className="tag">
+                    #{t}
+                  </span>
+                ))}
+              </p>
+            )}
+            <NoteWorkflowRows
+              tags={note.workflowTags}
+              entries={inWorkflows.cards.get(note.id) ?? []}
+              routes={routes}
+              onFollow={(id, step) => {
+                setOpenNote(null);
+                startFollowing(id, step);
+              }}
+            />
+          </NoteSheet>
         )}
+        </div>
         </ImageSource.Provider>
       </div>
 
