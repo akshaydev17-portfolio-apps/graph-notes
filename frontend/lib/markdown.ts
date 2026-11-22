@@ -1,7 +1,7 @@
 /**
  * What react-markdown does to a note's raw HTML and its fenced code, for the card on the canvas
  * (components/GraphView.tsx) and the note view (components/ImageViewer.tsx NoteMarkdown) alike, so the
- * two cannot drift. Each passes this list as `rehypePlugins`, beside remark-gfm.
+ * two cannot drift. Both spread MARKDOWN_OPTIONS (remark-gfm, these rehype plugins, and the id handling below).
  *
  * - rehype-raw turns the HTML in a note into real elements (react-markdown otherwise shows it as text).
  * - rehype-sanitize, with its default (GitHub's) schema, then drops what must never reach the page:
@@ -23,14 +23,12 @@ import rehypeRaw from 'rehype-raw';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
 
-export const REHYPE_PLUGINS: NonNullable<Options['rehypePlugins']> = [rehypeRaw, rehypeSanitize, rehypeHighlight];
-
 const ID_PREFIX = 'user-content-'; // rehype-sanitize's default clobberPrefix
 
 /** The options both Markdown renderers share: spread them, then add the `components` of that place. */
 export const MARKDOWN_OPTIONS = {
   remarkPlugins: [remarkGfm],
-  rehypePlugins: REHYPE_PLUGINS,
+  rehypePlugins: [rehypeRaw, rehypeSanitize, rehypeHighlight],
   remarkRehypeOptions: { clobberPrefix: '' },
   urlTransform: (url) => defaultUrlTransform(url.startsWith('#') ? `#${ID_PREFIX}${url.slice(1)}` : url),
 } satisfies Options;
