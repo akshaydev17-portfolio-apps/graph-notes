@@ -181,7 +181,6 @@ function useMoreBelow() {
     if (!body || !text) return;
     const measure = () => setMore(hasMoreBelow(body.scrollHeight, body.clientHeight));
     measure();
-    if (typeof ResizeObserver === 'undefined') return;
     const watch = new ResizeObserver(measure);
     watch.observe(body);
     watch.observe(text);
