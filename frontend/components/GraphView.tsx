@@ -479,6 +479,35 @@ function ZoomVariable() {
   return null;
 }
 
+/**
+ * Keeps the cards where they are on the screen when the canvas's left edge moves (the note is docked on the left,
+ * or its width changes, or it closes): the view shifts by what the edge moved. When the edge that moves is the right
+ * one (a note docked on the right) the canvas just shows less, and nothing needs doing. Checked after every render
+ * (a side changed with the width the same moves the edge without resizing) and when the canvas resizes (a drag).
+ */
+function KeepPlace() {
+  const flow = useReactFlow();
+  const dom = useStore((s) => s.domNode);
+  const left = useRef<number | null>(null);
+  const keep = useCallback(() => {
+    if (!dom) return;
+    const now = dom.getBoundingClientRect().left;
+    const was = left.current;
+    left.current = now;
+    if (was === null || Math.abs(now - was) < 0.5) return;
+    const view = flow.getViewport();
+    void flow.setViewport({ ...view, x: view.x - (now - was) });
+  }, [dom, flow]);
+  useLayoutEffect(keep);
+  useEffect(() => {
+    if (!dom) return;
+    const watch = new ResizeObserver(keep);
+    watch.observe(dom);
+    return () => watch.disconnect();
+  }, [dom, keep]);
+  return null;
+}
+
 /** Moves the view to a followed step's cards whenever the step (`fit.key`) changes. */
 function FollowFit({ fit }: { fit: { key: string; rects: StepFit } | null }) {
   const flow = useReactFlow();
@@ -804,6 +833,7 @@ export function GraphView(props: {
     >
       <FocusCluster graph={graph} focus={props.focusCluster} hidden={hidden} />
       <FollowFit fit={props.fit ?? null} />
+      <KeepPlace />
       {(followLook || routeEdit) && <ZoomVariable />}
       <KeepSelectionInView graph={graph} editing={editing} selection={selection} />
       <Background gap={24} />

@@ -473,7 +473,7 @@ const ARROWS_GAP = 6;
 function placeArrows(group: HTMLElement) {
   const canvas = group.closest('.canvas');
   if (!canvas) return;
-  const before = canvas.previousElementSibling;
+  const before = canvas.closest('.workspace')?.previousElementSibling; // the status line sits above the row of canvas and note
   const status = before?.classList.contains('status') ? before : null;
   const frame = canvas.getBoundingClientRect();
   const { width, height } = group.getBoundingClientRect();

@@ -79,6 +79,28 @@ forever). If another tab or
 device saved first, the app says so and asks whether to keep yours or load theirs; both stay in
 the history. Changes not saved yet live only in the open tab, which asks before it is closed.
 
+## Notes: folding sections, code, and the note view
+
+A note's text is Markdown, drawn the same on a card and in the opened note (`frontend/lib/markdown.ts`):
+
+- **Folding.** HTML `<details><summary>Hint:</summary> … </details>` makes a section that opens and closes.
+  On a card, a click, tap or Enter/Space on the summary only opens or closes the section (the note does
+  not open); a click elsewhere on the card opens the note, where the sections open and close too. A card
+  keeps its height: an opened section that runs past it is cut off with the fade on the card's foot.
+- **Code.** A fenced block with a language (` ```c `, ` ```python `, …) is coloured, in the languages
+  rehype-highlight's common set offers (about 35, from C and Python to SQL and YAML); the colours are the
+  shared theme tokens, so every theme and dark mode follow. A block with no language, or one that is not in
+  the set, stays plain.
+- **Raw HTML is sanitized** (GitHub's rules, `rehype-sanitize`): `script`, `iframe`, `form`, `style`,
+  `meta`, `link`, event handlers and unsafe URLs never reach the page; `details`, `summary`, `br`, `kbd`,
+  `sub`, `sup` and the like do. A note's own `id`s get a `user-content-` prefix, and `#links` to them follow.
+- **Where the opened note sits.** Along the bottom, as before, or docked to the left or right of the screen
+  like a browser's devtools, the canvas taking the room beside it. Three buttons in the note's header choose
+  (left, bottom, right; the pressed one is where it is); a handle on the panel's inner edge resizes it
+  (mouse, touch, or its arrow keys, Home and End; double-click resets). The side and width are remembered in
+  this browser. Docking needs a screen at least 768px wide: below that the note is always the bottom sheet and
+  the buttons are not shown. It works the same signed out, on a public graph.
+
 ## Workflows
 
 A workflow is a route through links that already exist: it starts at a card (the question) and each

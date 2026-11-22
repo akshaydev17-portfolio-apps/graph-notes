@@ -97,7 +97,10 @@ a.badge.public:hover { background: color-mix(in srgb, var(--accent) 8%, var(--ca
 .button.danger-outline { border-color: var(--danger); color: var(--danger); }
 .button.danger-outline:hover:not(:disabled) { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, transparent); }
 
-.canvas { position: relative; flex: 1; min-height: 0; }
+/* The canvas and, docked, the note beside it (.sheet.docked): one row under the bar, the canvas taking what the
+   note leaves. With the note along the bottom, the row holds the canvas alone. */
+.workspace { flex: 1; min-height: 0; display: flex; }
+.canvas { position: relative; flex: 1; min-width: 0; min-height: 0; }
 .empty { padding: 24px 16px; color: var(--muted); }
 .canvas-hint { position: absolute; z-index: 4; left: 50%; top: 45%; transform: translate(-50%, -50%); margin: 0; max-width: calc(100% - 32px);
   padding: 10px 16px; border-radius: var(--radius-card); background: var(--card); border: 1px dashed var(--card-line); color: var(--muted);
@@ -360,16 +363,63 @@ textarea.input { resize: vertical; min-height: 120px; font-family: var(--font-mo
 }
 .sheet-body { max-width: 720px; margin: 0 auto; overflow-wrap: anywhere; }
 .sheet-body h1, .sheet-body h2 { margin-top: 0; }
-/* The x stays at the sheet's top right while the note scrolls (sticky), on the card's colour so it reads
-   over text and pictures. It floats, so the note's first lines wrap beside it rather than under it;
-   44px, a full tap target on a phone. Its edge and shadow keep the whole circle visible where it
-   passes beyond the note's column onto the sheet's own colour, and it sits as far from the sheet's
-   right edge as from its top edge (5px: the sheet's 1px top border plus 16px padding, less 12px). */
+/* The tools (where the note sits, and the x) stay at the sheet's top right while the note scrolls (sticky), on the
+   card's colour so they read over text and pictures. They float, so the note's first lines wrap beside them rather
+   than under them. The x is 44px, a full tap target on a phone; its edge and shadow keep the whole circle visible
+   where it passes beyond the note's column onto the sheet's own colour, and it sits as far from the sheet's right
+   edge as from its top edge (5px: the sheet's 1px top border plus 16px padding, less 12px). */
+.sheet-tools {
+  position: sticky; top: -12px; z-index: 1; float: right; display: flex; align-items: center; gap: 8px;
+  margin: -12px -11px 0 8px;
+}
 .sheet-close {
-  position: sticky; top: -12px; z-index: 1; float: right;
-  width: 44px; height: 44px; margin: -12px -11px 0 8px; display: grid; place-items: center; padding: 0 0 3px;
+  flex: none; width: 44px; height: 44px; display: grid; place-items: center; padding: 0 0 3px;
   border: 1px solid var(--border); border-radius: 999px; background: var(--card); box-shadow: var(--shadow-rest);
   color: var(--muted); font-size: 26px; line-height: 1;
+}
+/* Where the note sits (components/NoteSheet.tsx): left, bottom, right; the pressed one is where it is. Shown from
+   768px up, where it can dock. */
+.dock-places { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); box-shadow: var(--shadow-rest); }
+.dock-place { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); }
+.dock-place:hover:not([aria-pressed="true"]) { background: var(--surface-2); color: var(--text); }
+.dock-place[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 12%, var(--card)); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.dock-place:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+@media (hover: none) { .dock-place { width: 40px; height: 40px; } }
+
+/* Docked: the note is a column at the screen's edge, beside the canvas (.workspace), flush with the edge and
+   the bar's foot, its tools a header that stays while the note scrolls. Its width is --dock-width (set from what
+   was chosen, within what the screen allows: lib/noteDock.ts). The left one is ordered before the canvas, the
+   right one after, so the canvas never has to move in the DOM. */
+.sheet.docked {
+  position: relative; z-index: auto; left: auto; right: auto; bottom: auto; flex: none; width: var(--dock-width, 420px); max-height: none;
+  --pad-l: 16px; --pad-r: 16px; padding: 0 var(--pad-r) calc(16px + env(safe-area-inset-bottom)) var(--pad-l);
+  border-top: 0; border-radius: 0; box-shadow: none;
+}
+.sheet.dock-left { order: -2; --pad-l: calc(16px + env(safe-area-inset-left)); border-right: 1px solid var(--border); }
+.sheet.dock-right { order: 2; --pad-r: calc(16px + env(safe-area-inset-right)); border-left: 1px solid var(--border); }
+.sheet.docked .sheet-tools {
+  top: 0; float: none; justify-content: space-between; margin: 0 calc(-1 * var(--pad-r)) 8px calc(-1 * var(--pad-l)); padding: 6px var(--pad-r) 6px var(--pad-l);
+  background: var(--card); border-bottom: 1px solid var(--border);
+}
+.sheet.docked .sheet-close { box-shadow: none; }
+.sheet.docked .dock-places { box-shadow: none; }
+/* The panel's inner edge: a strip between panel and canvas that takes no room (its margins give back its width), its
+   hit area reaching mostly over the canvas side (not the panel's scrollbar), with a line on the panel's edge that
+   lights in the accent on hover, focus and while dragged. It takes every touch itself (touch-action), so dragging it
+   never scrolls or pans; on a touch screen the strip is wider. */
+.sheet-resize { position: relative; flex: none; width: 10px; z-index: 3; outline: none; cursor: col-resize; touch-action: none; user-select: none; -webkit-user-select: none; }
+.sheet-resize.dock-left { order: -1; margin: 0 -8px 0 -2px; }
+.sheet-resize.dock-right { order: 1; margin: 0 -2px 0 -8px; }
+.sheet-resize::after { content: ''; position: absolute; top: 0; bottom: 0; width: 3px; background: transparent; transition: background .12s; pointer-events: none; }
+.sheet-resize.dock-left::after { left: .5px; }
+.sheet-resize.dock-right::after { left: 6.5px; }
+.sheet-resize:hover::after, .sheet-resize.dragging::after, .sheet-resize:focus-visible::after { background: var(--accent); }
+@media (hover: none) {
+  .sheet-resize { width: 24px; }
+  .sheet-resize.dock-left { margin: 0 -20px 0 -4px; }
+  .sheet-resize.dock-right { margin: 0 -4px 0 -20px; }
+  .sheet-resize.dock-left::after { left: 2.5px; }
+  .sheet-resize.dock-right::after { left: 18.5px; }
 }
 /* A picture in the note sheet opens full size (components/ImageViewer.tsx). */
 .sheet-body img[role="button"] { cursor: zoom-in; }
