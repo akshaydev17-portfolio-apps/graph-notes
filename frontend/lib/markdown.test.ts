@@ -249,6 +249,19 @@ test('a formula over MAX_FORMULA_LENGTH is shown as code, not handed to KaTeX, o
   assert.doesNotMatch(render(`<pre><code class="language-math">x</code>${long}</pre>`), /katex/);
 });
 
+test('many math codes in one <pre> make one formula, measured and drawn once, and the note after it stays', () => {
+  const two = render('before\n\n<pre><code class="language-math">a</code><code class="language-math">b</code></pre>\n\nafter');
+  assert.deepEqual(formulas(two), ['ab']);
+  assert.match(two, /^<p>before<\/p>/);
+  assert.match(two, /<p>after<\/p>$/);
+  const many = `<pre>${'<code class="language-math"></code>'.repeat(20000)}x</pre>\n\nafter`;
+  const started = Date.now();
+  const html = render(many);
+  assert.ok(Date.now() - started < 1500, 'many codes in one <pre> took too long');
+  assert.deepEqual(formulas(html), ['x']);
+  assert.match(html, /<p>after<\/p>$/);
+});
+
 test('math does not widen the sanitizer: raw HTML around it is still stripped, details and code still work', () => {
   const html = render(
     '<script>alert(1)</script>\n\n$x^2$ <iframe src="https://example.com/"></iframe>\n\n' +

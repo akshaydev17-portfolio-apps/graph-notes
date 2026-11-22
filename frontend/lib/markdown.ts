@@ -70,29 +70,39 @@ type HastNode = { type: string; tagName?: string; value?: string; properties?: {
 /** The classes rehype-katex draws: `language-math` (all that is left after the sanitizer) and remark-math's two. */
 const KATEX_CLASSES = ['language-math', 'math-display', 'math-inline'];
 
-const textLength = (node: HastNode): number =>
-  node.type === 'text' ? (node.value?.length ?? 0) : (node.children ?? []).reduce((sum, child) => sum + textLength(child), 0);
+const hasMathClass = (node: HastNode): boolean => {
+  const classes = node.properties?.className;
+  return Array.isArray(classes) && classes.some((c) => KATEX_CLASSES.includes(c));
+};
+
+const dropMathClasses = (node: HastNode): void => {
+  const kept = (node.properties!.className as string[]).filter((c) => !KATEX_CLASSES.includes(c));
+  if (kept.length > 0) node.properties!.className = kept;
+  else delete node.properties!.className;
+};
 
 /**
  * Rehype plugin, just before rehype-katex: an element it would draw whose formula is over MAX_FORMULA_LENGTH loses
  * its math classes, so it stays the code it already is. The formula is what rehype-katex reads: the element's text,
  * or the whole `<pre>`'s when it is a code inside one. Every way into KaTeX passes here: `$`, `$$`, a fenced
- * ```math block and raw `<pre><code class="language-math">`.
+ * ```math block and raw `<pre><code class="language-math">`. A `<pre>` is one formula, so only its first math code
+ * keeps its class (rehype-katex would otherwise draw the `<pre>` again for each, and drop a node after it). One pass,
+ * children first, so each subtree's text is counted once.
  */
 function showLongFormulaAsCode() {
-  const walk = (node: HastNode, parent?: HastNode): void => {
-    const classes = node.properties?.className;
-    if (Array.isArray(classes) && classes.some((c) => KATEX_CLASSES.includes(c))) {
-      const formula = node.tagName === 'code' && parent?.tagName === 'pre' ? parent : node;
-      if (textLength(formula) > MAX_FORMULA_LENGTH) {
-        const kept = classes.filter((c) => !KATEX_CLASSES.includes(c));
-        if (kept.length > 0) node.properties!.className = kept;
-        else delete node.properties!.className;
-      }
+  const capAndMeasure = (node: HastNode, inPre: boolean): number => {
+    if (node.type === 'text') return node.value?.length ?? 0;
+    const isPre = node.tagName === 'pre';
+    const length = (node.children ?? []).reduce((sum, child) => sum + capAndMeasure(child, isPre), 0);
+    if (isPre) {
+      const mathCodes = (node.children ?? []).filter((child) => child.tagName === 'code' && hasMathClass(child));
+      mathCodes.forEach((code, i) => (i > 0 || length > MAX_FORMULA_LENGTH) && dropMathClasses(code));
+    } else if (!(inPre && node.tagName === 'code') && hasMathClass(node) && length > MAX_FORMULA_LENGTH) {
+      dropMathClasses(node);
     }
-    node.children?.forEach((child) => walk(child, node));
+    return length;
   };
-  return (tree: HastNode) => walk(tree);
+  return (tree: HastNode) => void capAndMeasure(tree, false);
 }
 
 /** The options both Markdown renderers share: spread them, then add the `components` of that place. */
