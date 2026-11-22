@@ -96,7 +96,8 @@ A note's text is Markdown, drawn the same on a card and in the opened note (`fro
   lines for a display block, which scrolls sideways inside its card (or the note) when it is too wide. The formula
   is read before Markdown, so its `_`, `*` and `\\` are its own. A formula KaTeX cannot read is shown as its
   source in the theme's danger colour, with the reason as a tooltip; `\href`, `\url`, `\includegraphics` and
-  `\html*` are off; a formula over 4,000 characters is shown as code. A `$` opens math, as in Obsidian: two dollar
+  `\html*` are off; a formula over 4,000 characters is shown as code, however it was written (`$`, `$$`, a
+  fenced ` ```math ` block or a raw `<code class="language-math">`). A `$` opens math, as in Obsidian: two dollar
   amounts on one line (`$5 and $10`) read as a formula between them, so write `\$5 and \$10`. In a table cell
   write `\vert` for a `|` inside a formula.
 - **Raw HTML is sanitized** (GitHub's rules, `rehype-sanitize`): `script`, `iframe`, `form`, `style`,

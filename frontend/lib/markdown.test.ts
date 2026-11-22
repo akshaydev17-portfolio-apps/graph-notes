@@ -218,22 +218,35 @@ test('trust is off: \\href, \\url, \\includegraphics and \\html* draw no link, i
   }
 });
 
-test('a hostile formula is bounded: runaway macros and huge boxes are cut off, a very long one is not handed to KaTeX', () => {
+test('a hostile formula is bounded: runaway macros and huge boxes are cut off', () => {
   const loop = render('$\\def\\a{\\a\\a}\\a$');
   assert.match(loop, /katex-error/);
   assert.match(loop, /Too many expansions/);
   const rule = render('$\\rule{1000em}{1000em}$');
   assert.match(rule, /border-top-width:10em/);
   assert.doesNotMatch(rule, /1000em;|:1000em/);
+});
+
+test('a formula over MAX_FORMULA_LENGTH is shown as code, not handed to KaTeX, on every way into it', () => {
+  const ways: Record<string, (tex: string) => string> = {
+    '$ inline': (tex) => `$${tex}$`,
+    '$$ block': (tex) => `$$\n${tex}\n$$`,
+    'fenced math': (tex) => '```math\n' + tex + '\n```',
+    'raw html': (tex) => `<pre><code class="language-math">${tex}</code></pre>`,
+  };
   const long = 'x_{1}+'.repeat(MAX_FORMULA_LENGTH / 6 + 10) + 'y';
-  for (const text of [`$${long}$`, `$$\n${long}\n$$`]) {
+  const ordinary = long.slice(0, 600) + 'y';
+  for (const [way, write] of Object.entries(ways)) {
     const started = Date.now();
-    const html = render(text);
-    assert.ok(Date.now() - started < 1000, 'a long formula took too long');
-    assert.doesNotMatch(html, /katex/);
-    assert.match(html, /<code>x_\{1\}\+/);
+    const html = render(write(long));
+    assert.ok(Date.now() - started < 1000, `${way}: a long formula took too long`);
+    assert.doesNotMatch(html, /katex|language-math/, way);
+    assert.match(html, /<code( class="hljs")?>x_\{1\}\+/, way);
+    const drawn = formulas(render(write(ordinary))).map((tex) => tex.trim());
+    assert.deepEqual(drawn, [ordinary], `${way}: an ordinary formula is still drawn`);
   }
-  assert.match(render(`$${long.slice(0, 600)}$`), /katex/); // an ordinary long one is still drawn
+  // Text beside the code inside the <pre> is part of what KaTeX would read, so it counts too.
+  assert.doesNotMatch(render(`<pre><code class="language-math">x</code>${long}</pre>`), /katex/);
 });
 
 test('math does not widen the sanitizer: raw HTML around it is still stripped, details and code still work', () => {

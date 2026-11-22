@@ -16,6 +16,8 @@
  *   remark plugin, so it takes the formula out of the Markdown before the parser can turn its underscores and
  *   asterisks into emphasis or eat its backslashes. It hands on `<code class="language-math">` (a block
  *   inside `<pre>`), a class the sanitizer's default schema already allows on code, so its allow-list is not widened.
+ * - A formula over MAX_FORMULA_LENGTH then loses its `language-math` class and stays code, whichever way it came:
+ *   `$`, `$$`, a fenced ```math block, or raw `<pre><code class="language-math">` that the sanitizer kept.
  * - rehype-katex then draws each of those with KaTeX. It runs last, after the sanitizer, because KaTeX's own
  *   markup (spans with classes and inline styles, MathML) is not something the sanitizer would let through; what
  *   it draws is made from the formula's text alone, so no HTML from the note reaches it. A formula KaTeX cannot
@@ -63,24 +65,40 @@ export const KATEX_OPTIONS = {
  */
 export const MAX_FORMULA_LENGTH = 4000;
 
-type MdNode = { type: string; value?: string; data?: unknown; children?: MdNode[] };
+type HastNode = { type: string; tagName?: string; value?: string; properties?: { className?: unknown }; children?: HastNode[] };
 
-/** Remark plugin, after remark-math: turns a math node over MAX_FORMULA_LENGTH into plain code, whole. */
+/** The classes rehype-katex draws: `language-math` (all that is left after the sanitizer) and remark-math's two. */
+const KATEX_CLASSES = ['language-math', 'math-display', 'math-inline'];
+
+const textLength = (node: HastNode): number =>
+  node.type === 'text' ? (node.value?.length ?? 0) : (node.children ?? []).reduce((sum, child) => sum + textLength(child), 0);
+
+/**
+ * Rehype plugin, just before rehype-katex: an element it would draw whose formula is over MAX_FORMULA_LENGTH loses
+ * its math classes, so it stays the code it already is. The formula is what rehype-katex reads: the element's text,
+ * or the whole `<pre>`'s when it is a code inside one. Every way into KaTeX passes here: `$`, `$$`, a fenced
+ * ```math block and raw `<pre><code class="language-math">`.
+ */
 function showLongFormulaAsCode() {
-  const walk = (node: MdNode): void => {
-    if ((node.type === 'math' || node.type === 'inlineMath') && (node.value?.length ?? 0) > MAX_FORMULA_LENGTH) {
-      node.type = node.type === 'math' ? 'code' : 'inlineCode';
-      delete node.data; // remark-math's hand-off to rehype (its `language-math` class) would still draw it as math
+  const walk = (node: HastNode, parent?: HastNode): void => {
+    const classes = node.properties?.className;
+    if (Array.isArray(classes) && classes.some((c) => KATEX_CLASSES.includes(c))) {
+      const formula = node.tagName === 'code' && parent?.tagName === 'pre' ? parent : node;
+      if (textLength(formula) > MAX_FORMULA_LENGTH) {
+        const kept = classes.filter((c) => !KATEX_CLASSES.includes(c));
+        if (kept.length > 0) node.properties!.className = kept;
+        else delete node.properties!.className;
+      }
     }
-    node.children?.forEach(walk);
+    node.children?.forEach((child) => walk(child, node));
   };
-  return walk;
+  return (tree: HastNode) => walk(tree);
 }
 
 /** The options both Markdown renderers share: spread them, then add the `components` of that place. */
 export const MARKDOWN_OPTIONS = {
-  remarkPlugins: [remarkGfm, remarkMath, showLongFormulaAsCode],
-  rehypePlugins: [rehypeRaw, rehypeSanitize, rehypeHighlight, [rehypeKatex, KATEX_OPTIONS]],
+  remarkPlugins: [remarkGfm, remarkMath],
+  rehypePlugins: [rehypeRaw, rehypeSanitize, rehypeHighlight, showLongFormulaAsCode, [rehypeKatex, KATEX_OPTIONS]],
   remarkRehypeOptions: { clobberPrefix: '' },
   urlTransform: (url) => defaultUrlTransform(url.startsWith('#') ? `#${ID_PREFIX}${url.slice(1)}` : url),
 } satisfies Options;
