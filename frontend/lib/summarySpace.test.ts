@@ -1,6 +1,7 @@
 // Run: node --experimental-strip-types --test lib/*.test.ts   (npm run test:lib)
 //
-// Space on a summary stays the summary's: stopped before React Flow's window listener, never cancelled.
+// Space on a summary stays the summary's: stopped in the capture phase below the document, before React Flow's
+// key listeners (window and document, bubble phase) can cancel it; never cancelled itself.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 

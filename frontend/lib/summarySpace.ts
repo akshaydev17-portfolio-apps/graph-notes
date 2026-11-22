@@ -1,9 +1,11 @@
 /**
  * Space on a section's summary (a `<details>` in a note) opens or closes it, as the browser has it do.
- * React Flow listens for Space on the window as its hold-to-pan key and cancels the keydown, which would
- * keep the summary shut. So the canvas and the note view each stop that one keydown on its way down
- * (a capture listener on their own element), before it can reach the window; nothing cancels it, so the
- * browser still toggles the section. Every other key, and Space anywhere else, goes on as before.
+ * React Flow listens for Space as its hold-to-pan key, on the window in the bubble phase (its other keys
+ * listen on the document), and cancels the keydown, which would keep the summary shut. React's own root is
+ * the document too, so a React onKeyDown only acts once the event is already up there. So the canvas and
+ * the note view each stop that one keydown on its way down, with a capture listener on their own element
+ * below the document, before it reaches any of those listeners; nothing cancels it, so the browser still
+ * toggles the section. Every other key, and Space anywhere else, goes on as before.
  */
 
 /** Whether a keydown is Space on a summary (or on something inside one). */
