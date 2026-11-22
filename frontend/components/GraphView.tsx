@@ -179,7 +179,7 @@ function useMoreBelow() {
     const body = bodyRef.current;
     const text = textRef.current;
     if (!body || !text) return;
-    const measure = () => setMore(hasMoreBelow(body.scrollHeight, body.clientHeight));
+    const measure = () => setMore(hasMoreBelow(text.offsetTop - body.offsetTop + text.offsetHeight, body.clientHeight));
     measure();
     const watch = new ResizeObserver(measure);
     watch.observe(body);
@@ -224,8 +224,6 @@ function NoteNode({ id, data, selected }: NodeProps<Node<NoteData>>) {
           : `color-mix(in srgb, ${n.color ? `color-mix(in srgb, ${accent} 10%, var(--card))` : 'var(--card)'} 80%, transparent)`,
       } as CSSProperties}
     >
-      <Resizer id={id} data={data} selected={selected} />
-      <SideHandles editing={data.editing} />
       <div ref={bodyRef} className={`note-body${more ? ' more' : ''}`}>
         <div ref={textRef}>
           {body}
@@ -238,6 +236,8 @@ function NoteNode({ id, data, selected }: NodeProps<Node<NoteData>>) {
           {state && <CardPreview state={state} empty={empty} />}
         </div>
       </div>
+      <Resizer id={id} data={data} selected={selected} />
+      <SideHandles editing={data.editing} />
       {state && <CardPicture state={state} empty={empty} />}
       {data.dropTarget && <span className="drop-label">Drop to add to this note</span>}
     </div>
