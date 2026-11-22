@@ -478,7 +478,7 @@ function placeArrows(group: HTMLElement) {
   const frame = canvas.getBoundingClientRect();
   const { width, height } = group.getBoundingClientRect();
   const reach = Math.max(height, ...[...group.children].map((b) => b.getBoundingClientRect().height));
-  const end = status ? status.getBoundingClientRect().right - parseFloat(getComputedStyle(status).paddingRight) : frame.right - 16;
+  const end = Math.min(frame.right - 16, status ? status.getBoundingClientRect().right - parseFloat(getComputedStyle(status).paddingRight) : Infinity);
   const toolbar = canvas.querySelector('.edit-toolbar')?.getBoundingClientRect();
   const taken = [...(status?.children ?? [])].map((b) => b.getBoundingClientRect()).concat(toolbar ?? []);
   const clearAt = (mid: number) =>

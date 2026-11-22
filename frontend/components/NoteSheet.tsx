@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 
 import { DEFAULT_DOCK, WIDTH, canDock, clampWidth, draggedWidth, parseDock, serializeDock, sideOn, widthRange, type Dock, type DockSide } from '@/lib/noteDock';
+import { keepSpaceOnSummaries } from '@/lib/summarySpace';
 
 const STORAGE_KEY = 'graph-notes:note-dock';
 /** Arrow keys move the panel's edge by this much, Shift four times that. */
@@ -123,6 +124,7 @@ function ResizeHandle({ side, dock }: { side: 'left' | 'right'; dock: NoteDock }
     const next = e.key === outward ? dock.width + step : e.key === inward ? dock.width - step : e.key === 'Home' ? min : e.key === 'End' ? max : null;
     if (next === null) return;
     e.preventDefault();
+    e.stopPropagation();
     dock.choose({ width: clampWidth(next, dock.viewport) });
   };
 
@@ -150,6 +152,8 @@ function ResizeHandle({ side, dock }: { side: 'left' | 'right'; dock: NoteDock }
 
 export function NoteSheet({ dock, onClose, children }: { dock: NoteDock; onClose: () => void; children: ReactNode }) {
   const docked = dock.side === 'left' || dock.side === 'right' ? dock.side : null;
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => (body.current ? keepSpaceOnSummaries(body.current) : undefined), []);
   return (
     <>
       <section
@@ -172,7 +176,7 @@ export function NoteSheet({ dock, onClose, children }: { dock: NoteDock; onClose
             ×
           </button>
         </div>
-        <div className="sheet-body">{children}</div>
+        <div ref={body} className="sheet-body">{children}</div>
       </section>
       {docked && <ResizeHandle side={docked} dock={dock} />}
     </>
