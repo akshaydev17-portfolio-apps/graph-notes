@@ -25,10 +25,10 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import Markdown, { type Components } from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 
 import { API_BASE } from '@/lib/graphData';
 import { resolveImage } from '@/lib/images';
+import { MARKDOWN_OPTIONS } from '@/lib/markdown';
 import { forgetOfflineImage } from '@/lib/offlineImages';
 import { fittedView, panBy, pinch, wheelFactor, zoomAt, type Point, type Size, type View } from '@/lib/imageView';
 
@@ -113,7 +113,7 @@ export function NoteMarkdown({ text }: { text: string }) {
   );
   return (
     <>
-      <Markdown remarkPlugins={[remarkGfm]} components={components}>
+      <Markdown {...MARKDOWN_OPTIONS} components={components}>
         {text}
       </Markdown>
       {viewer}

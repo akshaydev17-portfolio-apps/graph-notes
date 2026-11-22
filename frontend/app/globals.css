@@ -121,6 +121,24 @@ a.badge.public:hover { background: color-mix(in srgb, var(--accent) 8%, var(--ca
 .note p { margin: 0 0 4px; }
 .note code, .sheet-body code { font-family: var(--font-mono); }
 .note code { font-size: 12px; }
+/* Fenced code, and what a note folds away with <details> (lib/markdown.ts), in cards and the note sheet alike. The
+   code sits on the theme's own second surface (solid, so a coloured or see-through card never changes what the
+   token colours are read against), and its token colours are the shared theme tokens, so every theme and dark mode
+   follow. Each passes 4.5:1 on that surface in Classic Light and Classic Dark: comments and plain text
+   --muted/--text, keywords and types --accent, strings --ok, numbers --warn, names --danger. */
+.note pre, .sheet-body pre { overflow: auto; margin: 4px 0; padding: 6px 8px; border-radius: 6px; background: var(--surface-2, #E2E8F4); }
+.sheet-body pre code { font-size: 13px; }
+.hljs-comment, .hljs-quote, .hljs-meta { color: var(--muted); }
+.hljs-comment, .hljs-quote { font-style: italic; }
+.hljs-keyword, .hljs-selector-tag, .hljs-doctag, .hljs-type, .hljs-built_in, .hljs-attr, .hljs-variable { color: var(--accent); }
+.hljs-keyword, .hljs-doctag { font-weight: 600; }
+.hljs-string, .hljs-regexp, .hljs-addition { color: var(--ok); }
+.hljs-number, .hljs-literal, .hljs-symbol, .hljs-bullet { color: var(--warn); }
+.hljs-title, .hljs-section, .hljs-deletion { color: var(--danger); }
+.hljs-emphasis { font-style: italic; }
+.hljs-strong { font-weight: 700; }
+.note summary, .sheet-body summary { cursor: pointer; }
+.note summary:focus-visible, .sheet-body summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 /* A Markdown image is never wider than its card or the note sheet: it shrinks to fit, keeping its shape, and
    stays inline, so it follows the card's text alignment. What runs below the card's height is clipped, as long
    text is, and the sheet shows it. */
