@@ -1367,7 +1367,7 @@ export default function Page() {
             />
           )}
           {minimized && followed && followView && workflows && (
-            <FollowArrows name={followed.workflow.name || 'Untitled workflow'} step={followView.index} count={followView.count} onStep={stepTo} onExpand={expand} />
+            <FollowArrows name={followed.workflow.name || 'Untitled workflow'} step={followView.index} count={followView.count} onStep={stepTo} onExpand={expand} onClose={closeFollow} />
           )}
           {builtRoute && editor && !follow && (
             <WorkflowEditor
