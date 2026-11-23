@@ -501,8 +501,8 @@ function placeArrows(group: HTMLElement) {
 /**
  * The minimized directions: ‹ and › pills over the top right of the canvas, in the look of Public and
  * Offline ready, stepping as Previous and Next do; the step between them ("2/5") opens the full directions
- * again; the × after them closes the directions as the panel's × does. The hidden Directions panel keeps the ← → keys. Each pill is a 44px target on a phone, drawn
- * badge-sized.
+ * again; the × after them closes the directions as the panel's × does. The hidden Directions panel keeps
+ * the ← → keys. Each pill is a 44px target on a phone, drawn badge-sized.
  */
 export function FollowArrows({ name, step, count, onStep, onExpand, onClose }: { name: string; step: number; count: number; onStep: (index: number) => void; onExpand: () => void; onClose: () => void }) {
   const group = useRef<HTMLSpanElement>(null);
