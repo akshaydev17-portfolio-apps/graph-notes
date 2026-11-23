@@ -2376,6 +2376,7 @@ const miniOf = (page) => {
     prev: mini.getByRole('button', { name: 'Previous step' }),
     next: mini.getByRole('button', { name: 'Next step' }),
     expand: mini.getByRole('button', { name: 'Show directions' }),
+    close: mini.getByRole('button', { name: 'Close directions' }),
   };
 };
 /** What minimizing and expanding must leave alone: the address, the history's length and the directions' entry. */
@@ -2401,7 +2402,7 @@ const screenOf = (page) => page.evaluate(() => {
  * nothing scrolls sideways.
  */
 async function assertArrowsPlaced(page, { phone, level }) {
-  const { prev, next, expand } = miniOf(page);
+  const { prev, next, expand, close } = miniOf(page);
   const layout = await page.evaluate(() => {
     const box = (el) => {
       const r = el.getBoundingClientRect();
@@ -2441,7 +2442,7 @@ async function assertArrowsPlaced(page, { phone, level }) {
     assert.ok(layout.group.top - layout.canvas.top <= 16, `at the canvas's top (${layout.group.top - layout.canvas.top}px down)`);
   }
   if (phone) {
-    for (const button of [prev, expand, next]) {
+    for (const button of [prev, expand, next, close]) {
       const b = await button.boundingBox();
       assert.ok(b.width >= 44 && b.height >= 44, `a 44px tap target on a phone (${JSON.stringify(b)})`);
     }
@@ -2602,6 +2603,44 @@ test('on a phone, minimizing and expanding never resize the canvas or move the v
   assert.equal(await settledView(page), open3, 'minimized, step 3 is framed just as with the directions open');
   assert.deepEqual(errors, []);
 });
+
+/**
+ * What closing leaves behind, to compare the full panel's × with the minimized one: the address, the Follow
+ * entry the history kept, the history's length, and the cards still on the canvas.
+ */
+const closedOutcome = async (page) => ({ ...(await historyOf(page)), href: new URL(page.url()).pathname + new URL(page.url()).search, params: followParams(page), cards: await page.locator('.react-flow__node').count() });
+
+for (const phone of [false, true]) {
+  test(`${phone ? 'on a phone' : 'at laptop width'}, the × after the minimized ‹ › closes Follow exactly as the directions' own × does: same address, same history, canvas kept`, async (t) => {
+    const tap = (locator) => (phone ? locator.tap() : locator.click());
+    const outcomes = [];
+    for (const minimized of [false, true]) {
+      const { page, errors } = await openApp(t, { phone, cameFrom: '/graph/?from=before', seed: W1_GRAPH, at: `/graph/?g=w1&w=${W1_ID}&step=2` });
+      const directions = page.getByRole('complementary', { name: 'Directions: W1 · axes' });
+      await directions.getByText('Step 2 of 5').waitFor();
+      if (minimized) {
+        await tap(directions.getByRole('button', { name: 'Minimize directions' }));
+        const { mini, close } = miniOf(page);
+        await mini.waitFor();
+        await assertArrowsPlaced(page, { phone });
+        assert.equal(await close.getAttribute('title'), 'Close the directions');
+        await tap(close);
+        await mini.waitFor({ state: 'detached' });
+      } else {
+        await tap(directions.getByRole('button', { name: 'Close' }));
+      }
+      await directions.waitFor({ state: 'detached' });
+      await page.waitForFunction(() => !new URLSearchParams(location.search).has('w'));
+      outcomes.push(await closedOutcome(page));
+      assert.deepEqual(outcomes.at(-1).params, { g: 'w1', w: null, step: null });
+      assert.ok(outcomes.at(-1).cards > 0, 'the graph stays on screen');
+      await page.goBack();
+      await page.waitForURL(/\/graph\/\?from=before$/);
+      assert.deepEqual(errors, []);
+    }
+    assert.deepEqual(outcomes[1], outcomes[0], 'the minimized × leaves the address, history and canvas as the panel\'s × does');
+  });
+}
 
 test('on a phone, signed out, a public graph\'s directions minimize to 44px ‹ › just below the status line, the canvas unmoved; they step, and Back leaves Follow', async (t) => {
   const { page, errors } = await openApp(t, { phone: true, signedOut: true, seed: { w1: { ...W1_GRAPH.w1, public: true } }, at: `/graph/?g=w1&w=${W1_ID}&step=2` });

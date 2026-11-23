@@ -460,6 +460,14 @@ function Chevron({ to }: { to: 'left' | 'right' }) {
   );
 }
 
+function Cross() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+      <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" />
+    </svg>
+  );
+}
+
 /** The space kept between the minimized arrows and a badge or the edit toolbar, as between two badges. */
 const ARROWS_GAP = 6;
 
@@ -493,10 +501,10 @@ function placeArrows(group: HTMLElement) {
 /**
  * The minimized directions: ‹ and › pills over the top right of the canvas, in the look of Public and
  * Offline ready, stepping as Previous and Next do; the step between them ("2/5") opens the full directions
- * again. The hidden Directions panel keeps the ← → keys. Each pill is a 44px target on a phone, drawn
+ * again; the × after them closes the directions as the panel's × does. The hidden Directions panel keeps the ← → keys. Each pill is a 44px target on a phone, drawn
  * badge-sized.
  */
-export function FollowArrows({ name, step, count, onStep, onExpand }: { name: string; step: number; count: number; onStep: (index: number) => void; onExpand: () => void }) {
+export function FollowArrows({ name, step, count, onStep, onExpand, onClose }: { name: string; step: number; count: number; onStep: (index: number) => void; onExpand: () => void; onClose: () => void }) {
   const group = useRef<HTMLSpanElement>(null);
   const expandButton = useRef<HTMLButtonElement>(null);
   // Minimizing hides the button that had the focus: the focus moves here rather than to the page.
@@ -518,6 +526,9 @@ export function FollowArrows({ name, step, count, onStep, onExpand }: { name: st
       </button>
       <button className="wf-mini-button" onClick={() => onStep(step + 1)} disabled={step === count - 1} aria-label="Next step">
         <span className="badge wf-mini-pill arrow"><Chevron to="right" /></span>
+      </button>
+      <button className="wf-mini-button" onClick={onClose} aria-label="Close directions" title="Close the directions">
+        <span className="badge wf-mini-pill arrow"><Cross /></span>
       </button>
     </span>
   );

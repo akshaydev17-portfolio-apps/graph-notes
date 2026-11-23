@@ -305,7 +305,7 @@ export function PublicGallery() {
           />
         )}
         {minimized && followed && followView && drawn && (
-          <FollowArrows name={followed.workflow.name || 'Untitled workflow'} step={followView.index} count={followView.count} onStep={stepTo} onExpand={expand} />
+          <FollowArrows name={followed.workflow.name || 'Untitled workflow'} step={followView.index} count={followView.count} onStep={stepTo} onExpand={expand} onClose={closeFollow} />
         )}
       </div>
 
