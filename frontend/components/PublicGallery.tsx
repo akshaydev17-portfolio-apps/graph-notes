@@ -26,7 +26,7 @@ import { GraphView, type Selection } from '@/components/GraphView';
 import { ImageSource, NoteMarkdown } from '@/components/ImageViewer';
 import { NoteSheet, useNoteDock } from '@/components/NoteSheet';
 import { Directions, FollowArrows, NoteWorkflowRows, useFollow, useMinimized, WorkflowsChip, WorkflowsPanel } from '@/components/Workflows';
-import { followLook, membership, routesOf, stepFits } from '@/lib/follow';
+import { followLook, membership, openAfterStep, routesOf, stepFits } from '@/lib/follow';
 import { clustersByNode, hiddenNodeIds, noteTitle, type GraphSummary } from '@/lib/graph';
 import { stepOf } from '@/lib/workflows';
 import { publicGraphUrl, publicGraphsUrl, toGraph, type GraphResponse } from '@/lib/graphData';
@@ -153,6 +153,16 @@ export function PublicGallery() {
   const followView = followed?.followable && follow ? stepOf(followed, follow.step) : null;
   const { minimized, minimize, expand } = useMinimized(followView && follow ? follow.workflow : null);
   const stepTo = (i: number) => follow && followed && openFollow({ workflow: follow.workflow, step: Math.max(0, Math.min(i, followed.levels.length - 1)) });
+  // Next/Previous: when a note is open, it moves to the step's lone next card (a split keeps it, no branch chosen).
+  const navTo = (i: number) => {
+    if (!follow || !followed) return;
+    const target = Math.max(0, Math.min(i, followed.levels.length - 1));
+    if (openNote !== null) {
+      const open = openAfterStep(followed, target);
+      if (open) setOpenNote(open);
+    }
+    openFollow({ workflow: follow.workflow, step: target });
+  };
   const followProp = useMemo(() => {
     if (!followed || !followView || !doc || !drawn) return null;
     const rectOf = (id: string) => (hidden.has(id) ? null : drawn.nodes.find((n) => n.id === id) ?? null);
@@ -296,6 +306,7 @@ export function PublicGallery() {
             routes={routes}
             nameOf={nameOf}
             onStep={stepTo}
+            onNav={navTo}
             onFollow={(id, step) => openFollow({ workflow: id, step: step ?? 0 })}
             onOpenNote={setOpenNote}
             back={{ label: 'All workflows', onClick: () => { closeFollow(); setPanelOpen(true); } }}
@@ -305,7 +316,7 @@ export function PublicGallery() {
           />
         )}
         {minimized && followed && followView && drawn && (
-          <FollowArrows name={followed.workflow.name || 'Untitled workflow'} step={followView.index} count={followView.count} onStep={stepTo} onExpand={expand} onClose={closeFollow} />
+          <FollowArrows name={followed.workflow.name || 'Untitled workflow'} step={followView.index} count={followView.count} onStep={navTo} onExpand={expand} onClose={closeFollow} />
         )}
       </div>
 

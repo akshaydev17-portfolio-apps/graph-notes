@@ -176,6 +176,15 @@ export function stepKind(view: StepView): string {
   return view.current.length > 1 ? `${view.current.length} cards` : view.ends.length ? 'an end' : '';
 }
 
+/**
+ * The card whose note to open after stepping to `target` (0-based, clamped): the step's only card.
+ * A step of more than one card is a split the reader has not chosen a branch of, so nothing is opened.
+ */
+export function openAfterStep(route: Route, target: number): string | null {
+  const cards = route.levels[Math.max(0, Math.min(target, route.levels.length - 1))] ?? [];
+  return cards.length === 1 ? cards[0] : null;
+}
+
 // ── the follow state in the URL ──────────────────────────────────────────────────────────────────
 
 export type FollowState = { workflow: string; step: number };

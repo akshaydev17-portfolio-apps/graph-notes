@@ -276,6 +276,8 @@ export function Directions(props: {
   routes: Map<string, Route>;
   nameOf: (id: string) => string;
   onStep: (index: number) => void;
+  /** Steps one along, by Next/Previous or the arrow keys; the page may also reopen the next note this way. Defaults to onStep. */
+  onNav?: (index: number) => void;
   onFollow: (id: string, step?: number) => void;
   /** Opens a card's note sheet; left out in Edit mode, where the sheet does not show. */
   onOpenNote?: (id: string) => void;
@@ -292,6 +294,7 @@ export function Directions(props: {
   const [listOpen, setListOpen] = useState<boolean | null>(null);
   const showList = listOpen ?? !phone;
   const { onStep } = props;
+  const nav = props.onNav ?? onStep;
   const at = view.index;
   const count = view.count;
 
@@ -300,15 +303,15 @@ export function Directions(props: {
       if (typingInField(e) || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open], .full-view')) return;
       if (e.key === 'ArrowRight' && at < count - 1) {
         e.preventDefault();
-        onStep(at + 1);
+        nav(at + 1);
       } else if (e.key === 'ArrowLeft' && at > 0) {
         e.preventDefault();
-        onStep(at - 1);
+        nav(at - 1);
       }
     };
     window.addEventListener('keydown', keys);
     return () => window.removeEventListener('keydown', keys);
-  }, [at, count, onStep]);
+  }, [at, count, nav]);
 
   const hint = (i: number) => {
     const cards = route.levels[i] ?? [];
@@ -424,11 +427,11 @@ export function Directions(props: {
         </div>
       </div>
       <div className="wf-nav">
-        <button className="button wf-nav-prev" onClick={() => onStep(at - 1)} disabled={at === 0}>
+        <button className="button wf-nav-prev" onClick={() => nav(at - 1)} disabled={at === 0}>
           <span>‹ Previous</span>
           {at > 0 && <span className="wf-nav-hint">{hint(at - 1)}</span>}
         </button>
-        <button className="button primary wf-nav-next" onClick={() => onStep(at + 1)} disabled={at === count - 1}>
+        <button className="button primary wf-nav-next" onClick={() => nav(at + 1)} disabled={at === count - 1}>
           <span>Next ›</span>
           {at < count - 1 && <span className="wf-nav-hint">{hint(at + 1)}</span>}
         </button>
