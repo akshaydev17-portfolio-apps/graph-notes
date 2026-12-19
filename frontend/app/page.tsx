@@ -65,7 +65,7 @@ import {
 } from '@/lib/api';
 import { addEdge, addNode, freeSpot, NEW_CARDS, newCard, newId, patchEdge, patchNode, placeNodes, removeItems, splitTags, type CanvasDoc, type NewCard, type Patch } from '@/lib/canvas';
 import { isDirty } from '@/lib/editor';
-import { followLook, membership, routeLook, routesOf, stepFits } from '@/lib/follow';
+import { followLook, membership, openAfterStep, routeLook, routesOf, stepFits } from '@/lib/follow';
 import { addStep, addWorkflow, candidates, moveWorkflow, patchWorkflow, removeStep, removeStepAt, removeWorkflow, routeOf, setStart, stepOf, workflowsOf } from '@/lib/workflows';
 import { clustersByNode, hiddenNodeIds, noteTitle, type GraphSummary, type Side } from '@/lib/graph';
 import {
@@ -413,6 +413,16 @@ export default function Page() {
   const followView = followed?.followable && follow ? stepOf(followed, follow.step) : null;
   const { minimized, minimize, expand } = useMinimized(followView && follow ? follow.workflow : null);
   const stepTo = (i: number) => follow && followed && openFollow({ workflow: follow.workflow, step: Math.max(0, Math.min(i, followed.levels.length - 1)) });
+  // Next/Previous: when a note is open, it moves to the step's lone next card (a split keeps it, no branch chosen).
+  const navTo = (i: number) => {
+    if (!follow || !followed) return;
+    const target = Math.max(0, Math.min(i, followed.levels.length - 1));
+    if (openNote !== null) {
+      const open = openAfterStep(followed, target);
+      if (open) setOpenNote(open);
+    }
+    openFollow({ workflow: follow.workflow, step: target });
+  };
   const followProp = useMemo(() => {
     if (!followed || !followView || !routeDoc || !graph) return null;
     const rectOf = (id: string) => (hidden.has(id) ? null : graph.nodes.find((n) => n.id === id) ?? null);
@@ -1354,6 +1364,7 @@ export default function Page() {
               routes={routes}
               nameOf={nameOf}
               onStep={stepTo}
+              onNav={navTo}
               onFollow={(id, step) => openFollow({ workflow: id, step: step ?? 0 })}
               onOpenNote={editing ? undefined : setOpenNote}
               back={
@@ -1367,7 +1378,7 @@ export default function Page() {
             />
           )}
           {minimized && followed && followView && workflows && (
-            <FollowArrows name={followed.workflow.name || 'Untitled workflow'} step={followView.index} count={followView.count} onStep={stepTo} onExpand={expand} onClose={closeFollow} />
+            <FollowArrows name={followed.workflow.name || 'Untitled workflow'} step={followView.index} count={followView.count} onStep={navTo} onExpand={expand} onClose={closeFollow} />
           )}
           {builtRoute && editor && !follow && (
             <WorkflowEditor

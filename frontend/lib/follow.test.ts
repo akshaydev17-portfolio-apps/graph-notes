@@ -3,13 +3,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import type { CanvasDoc } from './canvas.ts';
+import type { CanvasDoc, CanvasEdge, CanvasNode } from './canvas.ts';
 import {
   READABLE_ZOOM,
   directionsText,
   followIn,
   followLook,
   membership,
+  openAfterStep,
   routeLook,
   routesOf,
   shortCard,
@@ -120,4 +121,21 @@ test('which workflows a card is in, at which step, and which use a link', () => 
   const p2s1 = W2.steps[0].link;
   assert.deepEqual(m.links.get(p2s1)!.map((w) => w.id), [W1.id, W2.id]);
   assert.equal(m.cards.get(idOf('X1')), undefined);
+});
+
+test('after stepping, the note to open is the step\'s only card; a split opens nothing until a branch is chosen', () => {
+  const card = (id: string, x: number, y: number): CanvasNode => ({ id, type: 'text', x, y, width: 260, height: 120, text: id });
+  const link = (id: string, from: string, to: string): CanvasEdge => ({ id, fromNode: from, toNode: to });
+  // a → b → c, and a → d: the route splits right after the start, then b leads on alone.
+  const doc: CanvasDoc = {
+    nodes: [card('a', 0, 0), card('b', 0, 100), card('c', 0, 200), card('d', 200, 100)],
+    edges: [link('ab', 'a', 'b'), link('bc', 'b', 'c'), link('ad', 'a', 'd')],
+    workflows: [{ id: 'w', name: 'W', start: 'a', steps: [{ link: 'ab', from: 'a' }, { link: 'bc', from: 'b' }, { link: 'ad', from: 'a' }] }],
+  };
+  const r = routeOf(workflowsOf(doc)[0], doc);
+  assert.equal(openAfterStep(r, 0), 'a', 'the start is alone');
+  assert.equal(openAfterStep(r, 1), null, 'b and d both follow a: which branch the reader wants is not registered');
+  assert.equal(openAfterStep(r, 2), 'c', 'once b is on the route, c is the only next card');
+  assert.equal(openAfterStep(r, 99), 'c', 'a target past the end clamps to the last step');
+  assert.equal(openAfterStep(r, -2), 'a', 'a target before the start clamps to the first step');
 });

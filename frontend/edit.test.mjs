@@ -2368,6 +2368,43 @@ test('following a workflow walks one depth level per step with Next, Previous an
   assert.deepEqual(errors, []);
 });
 
+test('following, Next and Previous reopen the note on the step\'s one next card, and never at a split', async (t) => {
+  const { page, errors } = await openApp(t, { seed: W1_GRAPH, at: '/graph/?g=w1' });
+  const sheet = page.getByRole('dialog', { name: 'Note' });
+
+  // W2 is one link, P2 → S1: each step is a single card, so the note follows Next and Previous.
+  await page.getByRole('button', { name: 'Workflows (2)' }).click();
+  await rowOf(page, 'W2 · scores').getByRole('button', { name: 'Follow' }).click();
+  const w2 = page.getByRole('complementary', { name: 'Directions: W2 · scores' });
+  await w2.getByText('Step 1 of 2').waitFor();
+  await w2.locator('.wf-here').getByRole('button', { name: 'Open note' }).click();
+  await sheet.locator('.sheet-body h2').waitFor();
+  assert.match(await sheet.locator('.sheet-body h2').textContent(), /^P2 ·/);
+
+  await w2.getByRole('button', { name: /^Next ›/ }).click();
+  await w2.getByText('Step 2 of 2').waitFor();
+  assert.match(await sheet.locator('.sheet-body h2').textContent(), /^S1 ·/, 'Next reopens the note on the only next card');
+
+  await w2.getByRole('button', { name: /^‹ Previous/ }).click();
+  await w2.getByText('Step 1 of 2').waitFor();
+  assert.match(await sheet.locator('.sheet-body h2').textContent(), /^P2 ·/, 'Previous reopens the note on the only previous card');
+  await sheet.getByRole('button', { name: 'Close' }).click();
+
+  // W1 splits right after the start: Next must not choose a branch, so the note stays put.
+  await page.getByRole('button', { name: 'All workflows' }).click();
+  await rowOf(page, 'W1 · axes').getByRole('button', { name: 'Follow' }).click();
+  const w1 = page.getByRole('complementary', { name: 'Directions: W1 · axes' });
+  await w1.getByText('Step 1 of 5').waitFor();
+  await w1.locator('.wf-here').getByRole('button', { name: 'Open note' }).click();
+  await sheet.locator('.sheet-body h2').waitFor();
+  assert.match(await sheet.locator('.sheet-body h2').textContent(), /^P13 ·/);
+
+  await w1.getByRole('button', { name: /^Next ›/ }).click();
+  await w1.getByText('Step 2 of 5').waitFor();
+  assert.match(await sheet.locator('.sheet-body h2').textContent(), /^P13 ·/, 'a split keeps the note as it was: no branch chosen');
+  assert.deepEqual(errors, []);
+});
+
 /** The minimized directions over the canvas: its three buttons. */
 const miniOf = (page) => {
   const mini = page.locator('.canvas > .wf-mini');
