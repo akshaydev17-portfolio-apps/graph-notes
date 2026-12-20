@@ -432,6 +432,13 @@ export default function Page() {
   useEffect(() => {
     if (follow && workflows && routeDoc && !followed?.followable) closeFollow();
   }, [follow, workflows, routeDoc, followed, closeFollow]);
+  // Following starts fresh: an earlier editing selection is dropped, so the directions show rather than its inspector.
+  const followOpen = follow !== null;
+  const followWasOpen = useRef(false);
+  useEffect(() => {
+    if (followOpen && !followWasOpen.current) setSelection(NO_SELECTION);
+    followWasOpen.current = followOpen;
+  }, [followOpen]);
   const builtRoute = editing && wfEditing ? routes.get(wfEditing.id) : undefined;
   useEffect(() => {
     if (wfEditing && (!editing || (workflows && !workflows.some((w) => w.id === wfEditing.id)))) {
@@ -458,6 +465,7 @@ export default function Page() {
     setPanel(null);
     setWfEditing(null);
     setPicking(false);
+    setSelection(NO_SELECTION);
     setFollowFrom(from);
     openFollow({ workflow: id, step });
   };
@@ -944,7 +952,7 @@ export default function Page() {
   const status = editor?.status;
   const writable = online && sync === 'fresh';
   const title = editor?.title ?? data?.title ?? '';
-  const showInspector = editing && panel === null && !follow && !wfEditing && (selection.nodes.length > 0 || selection.edges.length > 0) && editor !== null;
+  const showInspector = editing && panel === null && !wfEditing && (selection.nodes.length > 0 || selection.edges.length > 0) && editor !== null;
 
   // The library, for the panel, the inspector (a note's pictures) and a history preview's count.
   const libraryWanted = mine && writable && !!slug && data?.slug === slug && (editing || panel === 'images' || preview !== null);
@@ -1356,7 +1364,7 @@ export default function Page() {
               onClose={() => setPanel(null)}
             />
           )}
-          {follow && followed?.followable && workflows && (
+          {follow && followed?.followable && workflows && !showInspector && (
             <Directions
               route={followed}
               step={follow.step}
@@ -1377,7 +1385,7 @@ export default function Page() {
               onMinimize={minimize}
             />
           )}
-          {minimized && followed && followView && workflows && (
+          {minimized && followed && followView && workflows && !showInspector && (
             <FollowArrows name={followed.workflow.name || 'Untitled workflow'} step={followView.index} count={followView.count} onStep={navTo} onExpand={expand} onClose={closeFollow} />
           )}
           {builtRoute && editor && !follow && (

@@ -17,6 +17,7 @@
  */
 import { useRef, useState, type ClipboardEvent, type ReactNode } from 'react';
 
+import { NoteMarkdown } from '@/components/ImageViewer';
 import { PickImages, UploadLine, type UploadRow } from '@/components/Panels';
 import { roleLabel, WorkflowTagInput, type CardInWorkflow } from '@/components/Workflows';
 import { cleanTags, joinTags, splitTags, stylePatch, workflowTagsOf, workflowTagsPatch, type CanvasDoc, type CanvasEdge, type CanvasNode, type Patch } from '@/lib/canvas';
@@ -75,13 +76,20 @@ export function Inspector({ doc, selection, onNode, onEdge, onDelete, onClose, i
   const node = selection.nodes.length === 1 && count === 1 ? doc.nodes?.find((n) => n.id === selection.nodes[0]) : undefined;
   const edge = selection.edges.length === 1 && count === 1 ? doc.edges?.find((e) => e.id === selection.edges[0]) : undefined;
   const title = node ? NODE_KIND[node.type] ?? 'Card' : edge ? 'Edge' : `${count} selected`;
+  // Expand: the panel opens to a larger, full-height editor (the note's Raw/Preview/Both toggle gains Both then).
+  const [expanded, setExpanded] = useState(false);
   return (
-    <aside className="panel inspector" aria-label="Edit selection">
+    <aside className={`panel inspector${expanded ? ' expanded' : ''}`} aria-label="Edit selection">
       <header className="panel-head">
         <h2>{title}</h2>
-        <button className="icon-button" onClick={onClose} aria-label="Close">×</button>
+        <span className="panel-head-actions">
+          <button className="icon-button" onClick={() => setExpanded((on) => !on)} aria-label={expanded ? 'Restore the editor' : 'Expand the editor'} title={expanded ? 'Restore the editor' : 'Expand the editor'}>
+            {expanded ? '⤡' : '⤢'}
+          </button>
+          <button className="icon-button" onClick={onClose} aria-label="Close">×</button>
+        </span>
       </header>
-      {node && <NodeFields key={node.id} node={node} images={images} workflows={workflows} onChange={(p, k) => onNode(node.id, p, k)} />}
+      {node && <NodeFields key={node.id} node={node} images={images} workflows={workflows} expanded={expanded} onChange={(p, k) => onNode(node.id, p, k)} />}
       {edge && <EdgeFields key={edge.id} edge={edge} onChange={(p, k) => onEdge(edge.id, p, k)} />}
       {edge && workflows && (workflows.links.get(edge.id) ?? []).length > 0 && (
         <div className="field" role="group" aria-label="Workflows">
@@ -107,8 +115,11 @@ export function Inspector({ doc, selection, onNode, onEdge, onDelete, onClose, i
   );
 }
 
-function NodeFields({ node, images, workflows, onChange }: { node: CanvasNode; images?: NoteImages; workflows?: InspectorWorkflows; onChange: (patch: Patch, key?: string) => void }) {
+function NodeFields({ node, images, workflows, expanded, onChange }: { node: CanvasNode; images?: NoteImages; workflows?: InspectorWorkflows; expanded: boolean; onChange: (patch: Patch, key?: string) => void }) {
   const style = (node.styleAttributes ?? {}) as Record<string, unknown>;
+  // The note text: Raw (the textarea), Preview (its compiled Markdown), or Both (side by side, once expanded).
+  const [view, setView] = useState<'raw' | 'preview' | 'both'>('raw');
+  const mode = view === 'both' && !expanded ? 'raw' : view;
   const setStyle = (key: string, value: string, fallback: string) => onChange(stylePatch(node, { [key]: value === fallback ? undefined : value }));
   const text = typeof node.text === 'string' ? node.text : '';
   // The note and its clusters as typed. They are written back as one text with the
@@ -150,18 +161,31 @@ function NodeFields({ node, images, workflows, onChange }: { node: CanvasNode; i
     <>
       {node.type === 'text' && (
         <>
-          <Field label="Note" hint="Markdown">
-            <textarea
-              ref={textarea}
-              className="input"
-              rows={8}
-              value={current.body}
-              autoFocus={!current.body}
-              onPaste={onPaste}
-              onSelect={(e) => (lastCaret.current = e.currentTarget.selectionStart)}
-              onChange={(e) => write({ body: e.target.value, tags: current.tags }, `text:${node.id}`)}
-            />
-          </Field>
+          <div className="field">
+            <div className="field-head">
+              <span className="field-label">Note <span className="field-hint"> · Markdown</span></span>
+              <span className="seg" role="group" aria-label="Note view">
+                <button type="button" aria-pressed={mode === 'raw'} onClick={() => setView('raw')}>Raw</button>
+                <button type="button" aria-pressed={mode === 'preview'} onClick={() => setView('preview')}>Preview</button>
+                {expanded && <button type="button" aria-pressed={mode === 'both'} onClick={() => setView('both')}>Both</button>}
+              </span>
+            </div>
+            <div className={`note-editor${mode === 'both' ? ' both' : ''}`}>
+              {mode !== 'preview' && (
+                <textarea
+                  ref={textarea}
+                  className="input"
+                  rows={8}
+                  value={current.body}
+                  autoFocus={!current.body}
+                  onPaste={onPaste}
+                  onSelect={(e) => (lastCaret.current = e.currentTarget.selectionStart)}
+                  onChange={(e) => write({ body: e.target.value, tags: current.tags }, `text:${node.id}`)}
+                />
+              )}
+              {mode !== 'raw' && <div className="note-preview"><NoteMarkdown text={current.body} /></div>}
+            </div>
+          </div>
           {images && (
             <NoteImagesField
               body={current.body}

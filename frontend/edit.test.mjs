@@ -2405,6 +2405,71 @@ test('following, Next and Previous reopen the note on the step\'s one next card,
   assert.deepEqual(errors, []);
 });
 
+test('in Edit mode, a card clicked while following opens its inspector and the directions step aside; deselecting brings them back on the same step', async (t) => {
+  const { page, errors } = await openApp(t, { seed: W1_GRAPH, at: '/graph/?g=w1' });
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await page.getByRole('button', { name: 'Workflows (2)' }).click();
+  await rowOf(page, 'W2 · scores').getByRole('button', { name: 'Follow' }).click();
+  const directions = page.getByRole('complementary', { name: 'Directions: W2 · scores' });
+  await directions.getByText('Step 1 of 2').waitFor();
+  await settledView(page);
+
+  // A click on the current card in Edit mode is a selection: it opens the inspector, not a step or the note sheet.
+  await page.locator(`.react-flow__node[data-id="${cardId('P2')}"]`).click();
+  const inspector = page.getByRole('complementary', { name: 'Edit selection' });
+  await inspector.waitFor();
+  assert.equal(await inspector.locator('.panel-head h2').textContent(), 'Note');
+  assert.match(await inspector.locator('textarea').inputValue(), /P2 · card P2/);
+  assert.equal(await directions.count(), 0, 'the directions step aside while the card is being edited');
+  assert.deepEqual(followParams(page), { g: 'w1', w: W1_CANVAS.workflows[1].id, step: '1' }, 'following is kept: same workflow and step');
+
+  // Deselecting (Esc) closes the inspector and brings the directions back on the same step.
+  await page.keyboard.press('Escape');
+  await inspector.waitFor({ state: 'detached' });
+  await directions.getByText('Step 1 of 2').waitFor();
+  assert.equal(followParams(page).step, '1');
+
+  // Stepping still works, and that step's card can be edited too.
+  await directions.getByRole('button', { name: /^Next ›/ }).click();
+  await directions.getByText('Step 2 of 2').waitFor();
+  await settledView(page);
+  await page.locator(`.react-flow__node[data-id="${cardId('S1')}"]`).click();
+  await inspector.waitFor();
+  assert.match(await inspector.locator('textarea').inputValue(), /S1 · card S1/);
+  assert.deepEqual(errors, []);
+});
+
+test('the inspector expands to a full-size editor, and its Note field toggles Raw, Preview and Both (the compiled Markdown)', async (t) => {
+  const { page, errors } = await openApp(t, { seed: W1_GRAPH, at: '/graph/?g=w1' });
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await page.locator(`.react-flow__node[data-id="${cardId('P13')}"]`).click();
+  const inspector = page.getByRole('complementary', { name: 'Edit selection' });
+  await inspector.waitFor();
+
+  // Compact: just Raw and Preview.
+  assert.equal(await inspector.locator('.seg button').count(), 2);
+  await inspector.getByRole('button', { name: 'Expand the editor' }).click();
+  await page.locator('.panel.inspector.expanded').waitFor();
+  assert.equal(await inspector.locator('.seg button').count(), 3, 'Both appears once expanded');
+
+  // Preview compiles the Markdown: the card's heading is an h2, and the textarea yields.
+  await inspector.locator('.seg button', { hasText: 'Preview' }).click();
+  assert.equal(await inspector.locator('textarea').count(), 0, 'no textarea in Preview');
+  assert.match(await inspector.locator('.note-preview h2').textContent(), /P13 · card P13/);
+
+  // Both: raw and compiled side by side.
+  await inspector.locator('.seg button', { hasText: 'Both' }).click();
+  assert.equal(await inspector.locator('textarea').count(), 1);
+  assert.equal(await inspector.locator('.note-preview h2').count(), 1);
+  assert.equal(await inspector.locator('.note-editor.both').count(), 1);
+
+  // Raw returns to the textarea.
+  await inspector.locator('.seg button', { hasText: 'Raw' }).click();
+  assert.match(await inspector.locator('textarea').inputValue(), /^## P13 · card P13/);
+  assert.equal(await inspector.locator('.note-preview').count(), 0);
+  assert.deepEqual(errors, []);
+});
+
 /** The minimized directions over the canvas: its three buttons. */
 const miniOf = (page) => {
   const mini = page.locator('.canvas > .wf-mini');
