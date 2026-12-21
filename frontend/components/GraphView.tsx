@@ -29,7 +29,7 @@
  * go to its step (`onRouteCard`). Building a workflow in Edit mode (`routeEdit`), its steps are solid
  * with a −, the links that could be added dashed with a ＋, and a click on either goes to `onRouteLink`.
  *
- * A card draws its note's pictures as the note sheet does (ImageViewer.tsx CARD_MARKDOWN), fitted to
+ * A card draws its note's pictures as the note sheet does (ImageViewer.tsx CardMarkdown), fitted to
  * its width and cut off at its height. Editing, a file dragged over a note lights that note up ("Drop to
  * add to this note"); over the empty canvas, "Drop to make a new note". The drop goes to the page
  * (`onDropFiles`), which uploads it; while it uploads, or once it failed, the card shows that
@@ -65,15 +65,13 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent } from 'react';
-import Markdown from 'react-markdown';
 
-import { CARD_MARKDOWN } from '@/components/ImageViewer';
+import { CardMarkdown } from '@/components/ImageViewer';
 
 import { hasMoreBelow } from '@/lib/cardFade';
 import { insideGroup, type CanvasDoc } from '@/lib/canvas';
 import { stepViewport, visibleArea, type FollowLook, type RouteLook, type StepFit } from '@/lib/follow';
 import { mergeNodes, sameSelection, selectionAfter, type Selection } from '@/lib/flow';
-import { MARKDOWN_OPTIONS } from '@/lib/markdown';
 import { keepSpaceOnSummaries } from '@/lib/summarySpace';
 import {
   COLLAPSED_HEIGHT,
@@ -205,14 +203,7 @@ function NoteNode({ id, data, selected }: NodeProps<Node<NoteData>>) {
   const state = useContext(CardStates).get(id);
   const accent = canvasColor(n.color, 'var(--card-line)');
   const invisible = n.style.border === 'invisible';
-  const body =
-    n.type === 'text' ? (
-      <Markdown {...MARKDOWN_OPTIONS} components={CARD_MARKDOWN}>
-        {n.text ?? ''}
-      </Markdown>
-    ) : (
-      <p className="note-ref">{noteTitle(n)}</p>
-    );
+  const body = n.type === 'text' ? <CardMarkdown text={n.text ?? ''} /> : <p className="note-ref">{noteTitle(n)}</p>;
   const empty = n.type === 'text' && !(n.text ?? '').trim();
   const mark = data.mark;
   const { bodyRef, textRef, more } = useMoreBelow();
