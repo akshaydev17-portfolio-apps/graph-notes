@@ -381,7 +381,8 @@ frontend/    Next.js static export (basePath /graph), React Flow viewer and edit
 mcp-server/  the local MCP server (its own uv project; never part of a deploy), and its tests
 akshay-docs/superpowers/   spec and phased plan (local only; not tracked)
 docs/deploy.md             one-time Cloudflare setup, deploy order, recovery
-docs/adr/                  decisions (0001: owners, public graphs and the Access Bypass; 0002: signed out, /graph is the public gallery)
+docs/adr/                  decisions (0001: owners, public graphs and the Access Bypass; 0002: signed out, /graph is the public gallery;
+                           0003: a change to one card redraws that card only)
 .github/scripts/           the deploy's Access check and its fixture tests
 ```
 
@@ -442,6 +443,11 @@ removes a picture from a note and deletes one from every card (older versions th
 removed", and a restored one offers Remove line), waits for saved changes, refuses a stale confirm,
 copies pictures with pasted text (from your own graph, from someone else's public one, and not when
 the copy fails), drops and pastes files onto notes and the canvas, and checks the phone layout.
+It also counts what React draws, through a DevTools hook the test installs before the page loads:
+opening a graph compiles each card's Markdown once, and a key typed in one card, its autosave, Undo
+and Redo each draw that one card and no other, also while a workflow is followed
+([ADR 0003](docs/adr/0003-cards-redraw-only-when-they-change.md)); and that a click on a card and a
+drag of a group act on the mode and the document as they are now.
 
 The shared site theme comes only from site-shell (`akshayDev17/site-themes`, `shell/`):
 in production `frontend/worker.js` passes every HTML page through its `compose()` over
