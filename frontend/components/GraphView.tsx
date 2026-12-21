@@ -34,6 +34,13 @@
  * add to this note"); over the empty canvas, "Drop to make a new note". The drop goes to the page
  * (`onDropFiles`), which uploads it; while it uploads, or once it failed, the card shows that
  * (CardStates), in this tab only.
+ *
+ * A change to one card redraws that card and no other (docs/adr/0003-cards-redraw-only-when-they-change.md).
+ * Three things keep it so, and each alone would let every card be drawn again on every keystroke:
+ * a card's `data` stays the same object until something in it changes (lib/flow.ts mergeNodes), so the
+ * callbacks in it must stay the same functions; the card components skip a render that would draw the same
+ * (lib/flow.ts sameCard); and every handler React Flow keeps, or passes down to each card and relationship,
+ * is the same function on every render (useLatest).
  */
 import {
   Background,
@@ -60,18 +67,17 @@ import {
   type EdgeProps,
   type Node,
   type NodeChange,
-  type NodeProps,
   type NodeSelectionChange,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent } from 'react';
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent } from 'react';
 
 import { CardMarkdown } from '@/components/ImageViewer';
 
 import { hasMoreBelow } from '@/lib/cardFade';
 import { insideGroup, type CanvasDoc } from '@/lib/canvas';
 import { stepViewport, visibleArea, type FollowLook, type RouteLook, type StepFit } from '@/lib/follow';
-import { mergeNodes, sameSelection, selectionAfter, type Selection } from '@/lib/flow';
+import { mergeNodes, sameCard, sameSelection, selectionAfter, type CardInputs, type Selection } from '@/lib/flow';
 import { keepSpaceOnSummaries } from '@/lib/summarySpace';
 import {
   COLLAPSED_HEIGHT,
@@ -105,7 +111,14 @@ type CardMark = { step: number | null; pill: string | null; role: string };
 type NoteData = { node: GraphNode; editing: boolean; onResized: Resized; dropTarget?: boolean; mark?: CardMark };
 type GroupData = NoteData & { collapsed: boolean; onToggle: (id: string) => void };
 
+/** What a card component is given: only what it is drawn from (lib/flow.ts CardInputs), so sameCard can tell when to redraw it. */
+type CardProps<D> = CardInputs & { data: D; selected: boolean };
+
 const MIN_SIZE = 40;
+/** One value each, not a new one per render: React Flow compares what it is handed by identity. */
+const DELETE_KEYS = ['Backspace', 'Delete'];
+const FIT_VIEW = { maxZoom: 1 };
+const PRO_OPTIONS = { hideAttribution: true };
 /** How wide, in flow units, the invisible stroke a relationship is clicked by is. */
 const LINK_HIT_WIDTH = 24;
 const SIDES = [
@@ -114,6 +127,17 @@ const SIDES = [
   ['bottom', Position.Bottom],
   ['left', Position.Left],
 ] as const;
+
+/**
+ * `fn` as one function that is the same on every render and always runs the newest `fn`: it sees the props
+ * and state of the latest render, as a handler written inline does, without being a new function each time.
+ * For handlers only (called from an event, never while rendering).
+ */
+function useLatest<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => R {
+  const latest = useRef(fn);
+  latest.current = fn;
+  return useCallback((...args: A) => latest.current(...args), []);
+}
 
 function SideHandles({ editing }: { editing: boolean }) {
   return SIDES.map(([id, position]) => (
@@ -198,7 +222,7 @@ const keepSummaryClick = (e: MouseEvent<HTMLElement>) => {
   if ((e.target as Element).closest('summary')) e.stopPropagation();
 };
 
-function NoteNode({ id, data, selected }: NodeProps<Node<NoteData>>) {
+const NoteNode = memo(function NoteNode({ id, data, selected }: CardProps<NoteData>) {
   const n = data.node;
   const state = useContext(CardStates).get(id);
   const accent = canvasColor(n.color, 'var(--card-line)');
@@ -245,9 +269,9 @@ function NoteNode({ id, data, selected }: NodeProps<Node<NoteData>>) {
     </div>
     </>
   );
-}
+}, sameCard);
 
-function GroupNode({ id, data, selected }: NodeProps<Node<GroupData>>) {
+const GroupNode = memo(function GroupNode({ id, data, selected }: CardProps<GroupData>) {
   const n = data.node;
   const accent = canvasColor(n.color, 'var(--muted)');
   return (
@@ -266,7 +290,7 @@ function GroupNode({ id, data, selected }: NodeProps<Node<GroupData>>) {
       </button>
     </div>
   );
-}
+}, sameCard);
 
 // 'canvasGroup', not 'group': React Flow styles its built-in 'group' type as a white box.
 const nodeTypes = { note: NoteNode, canvasGroup: GroupNode };
@@ -579,7 +603,8 @@ export function GraphView(props: {
   const flow = useReactFlow();
   const selectedNodes = useMemo(() => new Set(selection.nodes), [selection.nodes]);
   const selectedEdges = useMemo(() => new Set(selection.edges), [selection.edges]);
-  const onResized = useCallback<Resized>((id, rect) => onPlace(new Map([[id, rect]])), [onPlace]);
+  // In every card's `data`, so it must never be a new function: a new one is a new `data` for every card.
+  const onResized = useLatest<Parameters<Resized>, void>((id, rect) => onPlace(new Map([[id, rect]])));
 
   // The relationship clicked last (for this graph only).
   const [pinned, setPinned] = useState<{ slug: string; link: string } | null>(null);
@@ -592,14 +617,12 @@ export function GraphView(props: {
   // Next and Previous return to the step from a clicked link.
   const followKey = props.follow ? props.fit?.key : undefined;
   useEffect(() => setPinned(null), [followKey]);
-  // The toggle's click does not reach onNodeClick, but it is a click elsewhere all the same.
-  const toggleGroup = useCallback(
-    (id: string) => {
-      setPinned(null);
-      onToggleGroup(id);
-    },
-    [onToggleGroup],
-  );
+  // The toggle's click does not reach onNodeClick, but it is a click elsewhere all the same. In every
+  // group's `data`, as onResized is.
+  const toggleGroup = useLatest((id: string) => {
+    setPinned(null);
+    onToggleGroup(id);
+  });
 
   // Where a dragged file would land: a note's id, '' for the empty canvas, null when nothing is dragged.
   const [dropAt, setDropAt] = useState<string | null>(null);
@@ -635,54 +658,46 @@ export function GraphView(props: {
   // Building a route, a click on a link adds or removes a step and a click on a card may pick the start:
   // neither selects what was clicked (nor pans to it).
   const building = routeEdit ? (routeEdit.picking ? 'picking' : 'links') : null;
-  const select = useCallback(
-    (kind: keyof Selection, changes: { id: string; selected: boolean }[]) => {
-      if (!editing || changes.length === 0) return;
-      if ((building === 'links' && kind === 'edges') || (building === 'picking' && kind === 'nodes')) return;
-      const next = selectionAfter(selectionNow.current, kind, changes);
-      if (sameSelection(next, selectionNow.current)) return;
-      selectionNow.current = next;
-      onSelect(next);
-    },
-    [editing, onSelect, building],
-  );
+  const select = (kind: keyof Selection, changes: { id: string; selected: boolean }[]) => {
+    if (!editing || changes.length === 0) return;
+    if ((building === 'links' && kind === 'edges') || (building === 'picking' && kind === 'nodes')) return;
+    const next = selectionAfter(selectionNow.current, kind, changes);
+    if (sameSelection(next, selectionNow.current)) return;
+    selectionNow.current = next;
+    onSelect(next);
+  };
+
+  // The handlers from here on are React Flow's: it keeps them in its store, and hands the three clicks down
+  // to every card and relationship. Each is one function for good (useLatest) that reads the latest render,
+  // so no render gives React Flow a new one, and none of them acts on a document or a selection gone by.
 
   // Moves and measured sizes are React Flow's to keep. Removals are not applied here: React Flow
   // also calls `onDelete`, and the page takes them out of the document.
-  const onNodesChange = useCallback(
-    (changes: NodeChange[]) => {
-      const own = changes.filter((c) => c.type === 'position' || c.type === 'dimensions');
-      if (own.length) setNodes((ns) => applyNodeChanges(own, ns));
-      select('nodes', changes.filter((c): c is NodeSelectionChange => c.type === 'select'));
-    },
-    [select],
-  );
-  const onEdgesChange = useCallback(
-    (changes: EdgeChange[]) => select('edges', changes.flatMap((c) => (c.type === 'select' ? [c] : []))),
-    [select],
-  );
+  const onNodesChange = useLatest((changes: NodeChange[]) => {
+    const own = changes.filter((c) => c.type === 'position' || c.type === 'dimensions');
+    if (own.length) setNodes((ns) => applyNodeChanges(own, ns));
+    select('nodes', changes.filter((c): c is NodeSelectionChange => c.type === 'select'));
+  });
+  const onEdgesChange = useLatest((changes: EdgeChange[]) => select('edges', changes.flatMap((c) => (c.type === 'select' ? [c] : []))));
 
-  const onNodeDragStart = useCallback(
-    (_: MouseEvent, __: Node, dragged: Node[]) => {
-      if (!doc) return;
-      const moving = new Set(dragged.map((n) => n.id));
-      const next: Carry = { start: new Map(), by: new Map() };
-      for (const n of dragged) {
-        next.start.set(n.id, { ...n.position });
-        if (n.type !== 'canvasGroup') continue;
-        for (const inner of insideGroup(doc, n.id)) {
-          if (moving.has(inner) || next.by.has(inner)) continue;
-          const at = doc.nodes?.find((c) => c.id === inner);
-          if (at) {
-            next.start.set(inner, { x: at.x, y: at.y });
-            next.by.set(inner, n.id);
-          }
+  const onNodeDragStart = useLatest((_: MouseEvent, __: Node, dragged: Node[]) => {
+    if (!doc) return;
+    const moving = new Set(dragged.map((n) => n.id));
+    const next: Carry = { start: new Map(), by: new Map() };
+    for (const n of dragged) {
+      next.start.set(n.id, { ...n.position });
+      if (n.type !== 'canvasGroup') continue;
+      for (const inner of insideGroup(doc, n.id)) {
+        if (moving.has(inner) || next.by.has(inner)) continue;
+        const at = doc.nodes?.find((c) => c.id === inner);
+        if (at) {
+          next.start.set(inner, { x: at.x, y: at.y });
+          next.by.set(inner, n.id);
         }
       }
-      carry.current = next;
-    },
-    [doc],
-  );
+    }
+    carry.current = next;
+  });
 
   const onNodeDrag = useCallback((_: MouseEvent, __: Node, dragged: Node[]) => {
     const c = carry.current;
@@ -703,23 +718,37 @@ export function GraphView(props: {
     );
   }, []);
 
-  const onNodeDragStop = useCallback(
-    (_: MouseEvent, __: Node, dragged: Node[]) => {
-      const c = carry.current;
-      carry.current = null;
-      if (!c) return;
-      const ids = new Set([...dragged.map((n) => n.id), ...c.by.keys()]);
-      const moved = new Map<string, Rect>();
-      for (const n of flow.getNodes()) {
-        const s = c.start.get(n.id);
-        if (ids.has(n.id) && s && (Math.round(n.position.x) !== Math.round(s.x) || Math.round(n.position.y) !== Math.round(s.y))) {
-          moved.set(n.id, { x: n.position.x, y: n.position.y });
-        }
+  const onNodeDragStop = useLatest((_: MouseEvent, __: Node, dragged: Node[]) => {
+    const c = carry.current;
+    carry.current = null;
+    if (!c) return;
+    const ids = new Set([...dragged.map((n) => n.id), ...c.by.keys()]);
+    const moved = new Map<string, Rect>();
+    for (const n of flow.getNodes()) {
+      const s = c.start.get(n.id);
+      if (ids.has(n.id) && s && (Math.round(n.position.x) !== Math.round(s.x) || Math.round(n.position.y) !== Math.round(s.y))) {
+        moved.set(n.id, { x: n.position.x, y: n.position.y });
       }
-      if (moved.size) onPlace(moved);
-    },
-    [flow, onPlace],
-  );
+    }
+    if (moved.size) onPlace(moved);
+  });
+
+  const onConnect = useLatest((c: Connection) => {
+    if (c.source && c.target && c.source !== c.target) {
+      props.onConnect(c.source, (c.sourceHandle ?? 'right') as Side, c.target, (c.targetHandle ?? 'left') as Side);
+    }
+  });
+  const onDelete = useLatest(({ nodes: ns, edges: es }: { nodes: Node[]; edges: Edge[] }) => props.onDelete(ns.map((n) => n.id), es.map((e) => e.id)));
+  const onEdgeClick = useLatest((_: MouseEvent, edge: Edge) => {
+    if (routeEdit && !routeEdit.picking && props.onRouteLink) props.onRouteLink(edge.id);
+    else pin(edge.id);
+  });
+  const onPaneClick = useLatest(() => setPinned(null));
+  const onNodeClick = useLatest((_: MouseEvent, node: Node) => {
+    setPinned(null);
+    if (node.type === 'note' && ((followLook && !editing) || routeEdit?.picking) && props.onRouteCard) props.onRouteCard(node.id);
+    else if (!editing && node.type === 'note') props.onOpenNote(node.id);
+  });
 
   /** The text note under a dragged file, '' for anywhere else on the canvas, or null when it carries no file. */
   const dropTargetOf = (e: DragEvent): string | null => {
@@ -768,35 +797,24 @@ export function GraphView(props: {
       elementsSelectable={editing}
       edgesFocusable={editing}
       zoomOnDoubleClick={!editing}
-      deleteKeyCode={editing ? ['Backspace', 'Delete'] : null}
+      deleteKeyCode={editing ? DELETE_KEYS : null}
       onNodeDragStart={onNodeDragStart}
       onNodeDrag={onNodeDrag}
       onNodeDragStop={onNodeDragStop}
-      onConnect={(c: Connection) => {
-        if (c.source && c.target && c.source !== c.target) {
-          props.onConnect(c.source, (c.sourceHandle ?? 'right') as Side, c.target, (c.targetHandle ?? 'left') as Side);
-        }
-      }}
-      onDelete={({ nodes: ns, edges: es }) => props.onDelete(ns.map((n) => n.id), es.map((e) => e.id))}
+      onConnect={onConnect}
+      onDelete={onDelete}
       onDoubleClick={onDoubleClick}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
-      onEdgeClick={(_, edge) => {
-        if (routeEdit && !routeEdit.picking && props.onRouteLink) props.onRouteLink(edge.id);
-        else pin(edge.id);
-      }}
-      onPaneClick={() => setPinned(null)}
-      onNodeClick={(_, node) => {
-        setPinned(null);
-        if (node.type === 'note' && ((followLook && !editing) || routeEdit?.picking) && props.onRouteCard) props.onRouteCard(node.id);
-        else if (!editing && node.type === 'note') props.onOpenNote(node.id);
-      }}
+      onEdgeClick={onEdgeClick}
+      onPaneClick={onPaneClick}
+      onNodeClick={onNodeClick}
       fitView
-      fitViewOptions={{ maxZoom: 1 }}
+      fitViewOptions={FIT_VIEW}
       minZoom={0.05}
       maxZoom={3}
-      proOptions={{ hideAttribution: true }}
+      proOptions={PRO_OPTIONS}
     >
       <FocusCluster graph={graph} focus={props.focusCluster} hidden={hidden} />
       <FollowFit fit={props.fit ?? null} />

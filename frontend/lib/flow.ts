@@ -55,6 +55,23 @@ export function mergeNodes(current: Node[], next: Node[], before: Node[]): Node[
   });
 }
 
+/**
+ * All that a card (a note or a group) is drawn from, of what React Flow hands its component. React Flow's
+ * own wrapper around the card places it, sizes it and marks it as dragged, so the rest of what it passes
+ * (the position, the measured size, `dragging`) changes nothing inside the card.
+ */
+export type CardInputs = { id: string; data: unknown; selected?: boolean };
+
+/**
+ * Whether a card would be drawn the same again, so its component can skip the render (React's `memo`).
+ * `data` is compared by identity: mergeNodes keeps a card's `data` the same object until something in it
+ * changes, and hands a new one when anything does. A card component must read nothing outside CardInputs
+ * (and its own state and context), or it would show something stale.
+ */
+export function sameCard(a: CardInputs, b: CardInputs): boolean {
+  return a.id === b.id && a.data === b.data && a.selected === b.selected;
+}
+
 /** The selection after React Flow selected or deselected some cards (`nodes`) or relationships (`edges`). */
 export function selectionAfter(selection: Selection, kind: keyof Selection, changes: { id: string; selected: boolean }[]): Selection {
   const ids = new Set(selection[kind]);

@@ -98,28 +98,35 @@ export function useEditor(source: GraphResponse | null, onSaved: (res: GraphResp
     };
   }, []);
 
-  const update = (step: (e: Editor) => Editor) => setEditor((e) => (e ? step(e) : e));
-  return {
-    editor,
-    edit: (change: (doc: CanvasDoc) => CanvasDoc, key?: string) => update((e) => edited(e, change(e.doc), key ?? null)),
-    undo: () => update(undone),
-    /** The server moved the graph to `version` without changing its content (visibility). */
-    rebase: (version: number) => update((e) => rebased(e, version)),
-    redo: () => update(redone),
-    rename: (title: string) => update((e) => renamed(e, title)),
-    retry: () => update(retry),
-    keepMine: () => update(keptMine),
-    /** The reader already agreed to drop unsaved edits: leaving the page asks nothing more. */
-    allowLeaving: () => {
-      leavingAllowed.current = true;
-    },
-    /** Conflict, "load theirs" (or any reload that should drop local edits). */
-    reset: (res: GraphResponse) => {
-      const n = versionNumber(res.version);
-      if (!res.canvas || n === null) return;
-      const next = loaded(res.slug, n, res.canvas, res.title);
-      current.current = next;
-      setEditor(next);
-    },
-  };
+  // The same functions for as long as the page is open (made once, kept in state), so that what is built
+  // from them (the canvas's handlers, the keyboard shortcuts) is not rebuilt on every render: a new `edit`
+  // used to reach every card on the canvas and redraw it (docs/adr/0003-cards-redraw-only-when-they-change.md).
+  // None of them may read `editor` from the render that made it: each asks React for the editor as it is when
+  // the change is applied (setEditor's updater), or goes through a ref.
+  const [actions] = useState(() => {
+    const update = (step: (e: Editor) => Editor) => setEditor((e) => (e ? step(e) : e));
+    return {
+      edit: (change: (doc: CanvasDoc) => CanvasDoc, key?: string) => update((e) => edited(e, change(e.doc), key ?? null)),
+      undo: () => update(undone),
+      /** The server moved the graph to `version` without changing its content (visibility). */
+      rebase: (version: number) => update((e) => rebased(e, version)),
+      redo: () => update(redone),
+      rename: (title: string) => update((e) => renamed(e, title)),
+      retry: () => update(retry),
+      keepMine: () => update(keptMine),
+      /** The reader already agreed to drop unsaved edits: leaving the page asks nothing more. */
+      allowLeaving: () => {
+        leavingAllowed.current = true;
+      },
+      /** Conflict, "load theirs" (or any reload that should drop local edits). */
+      reset: (res: GraphResponse) => {
+        const n = versionNumber(res.version);
+        if (!res.canvas || n === null) return;
+        const next = loaded(res.slug, n, res.canvas, res.title);
+        current.current = next;
+        setEditor(next);
+      },
+    };
+  });
+  return { editor, ...actions };
 }

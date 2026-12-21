@@ -4,7 +4,7 @@ import { test } from 'node:test';
 
 import type { Node } from '@xyflow/react';
 
-import { mergeNodes, sameField, selectionAfter, sameSelection } from './flow.ts';
+import { mergeNodes, sameCard, sameField, selectionAfter, sameSelection } from './flow.ts';
 
 const onToggle = () => {};
 const card = (id: string, extra: Partial<Node> = {}): Node => ({
@@ -90,6 +90,46 @@ test('a new callback in the data is taken, even when the plain data is equal', (
   assert.equal((merged[0].data as { onToggle: unknown }).onToggle, other);
   assert.equal(sameField({ f: onToggle, n: { x: 1 } }, { f: onToggle, n: { x: 1 } }), true);
   assert.equal(sameField({ f: onToggle }, { f: other }), false);
+});
+
+test('typing in one card hands React Flow one new card: every other card, and its data, is the very same object', () => {
+  // What the canvas builds on every keystroke: every card again from the document, each with a new `data`.
+  const build = (texts: Record<string, string>) =>
+    Object.entries(texts).map(([id, text]) => card(id, { data: { node: { id, text }, editing: true, onToggle } }));
+  const built = build({ a: 'note a', b: 'note b', c: 'note c' });
+  const held = built.map((n) => ({ ...n, measured: { width: 240, height: 110 } }));
+  const rebuilt = build({ a: 'note a', b: 'note b!', c: 'note c' });
+
+  const merged = mergeNodes(held, rebuilt, built);
+
+  assert.equal(merged[0], held[0], 'a card that was not typed in is the same object');
+  assert.equal(merged[2], held[2]);
+  assert.notEqual(merged[1], held[1], 'the card typed in is a new one');
+  assert.equal((merged[1].data as { node: { text: string } }).node.text, 'note b!', 'with the new text');
+  // Which is what lets a card skip being drawn again.
+  const drawnFrom = (n: Node) => ({ id: n.id, data: n.data, selected: n.selected });
+  assert.deepEqual(merged.map((n, i) => sameCard(drawnFrom(held[i]), drawnFrom(n))), [true, false, true]);
+});
+
+test('a callback that is a new function on every render would make every card a new one', () => {
+  const built = [card('a'), card('b')];
+  const rebuilt = built.map((n) => ({ ...n, data: { ...n.data, onToggle: () => {} } }));
+  const merged = mergeNodes(built, rebuilt, built);
+  assert.deepEqual(merged.map((n, i) => n === built[i]), [false, false], 'so the callbacks in a card’s data must stay the same functions');
+});
+
+test('a card is drawn again for new data or a change of selection, and for nothing else React Flow passes it', () => {
+  const data = { node: { id: 'a', text: 'note a' }, editing: true };
+  const drawn = { id: 'a', data, selected: false };
+  // React Flow passes a card component much more than it is drawn from: where it is, its size, whether it is being dragged.
+  const moved = { ...drawn, positionAbsoluteX: 40, positionAbsoluteY: 12, width: 300, height: 150, dragging: true, zIndex: 3 };
+  assert.equal(sameCard(drawn, moved), true, 'a drag or a resize in progress redraws nothing inside the card');
+  assert.equal(sameCard(drawn, { ...drawn }), true);
+
+  assert.equal(sameCard(drawn, { ...drawn, selected: true }), false, 'selected: the resize handles show');
+  assert.equal(sameCard(drawn, { ...drawn, data: { ...data, node: { id: 'a', text: 'edited' } } }), false, 'new text');
+  assert.equal(sameCard(drawn, { ...drawn, data: { ...data } }), false, 'data is compared by identity: mergeNodes keeps it the same object while nothing in it changed');
+  assert.equal(sameCard(drawn, { ...drawn, id: 'b' }), false);
 });
 
 test('React Flow’s select and deselect changes become the page’s selection', () => {
