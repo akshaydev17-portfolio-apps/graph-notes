@@ -73,8 +73,8 @@ async function start(t, command, args, options, ready) {
  *  also starts a second API as that person, over the same database and image bucket
  *  (`otherApi`), as a second signed-in user sees the same Worker. `seed` makes more graphs first,
  *  `{slug: {title, canvas, public?}}`, each saved once (version 2, or 3 once made public); `at`
- *  is the address the tab opens. */
-async function openApp(t, { phone = false, cameFrom = null, publish = [], signedOut = false, someoneElse = null, seed = {}, at = '/graph/?g=example' } = {}) {
+ *  is the address the tab opens. `init` is a function run in the page before any of its scripts. */
+async function openApp(t, { phone = false, cameFrom = null, publish = [], signedOut = false, someoneElse = null, seed = {}, at = '/graph/?g=example', init = null } = {}) {
   const [port, inspector, apiPort] = [await freePort(), await freePort(), await freePort()];
   const base = `http://127.0.0.1:${port}`;
   const api = `http://127.0.0.1:${apiPort}`;
@@ -133,6 +133,7 @@ async function openApp(t, { phone = false, cameFrom = null, publish = [], signed
     // stops) is a network failure to the page, not an error of the test.
     return route.fetch({ url: api + url.pathname + url.search }).then((response) => route.fulfill({ response }), () => route.abort().catch(() => {}));
   });
+  if (init) await context.addInitScript(init);
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (err) => errors.push(String(err)));
@@ -3333,5 +3334,249 @@ test('on phones from 320px to 640px wide the directions are a bottom sheet with 
     assert.ok(fit.nextBottom <= fit.height, `at ${width}px Next is on screen`);
     assert.ok(fit.page <= fit.viewport, `at ${width}px the page (${fit.page}px) does not scroll sideways`);
   }
+  assert.deepEqual(errors, []);
+});
+
+// ── What is drawn again ──────────────────────────────────────────────────────────────────────────
+// A change to one card draws that card again and no other, and a card's Markdown is compiled only when
+// its text changes (docs/adr/0003-cards-redraw-only-when-they-change.md). Nothing on the page shows a
+// render that changed nothing, so these tests ask React: it reports every commit to a DevTools hook that
+// is there before it loads, in a production build too. watchRenders is such a hook. After each commit it
+// walks the part of the tree React worked on, the way React DevTools does, and notes every card component
+// that rendered (`cards`, by card id) and every card whose Markdown was compiled (`compiled`:
+// react-markdown's own component rendering inside a card). It reads React's fibers, which are React's
+// internals: `commits` lets a test tell "nothing was drawn again" from "React never called the hook".
+function watchRenders() {
+  const seen = { commits: 0, cards: [], compiled: [] };
+  window.__renders = seen;
+  const RENDERED = 1; // React's PerformedWork flag: the component ran and its output was used
+  const isComponent = (f) => typeof f.type === 'function';
+  // React Flow gives a card component its `type` and its `data`; react-markdown is given the text and its plugins.
+  const cardOf = (f) => (isComponent(f) && f.memoizedProps?.type === 'note' && f.memoizedProps.data?.node ? f.memoizedProps.id : null);
+  const isMarkdown = (f) => isComponent(f) && Array.isArray(f.memoizedProps?.rehypePlugins) && typeof f.memoizedProps.children === 'string';
+  const walk = (f, card, mounted) => {
+    const rendered = mounted || (f.flags & RENDERED) !== 0;
+    const own = cardOf(f);
+    if (own !== null) {
+      card = own;
+      if (rendered) seen.cards.push(own);
+    } else if (card !== null && rendered && isMarkdown(f)) seen.compiled.push(card);
+    // The same children as before the commit: React did no work below here.
+    if (!mounted && f.alternate && f.child === f.alternate.child) return;
+    // A child with no earlier self was mounted in this commit, and so was everything under it.
+    for (let c = f.child; c; c = c.sibling) walk(c, card, mounted || c.alternate === null);
+  };
+  window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+    supportsFiber: true,
+    isDisabled: false,
+    renderers: new Map(),
+    inject: () => 1,
+    checkDCE() {},
+    onScheduleFiberRoot() {},
+    onCommitFiberUnmount() {},
+    onPostCommitFiberRoot() {},
+    onCommitFiberRoot(_, root) {
+      seen.commits++;
+      walk(root.current, null, false);
+    },
+  };
+}
+/** What was drawn since the last call, and starts the count again. */
+const rendersOf = (page) =>
+  page.evaluate(() => {
+    const seen = window.__renders;
+    const now = { commits: seen.commits, cards: [...seen.cards].sort(), compiled: [...seen.compiled].sort() };
+    Object.assign(seen, { commits: 0, cards: [], compiled: [] });
+    return now;
+  });
+/** Waits until React has committed nothing for `quiet` ms. */
+const rendersSettle = (page, quiet = 700) =>
+  page.evaluate(async (quiet) => {
+    for (let last = -1, since = Date.now(); Date.now() - since < quiet; await new Promise((r) => setTimeout(r, 50))) {
+      if (window.__renders.commits !== last) [last, since] = [window.__renders.commits, Date.now()];
+    }
+  }, quiet);
+const cardText = (page, id) => cardOf(page, id).locator('.note-body').textContent();
+const savedBadge = (page) => page.locator('.status .badge', { hasText: /^Saved · v/ });
+/** The cards on the canvas (a collapsed group's cards are not), by id. */
+const cardsShown = (page) => page.locator('.react-flow__node-note').evaluateAll((ns) => ns.map((n) => n.dataset.id).sort());
+
+test('opening a graph compiles each card\'s Markdown once, however often the page is drawn again while it loads', async (t) => {
+  const { page, errors } = await openApp(t, { init: watchRenders });
+  // The list, the graph, its fresh copy, the service worker, the other graphs saved for offline: each one a change of page state.
+  await page.locator('.status .badge.ok', { hasText: 'Offline ready' }).waitFor();
+  await rendersSettle(page, 1500);
+  const drawn = await rendersOf(page);
+  const cards = await cardsShown(page);
+  assert.ok(cards.length >= 6, `the example's cards are on the canvas (${cards.length})`);
+  assert.ok(drawn.commits > 3, `React reported its commits to the test's hook (${drawn.commits})`);
+  assert.deepEqual(drawn.compiled, cards, 'each card\'s Markdown was compiled once');
+  assert.deepEqual([...new Set(drawn.cards)], cards, 'and every card was drawn');
+  assert.deepEqual(errors, []);
+});
+
+test('typing in a card draws that card again and no other, at the key and at the autosave; the card shows the new text, and Undo and Redo still change it', async (t) => {
+  const { page, errors, stored } = await openApp(t, { init: watchRenders });
+  const before = nodeOf(await stored('example'), 'pwa').text;
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await chooseCard(page, 'pwa');
+  const area = page.locator('.inspector textarea');
+  await area.focus();
+  await area.evaluate((el) => el.setSelectionRange(0, 0));
+  const shown = await area.inputValue(); // the note without its clusters line, which has its own field
+  await rendersSettle(page);
+  await rendersOf(page);
+
+  // One key, then the autosave that follows it (the save status changes three times, the saved version once).
+  await page.keyboard.type('Z');
+  await page.waitForFunction(() => document.querySelector('.react-flow__node[data-id="pwa"] .note-body')?.textContent.includes('Z'));
+  await savedBadge(page).waitFor();
+  assert.equal(nodeOf(await eventually(() => stored('example'), (g) => nodeOf(g, 'pwa').text !== before), 'pwa').text, `Z${before}`, 'the key was saved');
+  await rendersSettle(page);
+  const typed = await rendersOf(page);
+  assert.ok(typed.commits > 0, 'React reported its commits to the test\'s hook');
+  assert.deepEqual(typed.compiled, ['pwa'], 'only the edited card\'s Markdown was compiled, once');
+  assert.deepEqual([...new Set(typed.cards)], ['pwa'], 'only the edited card was drawn again');
+
+  // Undo (the toolbar) and Redo (the keyboard, once the text box is left): each reaches the card, and only it.
+  await undoButton(page).click();
+  await page.waitForFunction(() => !document.querySelector('.react-flow__node[data-id="pwa"] .note-body')?.textContent.includes('Z'));
+  assert.equal(await area.inputValue(), shown, 'Undo took the key back in the inspector');
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await page.waitForFunction(() => document.querySelector('.react-flow__node[data-id="pwa"] .note-body')?.textContent.includes('Z'));
+  assert.equal(await area.inputValue(), `Z${shown}`, 'Redo brought it back');
+  await page.keyboard.press('ControlOrMeta+z');
+  await page.waitForFunction(() => !document.querySelector('.react-flow__node[data-id="pwa"] .note-body')?.textContent.includes('Z'));
+  await savedBadge(page).waitFor();
+  assert.equal(nodeOf(await eventually(() => stored('example'), (g) => nodeOf(g, 'pwa').text === before), 'pwa').text, before, 'the undone text was saved');
+  await rendersSettle(page);
+  const undone = await rendersOf(page);
+  assert.deepEqual(undone.compiled, ['pwa', 'pwa', 'pwa'], 'each of Undo, Redo and Undo compiled the one card whose text it changed');
+  assert.deepEqual([...new Set(undone.cards)], ['pwa']);
+
+  // Selecting another card draws the two whose selection changed.
+  await chooseCard(page, 'd1');
+  await rendersSettle(page);
+  const selected = await rendersOf(page);
+  assert.deepEqual([...new Set(selected.cards)], ['d1', 'pwa'], 'a change of selection draws the card left and the card chosen');
+  assert.deepEqual(selected.compiled, [], 'and compiles nothing');
+  assert.deepEqual(errors, []);
+});
+
+test('following a workflow in Edit mode, typing in a card still draws only that card, and stepping on redraws the cards whose look changes', async (t) => {
+  const { page, errors } = await openApp(t, { seed: W1_GRAPH, at: '/graph/?g=w1', init: watchRenders });
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await page.getByRole('button', { name: 'Workflows (2)' }).click();
+  await rowOf(page, 'W2 · scores').getByRole('button', { name: 'Follow' }).click();
+  const directions = page.getByRole('complementary', { name: 'Directions: W2 · scores' });
+  await directions.getByText('Step 1 of 2').waitFor();
+  await settledView(page);
+  const p2 = cardId('P2');
+  await cardOf(page, p2).click();
+  const area = page.locator('.inspector textarea');
+  await area.focus();
+  await rendersSettle(page);
+  await rendersOf(page);
+
+  // The step's look is worked out again from the document on every key; it comes out the same for every card.
+  await page.keyboard.type('!');
+  await page.waitForFunction((id) => document.querySelector(`.react-flow__node[data-id="${id}"] .note-body`)?.textContent.includes('!'), p2);
+  await savedBadge(page).waitFor();
+  await rendersSettle(page);
+  const typed = await rendersOf(page);
+  assert.deepEqual(typed.compiled, [p2], 'only the edited card\'s Markdown was compiled');
+  assert.deepEqual([...new Set(typed.cards)], [p2], 'only the edited card was drawn again');
+
+  // The click handlers read the step as it is now: after Next, the card that is current is the new step's.
+  await area.blur();
+  await page.keyboard.press('Escape');
+  await directions.getByRole('button', { name: /^Next ›/ }).click();
+  await directions.getByText('Step 2 of 2').waitFor();
+  await settledView(page);
+  const roles = await rolesOf(page);
+  assert.deepEqual(withRole(roles, 'current'), ['S1'], 'the step\'s look reached the cards');
+  await rendersSettle(page);
+  const stepped = await rendersOf(page);
+  assert.ok(stepped.cards.includes(cardId('S1')) && stepped.cards.includes(p2), 'the cards whose role changed were drawn again');
+  assert.deepEqual(stepped.compiled, [], 'and no Markdown was compiled for a change of look');
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await directions.getByText('Step 2 of 2').waitFor();
+  await cardOf(page, cardId('S1')).click();
+  const sheet = page.locator('.sheet-body');
+  await sheet.waitFor();
+  assert.match(await sheet.textContent(), /S1 · card S1/, 'viewing, a click on the current card opens its note');
+  assert.deepEqual(errors, []);
+});
+
+test('a click on a card does what the mode it is clicked in says: the note viewing, the selection editing, and the note again with the text just typed', async (t) => {
+  const { page, errors } = await openApp(t);
+  const sheet = page.locator('.sheet-body');
+  await cardOf(page, 'pwa').click();
+  await sheet.waitFor();
+  assert.match(await sheet.textContent(), /Installed on the phone/);
+  await page.locator('.sheet-close').click();
+  await sheet.waitFor({ state: 'detached' });
+
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await chooseCard(page, 'pwa');
+  assert.equal(await sheet.count(), 0, 'editing, the click selects the card and opens no note');
+  const area = page.locator('.inspector textarea');
+  await area.fill('## PWA\nTyped just now.');
+  await page.waitForFunction(() => document.querySelector('.react-flow__node[data-id="pwa"] .note-body')?.textContent.includes('Typed just now.'));
+  assert.doesNotMatch(await cardText(page, 'pwa'), /Installed on the phone/, 'the card shows the new text, not the old');
+  assert.match(await cardText(page, 'd1'), /The structured mirror/, 'and another card still shows its own');
+
+  await page.getByRole('button', { name: 'Done' }).click();
+  await cardOf(page, 'pwa').click();
+  await sheet.waitFor();
+  assert.match(await sheet.textContent(), /Typed just now\./, 'viewing again, the click opens the note, with the text just typed');
+  assert.deepEqual(await selectedCards(page), [], 'and selects nothing');
+  assert.deepEqual(errors, []);
+});
+
+test('a group that is dragged carries a card that was dragged into it a moment before', async (t) => {
+  const { page, errors, stored } = await openApp(t);
+  const before = await stored('example');
+  const at = (doc, id) => { const n = nodeOf(doc, id); return { x: n.x, y: n.y }; };
+  await page.getByRole('button', { name: 'Edit' }).click();
+  // Selects what is to be dragged first (the inspector opening moves the view), then drags it by `by`, in
+  // the canvas's own units. `grab` says where on its box to take hold of it.
+  const dragBy = async (id, grab, by) => {
+    const hold = async () => grab(await cardOf(page, id).boundingBox());
+    const first = await hold();
+    await page.mouse.click(first.x, first.y);
+    await eventually(() => selectedCards(page), (now) => now.join() === id);
+    await settledView(page);
+    const zoom = Number(/scale\(([^)]+)\)/.exec(await page.locator('.react-flow__viewport').evaluate((el) => el.style.transform))[1]);
+    const from = await hold();
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    // React Flow starts the drag at the first move and measures from there.
+    const start = { x: from.x + 4, y: from.y + 4 };
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.move(start.x + (by.x * zoom) / 2, start.y + (by.y * zoom) / 2, { steps: 6 });
+    await page.mouse.move(start.x + by.x * zoom, start.y + by.y * zoom, { steps: 6 });
+    await page.mouse.up();
+  };
+
+  // "Cloudflare Access" starts outside the Backend group: drag it wholly inside, into the group's empty lower left.
+  const group = nodeOf(before, 'grp-backend');
+  const card = nodeOf(before, 'access');
+  assert.ok(card.x + card.width < group.x, 'the fixture has the card outside the group');
+  const into = { x: group.x + 20 - card.x, y: group.y + group.height - card.height - 20 - card.y };
+  await dragBy('access', (box) => ({ x: box.x + box.width / 2, y: box.y + box.height - 8 }), into);
+  const placed = await eventually(() => stored('example'), (g) => at(g, 'access').x !== card.x);
+  const inside = nodeOf(placed, 'access');
+  assert.ok(inside.x >= group.x && inside.y >= group.y && inside.x + inside.width <= group.x + group.width && inside.y + inside.height <= group.y + group.height,
+    `the card is wholly inside the group now (${inside.x}, ${inside.y})`);
+
+  // Drag the group by its top edge, clear of its label and its cards: the card that has just arrived moves with it.
+  await dragBy('grp-backend', (box) => ({ x: box.x + box.width * 0.75, y: box.y + box.height * 0.03 }), { x: 0, y: -80 });
+  const moved = await eventually(() => stored('example'), (g) => at(g, 'grp-backend').y !== group.y);
+  const dy = at(moved, 'grp-backend').y - group.y;
+  assert.ok(dy < -20, `the group moved up (${dy})`);
+  assert.equal(at(moved, 'access').y - inside.y, dy, 'the card dragged in a moment before went with it');
+  assert.equal(at(moved, 'api').y - at(before, 'api').y, dy, 'as the cards that were always inside did');
+  assert.equal(at(moved, 'pwa').y, at(before, 'pwa').y, 'and a card outside stayed where it was');
   assert.deepEqual(errors, []);
 });

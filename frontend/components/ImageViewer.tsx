@@ -20,7 +20,7 @@
  * browser's broken-picture icon: "Image removed" (deleted from the library), "Not saved for offline
  * yet" (offline, and not in the pictures' offline copy, which the service worker answers from), or
  * "Not in this graph's images" (a path naming another graph). The card on the canvas draws its
- * pictures the same way (CardPicture).
+ * pictures the same way (CardMarkdown).
  */
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -191,9 +191,27 @@ function NotePicture({ show, ...props }: ComponentProps<'img'> & { show: (img: H
 }
 
 /** How a card on the canvas draws its note's pictures (it opens nothing: a tap opens the note). */
-export const CARD_MARKDOWN: Components = {
+const CARD_MARKDOWN: Components = {
   img: ({ node: _node, ...props }: ComponentProps<'img'> & { node?: unknown }) => <Picture {...props} />,
 };
+
+/**
+ * A note's Markdown, as its card on the canvas shows it. It is compiled when the card's text changes and
+ * at no other time: `memo` keeps what was drawn for as long as `text` is the same string, however often
+ * the card, the canvas or the page is drawn again. Compiling is by far the most expensive part of drawing
+ * a card, and a canvas holds hundreds of cards (docs/adr/0003-cards-redraw-only-when-they-change.md).
+ *
+ * `text` is all that goes into the compile: the options and CARD_MARKDOWN are constants. So nothing else
+ * may be read here. A picture does depend on more (the graph, a history preview, a picture deleted in this
+ * tab), and reads it from ImageSource itself (Picture), which reaches it through `memo`.
+ */
+export const CardMarkdown = memo(function CardMarkdown({ text }: { text: string }) {
+  return (
+    <Markdown {...MARKDOWN_OPTIONS} components={CARD_MARKDOWN}>
+      {text}
+    </Markdown>
+  );
+});
 
 /** Where a pointer is, from the centre of `el`. */
 function fromCentre(el: HTMLElement, e: { clientX: number; clientY: number }): Point {
