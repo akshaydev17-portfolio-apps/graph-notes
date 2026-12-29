@@ -467,3 +467,8 @@ work, run the export behind both Workers:
 The service worker opens the page network-first, so a site-shell release reaches the
 installed app on its next online launch; offline it serves the cached page as before,
 site path included (its links to the other apps need the network).
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). The third-party test fixtures under `mcp-server/tests/fixtures` keep
+their own licences (`gainmap-LICENSE-libultrahdr` and `gainmap-LICENSE-skia` there).

@@ -3,6 +3,7 @@ name = "graph-notes-mcp"
 version = "0.1.0"
 description = "A local MCP server for graph-notes: read and edit your graphs as notes and links from any MCP harness."
 requires-python = ">=3.11"
+license = "MIT"
 # An exact pin, as FastMCP's versioning policy asks: a minor release may break.
 dependencies = ["fastmcp==4.2.0"]
 
