@@ -3,6 +3,7 @@ name = "graph-notes-backend"
 version = "0.1.0"
 description = "Python Cloudflare Worker serving /graph/api over D1, the master copy of the graphs."
 requires-python = ">=3.11"
+license = "MIT"
 
 # A PEP 735 group, not an optional extra: `uv run` installs the `dev` group by
 # default, which is what lets `uv run pywrangler deploy` find pywrangler.
